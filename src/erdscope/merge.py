@@ -350,7 +350,7 @@ def _normalize_primary_key(tname, t, warn=True, authoritative=False):
         print(f"Warning: table {tname!r} primary_key names column(s) not present: "
               f"{', '.join(missing)}", file=sys.stderr)
 
-def merge_ir(layers):
+def merge_ir(layers, quiet=False):
     """Merge an ordered list of ProviderResults (low→high spec priority — the
     usual order is [db?, framework_1?, ..., config?]) into one IR dict per §7-§9.
     Pure: inputs are deep-copied, never mutated.
@@ -365,7 +365,15 @@ def merge_ir(layers):
     data). They are only produced on config-kind layers; the current pipeline's
     config layer (relations → associations) carries none, so this is inert for
     it. `config.tables` is wired into main in Step 7b; semantic validation of
-    drop targets etc. (§6.4②) also lands there."""
+    drop targets etc. (§6.4②) also lands there.
+
+    quiet=True discards the merge's stderr warnings. The pipeline merges the
+    SAME lower layers up to three times (a base for config-drop validation, a
+    base for relations, then the final result); only the final merge should
+    report conflicts, or each warning is printed once per pass."""
+    if quiet:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return merge_ir(layers)
     prepared = [(pr['source']['kind'], copy.deepcopy(pr['tables'])) for pr in layers]
     # per-layer source ({kind, provider}), indexed by spec order — threaded into
     # the association merge so each merged association can record the union of

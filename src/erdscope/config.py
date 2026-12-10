@@ -34,6 +34,26 @@ _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
 
+_CONFIG_RELATION_KEYS = {'table', 'column', 'references', 'name', 'one_to_one'}
+
+def _check_config_relations(relations, path):
+    """Syntax of `relations:` entries — the same typo guard `tables:` gets: an
+    unknown key (`nmae:`) or a mistyped value (`one_to_one: "false"`, which is
+    truthy) would otherwise be accepted silently. Required keys and table/
+    column existence are checked later, against the merged schema."""
+    for i, r in enumerate(relations):
+        where = f'relations[{i}]'
+        if not isinstance(r, dict):
+            sys.exit(f'Error: {path} `relations` must be a list of objects '
+                     '({table, column, references, ...})')
+        _reject_unknown_keys(r, _CONFIG_RELATION_KEYS, path, where)
+        for key in ('table', 'column', 'references', 'name'):
+            if key in r and r[key] is not None and not isinstance(r[key], str):
+                sys.exit(f'Error: {path} `{where}.{key}` must be a string, got {r[key]!r}')
+        if 'one_to_one' in r and not isinstance(r['one_to_one'], bool):
+            sys.exit(f'Error: {path} `{where}.one_to_one` must be true or false, '
+                     f'got {r["one_to_one"]!r}')
+
 def _reject_unknown_keys(obj, allowed, path, where):
     unknown = set(obj) - allowed
     if unknown:
@@ -161,9 +181,8 @@ def _check_config_types(config, path):
                      f'got {a!r}')
     if 'table_map' in config and any(not isinstance(v, str) for v in config['table_map'].values()):
         sys.exit(f'Error: {path} `table_map` values must all be strings')
-    if 'relations' in config and any(not isinstance(r, dict) for r in config['relations']):
-        sys.exit(f'Error: {path} `relations` must be a list of objects '
-                 '({table, column, references, ...})')
+    if 'relations' in config:
+        _check_config_relations(config['relations'], path)
     if 'tables' in config:
         _check_config_tables(config['tables'], path)
     if 'sources' in config:

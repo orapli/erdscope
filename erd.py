@@ -73,7 +73,8 @@ serialization time, so the DATA_JSON output stays byte-identical.
     #   config relations/associations -> manual ; --infer-fk post-pass -> inferred
     #   legacy flag mapping: db_fk/inferred/manual -> {<flag>: True}; declared -> {}
 """
-import abc, ast, copy, getpass, hashlib, os, subprocess, sys, json, re, argparse
+import abc, ast, contextlib, copy, getpass, hashlib, io, os, subprocess, sys, json, re, argparse
+from html import escape as _html_escape
 from fnmatch import fnmatch
 from pathlib import Path
 from urllib.parse import urlparse
@@ -1192,7 +1193,7 @@ def _normalize_primary_key(tname, t, warn=True, authoritative=False):
         print(f"Warning: table {tname!r} primary_key names column(s) not present: "
               f"{', '.join(missing)}", file=sys.stderr)
 
-def merge_ir(layers):
+def merge_ir(layers, quiet=False):
     """Merge an ordered list of ProviderResults (low→high spec priority — the
     usual order is [db?, framework_1?, ..., config?]) into one IR dict per §7-§9.
     Pure: inputs are deep-copied, never mutated.
@@ -1207,7 +1208,15 @@ def merge_ir(layers):
     data). They are only produced on config-kind layers; the current pipeline's
     config layer (relations → associations) carries none, so this is inert for
     it. `config.tables` is wired into main in Step 7b; semantic validation of
-    drop targets etc. (§6.4②) also lands there."""
+    drop targets etc. (§6.4②) also lands there.
+
+    quiet=True discards the merge's stderr warnings. The pipeline merges the
+    SAME lower layers up to three times (a base for config-drop validation, a
+    base for relations, then the final result); only the final merge should
+    report conflicts, or each warning is printed once per pass."""
+    if quiet:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return merge_ir(layers)
     prepared = [(pr['source']['kind'], copy.deepcopy(pr['tables'])) for pr in layers]
     # per-layer source ({kind, provider}), indexed by spec order — threaded into
     # the association merge so each merged association can record the union of
@@ -12215,6 +12224,26 @@ _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
 
+_CONFIG_RELATION_KEYS = {'table', 'column', 'references', 'name', 'one_to_one'}
+
+def _check_config_relations(relations, path):
+    """Syntax of `relations:` entries — the same typo guard `tables:` gets: an
+    unknown key (`nmae:`) or a mistyped value (`one_to_one: "false"`, which is
+    truthy) would otherwise be accepted silently. Required keys and table/
+    column existence are checked later, against the merged schema."""
+    for i, r in enumerate(relations):
+        where = f'relations[{i}]'
+        if not isinstance(r, dict):
+            sys.exit(f'Error: {path} `relations` must be a list of objects '
+                     '({table, column, references, ...})')
+        _reject_unknown_keys(r, _CONFIG_RELATION_KEYS, path, where)
+        for key in ('table', 'column', 'references', 'name'):
+            if key in r and r[key] is not None and not isinstance(r[key], str):
+                sys.exit(f'Error: {path} `{where}.{key}` must be a string, got {r[key]!r}')
+        if 'one_to_one' in r and not isinstance(r['one_to_one'], bool):
+            sys.exit(f'Error: {path} `{where}.one_to_one` must be true or false, '
+                     f'got {r["one_to_one"]!r}')
+
 def _reject_unknown_keys(obj, allowed, path, where):
     unknown = set(obj) - allowed
     if unknown:
@@ -12342,9 +12371,8 @@ def _check_config_types(config, path):
                      f'got {a!r}')
     if 'table_map' in config and any(not isinstance(v, str) for v in config['table_map'].values()):
         sys.exit(f'Error: {path} `table_map` values must all be strings')
-    if 'relations' in config and any(not isinstance(r, dict) for r in config['relations']):
-        sys.exit(f'Error: {path} `relations` must be a list of objects '
-                 '({table, column, references, ...})')
+    if 'relations' in config:
+        _check_config_relations(config['relations'], path)
     if 'tables' in config:
         _check_config_tables(config['tables'], path)
     if 'sources' in config:
@@ -16107,7 +16135,7 @@ def _run_pipeline(args):
     # db+framework base first (§6.4②: a drop must target a real lower-layer
     # item), then the layer is merged so its additions are visible to relations.
     if config_tables:
-        base = merge_ir(layers)
+        base = merge_ir(layers, quiet=True)
         validate_config_drops(config_tables, base, cfg_label)
         layers = layers + [config_provider(config, location=cfg_location)]
         print(f'Applied config schema ({len(config_tables)} table entr'
@@ -16118,7 +16146,7 @@ def _run_pipeline(args):
     # (1:1) in — the merged base INCLUDING config.tables, so a relation may
     # reference a config-added table/column.
     if relations:
-        base2 = merge_ir(layers)
+        base2 = merge_ir(layers, quiet=True)
         layers = layers + [relations_to_config_layer(relations, base2)]
         print(f'Applied {len(relations)} manual relation(s) from config', file=sys.stderr)
 
@@ -16191,6 +16219,49 @@ def _write_text_lf(path, text):
     path.write_text(text, encoding='utf-8', newline='')."""
     with path.open('w', encoding='utf-8', newline='') as f:
         f.write(text)
+
+def _emit_config_text(tables, notes, groups, title, dest):
+    # Extension dispatch + PyYAML availability are _emit_config_format's job —
+    # _run_pipeline already called it fail-fast before any DB work, so this
+    # only gets the dispatch result back, it never re-decides anything.
+    doc = config_document(tables, notes, groups, title=title)
+    return config_yaml_text(doc) if _emit_config_format(dest) == 'yaml' else config_json_text(doc)
+
+
+# The --emit-* family: (flag, argparse attribute, builder). Every builder reads
+# the provenance-preserving IR, so all of them run BEFORE serialize_for_viewer
+# in _finish; each writes to a file or, for '-', to stdout. This one table
+# drives the --diff exclusivity check, the --no-html guard, the output-path
+# collision guard, the single-stdout guard and the write loop.
+_EMIT_OUTPUTS = (
+    ('--emit-json', 'emit_json',
+     lambda t, n, g, title, a: emit_json_document(t, n, g)),
+    ('--emit-config', 'emit_config',
+     lambda t, n, g, title, a: _emit_config_text(t, n, g, title, a.emit_config)),
+    ('--emit-digest', 'emit_digest',
+     lambda t, n, g, title, a: emit_digest_document(
+         t, n, g, title=title, verbose=getattr(a, 'digest_verbose', False))),
+    ('--emit-dbml', 'emit_dbml',
+     lambda t, n, g, title, a: emit_dbml_document(t, n, g)),
+    ('--emit-mermaid', 'emit_mermaid',
+     lambda t, n, g, title, a: emit_mermaid_document(t, n, g)),
+    ('--emit-plantuml', 'emit_plantuml',
+     lambda t, n, g, title, a: emit_plantuml_document(t, n, g)),
+)
+
+
+def _render_html(max_rows, title, data_json):
+    """Fill the viewer template's placeholders in ONE pass, so text substituted
+    for one placeholder is never re-scanned for another: a title or a
+    comment that happens to contain "__DATA_JSON__" stays literal. The title is
+    HTML-escaped (it lands in <title> and <h1>; it comes from config `title:`,
+    the database name or a directory name); data_json is already script-safe."""
+    values = {'MAX_ROWS': str(max_rows),
+              'TITLE': _html_escape(f'{title} — ERD', quote=False),
+              'DATA_JSON': data_json}
+    return re.sub(r'__(MAX_ROWS|TITLE|DATA_JSON)__', lambda m: values[m.group(1)],
+                  HTML_TEMPLATE)
+
 
 def _finish(tables, args, title_name, notes=None, notes_label='config',
             groups=None, groups_label='config'):
@@ -16296,14 +16367,9 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     # and exits here. See diff.py's module docstring for the fixed
     # left=this-run/right=snapshot direction and the level1 identity rules.
     if getattr(args, 'diff', None) is not None:
-        for _flag, _val in (('--emit-json', getattr(args, 'emit_json', None)),
-                            ('--emit-config', getattr(args, 'emit_config', None)),
-                            ('--emit-digest', getattr(args, 'emit_digest', None)),
-                            ('--emit-dbml', getattr(args, 'emit_dbml', None)),
-                            ('--emit-mermaid', getattr(args, 'emit_mermaid', None)),
-                            ('--emit-plantuml', getattr(args, 'emit_plantuml', None)),
-                            ('--excel', getattr(args, 'excel', None))):
-            if _val:
+        for _flag, _attr in ([(f, a) for f, a, _ in _EMIT_OUTPUTS]
+                             + [('--excel', 'excel')]):
+            if getattr(args, _attr, None):
                 _diff_fail(f'--diff cannot be combined with {_flag} '
                           '(diff is a comparison mode — it never generates output)')
         diff_path = args.diff
@@ -16349,9 +16415,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     # Guard: --no-html must be accompanied by at least one other output format.
     no_html = getattr(args, 'no_html', False)
-    if no_html and not any(getattr(args, flag, None) is not None for flag in (
-            'emit_json', 'emit_config', 'emit_digest', 'emit_dbml',
-            'emit_mermaid', 'emit_plantuml', 'excel')):
+    if no_html and not any(getattr(args, attr, None) is not None for attr in (
+            [a for _, a, _ in _EMIT_OUTPUTS] + ['excel'])):
         sys.exit('Error: --no-html specified but no other output format was requested '
                  '(use at least one of --emit-* or --excel)')
 
@@ -16359,15 +16424,16 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     # write silently clobbers the first — `-o x.json --emit-json x.json` would
     # overwrite the HTML with the JSON, and `--emit-json y.xlsx --excel y.xlsx`
     # would overwrite the JSON with the workbook. stdout ('-') never collides.
+    # Several outputs sent to stdout ('-') would be concatenated into one
+    # stream that no consumer can parse, so at most one may use it.
+    _to_stdout = [f for f, a, _ in _EMIT_OUTPUTS if getattr(args, a, None) == '-']
+    if len(_to_stdout) > 1:
+        sys.exit(f'Error: {" and ".join(_to_stdout)} all write to stdout (-); '
+                 'at most one output can use stdout')
     _seen_out = {}
-    for _flag, _val in (('-o/--output', None if no_html else getattr(args, 'output', None)),
-                        ('--emit-json', getattr(args, 'emit_json', None)),
-                        ('--emit-config', getattr(args, 'emit_config', None)),
-                        ('--emit-digest', getattr(args, 'emit_digest', None)),
-                        ('--emit-dbml', getattr(args, 'emit_dbml', None)),
-                        ('--emit-mermaid', getattr(args, 'emit_mermaid', None)),
-                        ('--emit-plantuml', getattr(args, 'emit_plantuml', None)),
-                        ('--excel', getattr(args, 'excel', None))):
+    for _flag, _val in ([('-o/--output', None if no_html else getattr(args, 'output', None))]
+                        + [(f, getattr(args, a, None)) for f, a, _ in _EMIT_OUTPUTS]
+                        + [('--excel', getattr(args, 'excel', None))]):
         if not _val or _val == '-':
             continue
         _rp = Path(_val).resolve()
@@ -16376,60 +16442,14 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
                      'use distinct output paths')
         _seen_out[_rp] = _flag
 
-    # --emit-json (backlog #0): built HERE, before the §9.3 serialize boundary
-    # below replaces `tables`' structured provenance/sources with the legacy
-    # boolean flags — canonical_schema wants the provenance-preserving shape,
-    # already narrowed by --only/--exclude (same `tables` the HTML/Excel
-    # outputs below are about to consume). Non-destructive: emit_json_document
-    # deep-copies internally, so this never affects the HTML/Excel below.
-    emit_json_doc = (emit_json_document(tables, notes_data, groups_data)
-                     if getattr(args, 'emit_json', None) is not None else None)
-
-    # --emit-config (backlog #1): same provenance-preserving-IR timing as
-    # --emit-json above (built before serialize_for_viewer). Extension
-    # dispatch + PyYAML-availability (Sol relaxation #6) is delegated to
-    # _emit_config_format — the SAME helper _run_pipeline already called
-    # fail-fast, before the DB layer was even built, so a bad extension or
-    # missing PyYAML never reaches this far; this call is just getting the
-    # dispatch result back, not re-deciding anything.
-    emit_config_val = getattr(args, 'emit_config', None)
-    emit_config_fmt = _emit_config_format(emit_config_val) if emit_config_val is not None else None
-    emit_config_text = None
-    if emit_config_val is not None:
-        emit_config_doc = config_document(tables, notes_data, groups_data, title=title_name)
-        emit_config_text = (config_yaml_text(emit_config_doc) if emit_config_fmt == 'yaml'
-                            else config_json_text(emit_config_doc))
-
-    # --emit-digest (backlog #3): same provenance-preserving-IR timing as
-    # --emit-json/--emit-config above (built before serialize_for_viewer) —
-    # render_digest reads notes/associations straight off canonical_schema,
-    # same as the other two emitters.
-    emit_digest_val = getattr(args, 'emit_digest', None)
-    emit_digest_text = (emit_digest_document(tables, notes_data, groups_data, title=title_name,
-                                             verbose=getattr(args, 'digest_verbose', False))
-                        if emit_digest_val is not None else None)
-
-    # --emit-dbml (backlog #5): same provenance-preserving-IR timing as the
-    # other three emit-family builders above (built before serialize_for_viewer)
-    # — render_dbml reads columns/indexes/associations straight off
-    # canonical_schema, same as --emit-json/--emit-config/--emit-digest.
-    emit_dbml_val = getattr(args, 'emit_dbml', None)
-    emit_dbml_text = (emit_dbml_document(tables, notes_data, groups_data)
-                      if emit_dbml_val is not None else None)
-
-    # --emit-mermaid: same provenance-preserving-IR timing as the other
-    # emit-family builders above (built before serialize_for_viewer) —
-    # render_mermaid reads columns/associations straight off
-    # canonical_schema, same as --emit-json/--emit-config/--emit-digest/
-    # --emit-dbml.
-    emit_mermaid_val = getattr(args, 'emit_mermaid', None)
-    emit_mermaid_text = (emit_mermaid_document(tables, notes_data, groups_data)
-                         if emit_mermaid_val is not None else None)
-
-    # --emit-plantuml: same timing/reasoning as --emit-mermaid above.
-    emit_plantuml_val = getattr(args, 'emit_plantuml', None)
-    emit_plantuml_text = (emit_plantuml_document(tables, notes_data, groups_data)
-                          if emit_plantuml_val is not None else None)
+    # --emit-* (see _EMIT_OUTPUTS): built HERE, before the §9.3 serialize
+    # boundary below replaces `tables`' structured provenance/sources with the
+    # legacy boolean flags — the emitters want the provenance-preserving shape,
+    # already narrowed by --only/--exclude (the same `tables` the HTML/Excel
+    # outputs below consume). The builders never mutate their input.
+    emitted = [(flag, getattr(args, attr), build(tables, notes_data, groups_data, title_name, args))
+               for flag, attr, build in _EMIT_OUTPUTS
+               if getattr(args, attr, None) is not None]
 
     # §9.3 serialize boundary: convert the internal provenance/sources IR to
     # today's legacy-flag shape (a no-op pass-through for the already-legacy demo
@@ -16438,22 +16458,18 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     tables = serialize_for_viewer(tables)
 
     if not no_html:
-        # Substitute the other placeholders BEFORE inserting DATA_JSON, and
-        # escape `</` in the JSON — otherwise a table/column comment containing
-        # a literal "__TITLE__"/"__MAX_ROWS__" would get rewritten by the later
-        # .replace() calls, and one containing "</script>" would prematurely
-        # close the script tag and blank the whole page. Both are realistic:
-        # comments are free-text and come straight from the database.
+        # Escape `</` in the JSON: a table/column comment containing
+        # "</script>" would otherwise close the script tag early and blank the
+        # whole page (comments are free text straight from the database).
+        # _render_html fills the placeholders in one pass, so a comment
+        # containing "__TITLE__" is never rewritten either.
         payload = {'tables': tables}
         if notes_data:  # omit the key entirely when empty/None — demo byte-equality (§10.1)
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
         data_json = json.dumps(payload, ensure_ascii=False).replace('</', '<\\/')
-        html = (HTML_TEMPLATE
-                .replace('__MAX_ROWS__', str(args.max_rows))
-                .replace('__TITLE__', f'{title_name} — ERD')
-                .replace('__DATA_JSON__', data_json))
+        html = _render_html(args.max_rows, title_name, data_json)
 
         out_path = getattr(args, 'output', 'erd.html')
         out = Path(out_path)
@@ -16461,47 +16477,12 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         _write_text_lf(out, html)
         print(f'Generated: {out} ({out.stat().st_size // 1024} KB)', file=sys.stderr)
 
-    if emit_json_doc is not None:
-        if args.emit_json == '-':
-            sys.stdout.write(emit_json_doc)
+    for _flag, dest, text in emitted:
+        if dest == '-':
+            sys.stdout.write(text)
         else:
-            _write_text_lf(Path(args.emit_json), emit_json_doc)
-            print(f'Generated: {args.emit_json}', file=sys.stderr)
-
-    if emit_config_text is not None:
-        if emit_config_val == '-':
-            sys.stdout.write(emit_config_text)
-        else:
-            _write_text_lf(Path(emit_config_val), emit_config_text)
-            print(f'Generated: {emit_config_val}', file=sys.stderr)
-
-    if emit_digest_text is not None:
-        if emit_digest_val == '-':
-            sys.stdout.write(emit_digest_text)
-        else:
-            _write_text_lf(Path(emit_digest_val), emit_digest_text)
-            print(f'Generated: {emit_digest_val}', file=sys.stderr)
-
-    if emit_dbml_text is not None:
-        if emit_dbml_val == '-':
-            sys.stdout.write(emit_dbml_text)
-        else:
-            _write_text_lf(Path(emit_dbml_val), emit_dbml_text)
-            print(f'Generated: {emit_dbml_val}', file=sys.stderr)
-
-    if emit_mermaid_text is not None:
-        if emit_mermaid_val == '-':
-            sys.stdout.write(emit_mermaid_text)
-        else:
-            _write_text_lf(Path(emit_mermaid_val), emit_mermaid_text)
-            print(f'Generated: {emit_mermaid_val}', file=sys.stderr)
-
-    if emit_plantuml_text is not None:
-        if emit_plantuml_val == '-':
-            sys.stdout.write(emit_plantuml_text)
-        else:
-            _write_text_lf(Path(emit_plantuml_val), emit_plantuml_text)
-            print(f'Generated: {emit_plantuml_val}', file=sys.stderr)
+            _write_text_lf(Path(dest), text)
+            print(f'Generated: {dest}', file=sys.stderr)
 
     if getattr(args, 'excel', None):
         write_excel(tables, Path(args.excel), title_name,
