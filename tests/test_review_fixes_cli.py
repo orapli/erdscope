@@ -42,14 +42,14 @@ class TitleIsEscaped(unittest.TestCase):
 class SingleStdoutOutput(unittest.TestCase):
     def test_two_outputs_to_stdout_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = run(['demo', '--no-html', '--emit-json', '-', '--emit-dbml', '-'], tmp)
+            r = run(['demo', '--no-open', '--no-html', '--emit-json', '-', '--emit-dbml', '-'], tmp)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn('--emit-json and --emit-dbml all write to stdout', r.stderr)
             self.assertEqual(r.stdout, '')
 
     def test_one_output_to_stdout_still_works(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = run(['demo', '--no-html', '--emit-json', '-', '--emit-dbml', 'x.dbml'], tmp)
+            r = run(['demo', '--no-open', '--no-html', '--emit-json', '-', '--emit-dbml', 'x.dbml'], tmp)
             self.assertEqual(r.returncode, 0, r.stderr)
             json.loads(r.stdout)
 
@@ -95,6 +95,30 @@ class RelationsAreValidated(unittest.TestCase):
         r = self._run_relation({'table': 'orders', 'column': 'user_id',
                                 'references': 'users', 'name': 'buyer', 'one_to_one': False})
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+
+class DemoNoHtmlOpensNothing(unittest.TestCase):
+    def test_no_browser_tab_for_a_page_that_was_never_written(self):
+        import importlib.util
+        import os
+        import webbrowser
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location('erd_demo_open', ERD)
+        erd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(erd)
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(webbrowser, 'open') as opened, \
+                mock.patch.object(sys, 'stdout'), mock.patch.object(sys, 'stderr'):
+            os.chdir(tmp)
+            try:
+                with mock.patch.object(sys, 'argv', ['erd.py', 'demo', '--no-html',
+                                                     '--emit-json', 'o.json']):
+                    erd.main()
+            finally:
+                os.chdir(cwd)
+        opened.assert_not_called()
 
 
 if __name__ == '__main__':

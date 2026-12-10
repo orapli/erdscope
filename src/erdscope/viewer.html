@@ -6475,7 +6475,8 @@ class SchemaGrid {
           const isFk = r.badges.includes('FK');
           const scope = 'relation';
           // Column notes are not a supported scope: only FK columns (relation notes) are editable.
-          const existingNote = isFk ? notesForColumn(r.tableName, r.name)[0] : null;
+          // A column row only ever edits its own relation note — never the table's note.
+          const existingNote = notesForColumn(r.tableName, r.name)[0] || null;
           const nid = existingNote ? ensureNoteId(existingNote) : '';
           const noteTextVal = r.noteDisplayText;
 
