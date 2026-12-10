@@ -220,7 +220,9 @@ class TestRefGeneration(unittest.TestCase):
         out = erd.render_dbml(schema)
         self.assertIn('Ref: posts.user_id > users.id', out)
 
-    def test_has_one_never_exported_as_ref(self):
+    def test_has_one_with_fk_on_source_exported_as_one_to_one_ref(self):
+        # Changed from "has_one never exported": a has_one whose FK column lives
+        # on the source table (and not the target) is an unambiguous owned 1:1.
         schema = {'tables': {
             'users': _table([_col('id', primary=True)]),
             'profiles': _table([_col('id', primary=True), _col('user_id')],
@@ -228,7 +230,7 @@ class TestRefGeneration(unittest.TestCase):
                                              'foreign_key': 'user_id'}]),
         }}
         out = erd.render_dbml(schema)
-        self.assertNotIn('Ref:', out)
+        self.assertIn('Ref: profiles.user_id - users.id', out)
 
     def test_has_many_and_habtm_never_exported_as_ref(self):
         schema = {'tables': {

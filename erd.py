@@ -75,7 +75,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
 """
 import abc, ast, contextlib, copy, getpass, hashlib, io, os, subprocess, sys, json, re, argparse
 from html import escape as _html_escape
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -474,7 +474,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
-    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME)
+    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
+                 [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
+                 partial (`WHERE ...`) index; it is kept as the private
+                 `_partial` marker (never output) and excluded from 1:1 detection
     """
     tables = {}
     for tname, tcomment in table_rows:
@@ -495,16 +498,31 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['extra'] = extra
         if comment:
             c['comment'] = comment
-        if key == 'PRI' and t['primary_key'] is None:
-            t['primary_key'] = col
+        if key == 'PRI':
+            # contract: str for a single-column PK, an ordered list for a
+            # composite one (column order — COLUMN_KEY carries no key position)
+            pk = t['primary_key']
+            if pk is None:
+                t['primary_key'] = col
+            elif isinstance(pk, str):
+                t['primary_key'] = [pk, col]
+            else:
+                pk.append(col)
         t['columns'].append(c)
     idx = {}
-    for tname, iname, non_unique, seq, col in index_rows:
+    for row in index_rows:
+        tname, iname, non_unique, seq, col = row[:5]
+        partial = len(row) > 5 and str(row[5]) in ('1', 'True', 't', 'true')
         if tname not in tables:
             continue
         key = (tname, iname)
         e = idx.setdefault(key, {'name': iname, 'columns': [],
                                  'unique': str(non_unique) in ('0', 'False')})
+        if partial and e['unique']:
+            # a partial unique index is unique only over the rows its predicate
+            # selects, so it must not make an FK look 1:1. Private marker:
+            # serialize_for_viewer strips it, every other output whitelists keys.
+            e['_partial'] = True
         if not col:
             # functional/expression index component (MySQL 8 reports
             # COLUMN_NAME NULL): no column to show. The index no longer covers
@@ -536,7 +554,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 def _unique_single_col(table, col):
     """True if `col` is, by itself, the entire column list of some unique
     index on `table` — the DB-level signal for "this FK is really 1:1"."""
-    return any(ix['unique'] and ix['columns'] == [col] for ix in table['indexes'])
+    return any(ix['unique'] and not ix.get('_partial') and ix['columns'] == [col]
+               for ix in table['indexes'])
 # ---------------------------------------------------------------------------
 # MySQL adapter (information_schema via PyMySQL or the mysql CLI)
 # ---------------------------------------------------------------------------
@@ -693,6 +712,27 @@ def postgres_query_rows(url, sql):
     return [tuple(_unescape_copy_field(v) for v in line.split('\t'))
             for line in _cli_lines(r.stdout)]
 
+def postgres_index_sql(schema):
+    """Index query. The 6th column flags a PARTIAL index (`WHERE ...`,
+    pg_index.indpred set): mysql_ir keeps it as the private `_partial` marker
+    so a conditional unique index never promotes an FK to 1:1."""
+    return (
+        f"SELECT c.relname, i.relname, "
+        f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
+        f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)), "
+        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END "
+        f"FROM pg_index ix "
+        f"JOIN pg_class c ON c.oid = ix.indrelid "
+        f"JOIN pg_class i ON i.oid = ix.indexrelid "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
+        f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
+        f"AND k.attnum > 0 "
+        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
+        f"AND NOT c.relispartition "
+        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
+        f"ORDER BY c.relname, i.relname, k.ord")
+
 def parse_postgres(url):
     """Read the schema from a live PostgreSQL database and build the IR.
 
@@ -760,21 +800,7 @@ def parse_postgres(url):
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
         f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
         f"ORDER BY conrel.relname, a.attname")
-    index_rows = postgres_query_rows(url,
-        f"SELECT c.relname, i.relname, "
-        f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
-        f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)) "
-        f"FROM pg_index ix "
-        f"JOIN pg_class c ON c.oid = ix.indrelid "
-        f"JOIN pg_class i ON i.oid = ix.indexrelid "
-        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
-        f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
-        f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
-        f"AND k.attnum > 0 "
-        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
-        f"AND NOT c.relispartition "
-        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
-        f"ORDER BY c.relname, i.relname, k.ord")
+    index_rows = postgres_query_rows(url, postgres_index_sql(schema))
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
 @register_adapter
@@ -847,17 +873,26 @@ def parse_sqlite(url):
                 col_rows.append((tname, cname, base, ctype or '',
                                  'NO' if (notnull or pk) else 'YES',
                                  'PRI' if pk else '', default, extra, ''))
+            composite = {}
             for row in cur.execute(f'PRAGMA foreign_key_list("{q}")'):
                 # (id, seq, referenced_table, from_col, to_col, on_update, ...)
                 fk_rows.append((tname, row[3], row[2]))
+                composite.setdefault(row[0], []).append(row[3])
+            for cols_ in composite.values():
+                if len(cols_) > 1:  # same id, seq > 0: one multi-column FK
+                    print(f"Warning: table {tname!r} has a composite foreign key "
+                          f"({', '.join(cols_)}); it is shown as one edge per column; "
+                          f"composite FKs are not yet supported", file=sys.stderr)
             for irow in cur.execute(f'PRAGMA index_list("{q}")'):
                 iname, unique = irow[1], irow[2]
+                partial = len(irow) > 4 and bool(irow[4])  # `partial` column (SQLite >= 3.8.9)
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
                     if colname is None:
                         continue  # expression index component — no column name
-                    index_rows.append((tname, iname, 0 if unique else 1, seqno, colname))
+                    index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
+                                       1 if partial else 0))
     finally:
         conn.close()
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
@@ -1113,10 +1148,10 @@ def _merge_table(tname, contribs, layer_sources):
       - per-item `drop: true`: remove the matching column (by name) / index (by
         name) / association (by identity, see _config_assoc_drop_matches).
     Within a config fragment, a field's list is processed in document order;
-    drop entries remove matching lower-layer items, non-drop entries add/override
-    (Step-3 load validation forbids a duplicate name/identity within one config
-    fragment, so a drop and a re-add of the SAME item can't coexist there). All
-    op markers are stripped from the output — the final IR carries data only.
+    drop entries remove matching lower-layer items, non-drop entries add/override.
+    A drop never removes a member contributed by the config layer itself, so a
+    config fragment may drop a lower-layer association and re-add its own on the
+    same column/target (even under the same name). All op markers are stripped from the output — the final IR carries data only.
     A drop that matches nothing is a silent no-op here; the hard error for an
     absent drop target is semantic validation, added in Step 7b (§6.4②)."""
     def replace(mode_key):
@@ -1178,22 +1213,28 @@ def _merge_table(tname, contribs, layer_sources):
             merged['comment'] = val
     # ── associations: Phase A identity merge (§7.6/§8) ──
     a_replace = replace('associations_mode')
-    a_order, a_groups, a_drops = [], {}, []
+    # Drops apply only to members from LOWER (non-config) layers: a config
+    # fragment that drops an identity and re-adds a (differently named, or same
+    # named) association on the same column keeps its own re-add. Collect every
+    # config drop first, then skip matching non-config members while grouping.
+    a_drops = [a for kind, _, frag in contribs if kind == 'config'
+               for a in frag.get('associations', []) if a.get('drop') is True]
+    a_order, a_groups = [], {}
     for kind, order, frag in contribs:
         for a in frag.get('associations', []):
             if kind == 'config' and a.get('drop') is True:
-                a_drops.append(a)   # collected separately (may omit `name`)
                 continue
             if a_replace and kind != 'config':
                 continue
             ident = association_key(tname, a)
+            if kind != 'config' and any(_config_assoc_drop_matches(d, ident) for d in a_drops):
+                continue
             if ident not in a_groups:
                 a_groups[ident] = []
                 a_order.append(ident)
             a_groups[ident].append((order, kind, a))
-    merged['associations'] = [
-        _merge_association_group(a_groups[i], layer_sources) for i in a_order
-        if not any(_config_assoc_drop_matches(d, i) for d in a_drops)]
+    merged['associations'] = [_merge_association_group(a_groups[i], layer_sources)
+                              for i in a_order]
     return merged
 
 def _normalize_primary_key(tname, t, warn=True, authoritative=False):
@@ -1225,6 +1266,20 @@ def _normalize_primary_key(tname, t, warn=True, authoritative=False):
     if missing and warn:
         print(f"Warning: table {tname!r} primary_key names column(s) not present: "
               f"{', '.join(missing)}", file=sys.stderr)
+    # Single normalization point for the contract "every PK column has
+    # primary: true; primary_key is a str for one column, an ordered list for a
+    # composite key, None for none": re-derive primary_key from the (now
+    # corrected) column flags. Names already in pk_names keep their declared
+    # order; flagged columns it didn't list follow in column order. With no
+    # flagged column at all (a sparse table, or a PK naming only absent
+    # columns) the declared value is left alone so the warning above stays true.
+    flagged = [c['name'] for c in t['columns'] if c.get('primary')]
+    if flagged:
+        ordered = [n for n in pk_names if n in flagged]
+        ordered += [n for n in flagged if n not in ordered]
+        t['primary_key'] = ordered[0] if len(ordered) == 1 else ordered
+    elif not pk_names:
+        t['primary_key'] = None
 
 def merge_ir(layers, quiet=False):
     """Merge an ordered list of ProviderResults (low→high spec priority — the
@@ -1307,33 +1362,61 @@ def merge_ir(layers, quiet=False):
             t['schema_missing'] = True
     return result
 
+def _conventional_fk_for(col, target):
+    """Is `col` the conventional FK column pointing at table `target`
+    (`<singular(target)>_id`)? Same stem->table resolution as
+    infer_fk_associations: the pluralized stem, or the stem as-is."""
+    if not col or not col.endswith('_id'):
+        return False
+    stem = col[:-3]
+    return pluralize(stem) == target or stem == target
+
 def reconcile_db_fks(tables):
     """Phase B (§8.5) — edge-level DB/schema-FK reconciliation: an explicit
     (non-db_fk, non-schema_fk, non-inferred) association covering an
-    undirected {source, target} pair drops the DB/schema FK for that pair when
-    the explicit side names no column or the same column; a dropped has_one
-    DB/schema FK upgrades a lone covering belongs_to to has_one in place.
-    belongs_to alone doesn't assert cardinality in Rails, so dropping a 1:1
-    DB/schema FK outright would silently discard its 1:1 signal. A
-    'schema_fk' association (rails.schema's static parse of a foreign-key
+    undirected {source, target} pair drops the matching DB/schema FK for that
+    pair; a dropped has_one DB/schema FK upgrades a lone covering belongs_to to
+    has_one in place. belongs_to alone doesn't assert cardinality in Rails, so
+    dropping a 1:1 DB/schema FK outright would silently discard its 1:1 signal.
+
+    What "covering" means depends on whether the explicit side names a column:
+      * WITH a foreign_key, it covers only the machine FK on that same column.
+      * WITHOUT a foreign_key (a bare `has_many :posts`), the explicit side
+        cannot say which FK it describes, so it covers (1) the pair's only
+        machine FK if there is exactly one; (2) when the pair has two or more,
+        only the one whose column is the conventional `<singular(referenced
+        table)>_id` (posts.user_id for users<->posts); (3) otherwise nothing —
+        guessing would silently discard a real edge (e.g. posts.editor_id).
+    A 'schema_fk' association (rails.schema's static parse of a foreign-key
     definition) is treated exactly like 'db_fk' here — same covered-by-
     explicit drop, same has_one upgrade — since it is the same kind of
     machine-derived, un-named edge; only its representative-provenance rank
     (§9.1, below db_fk) tells them apart at the field-authority level. Mutates
     `tables` in place and returns the number of DB/schema FKs removed."""
     explicit_by_pair = {}
+    machine_count = {}
     for name, t in tables.items():
         for a in t['associations']:
+            pair = frozenset((name, a['target']))
             if _assoc_provenance(a) in ('declared', 'manual'):
-                explicit_by_pair.setdefault(frozenset((name, a['target'])), []).append((name, a))
+                explicit_by_pair.setdefault(pair, []).append((name, a))
+            elif _assoc_provenance(a) in ('db_fk', 'schema_fk'):
+                machine_count[pair] = machine_count.get(pair, 0) + 1
+
+    def covers(ea, name, a):
+        if ea.get('foreign_key'):
+            return ea['foreign_key'] == a.get('foreign_key')
+        pair = frozenset((name, a['target']))
+        return (machine_count.get(pair, 0) == 1
+                or _conventional_fk_for(a.get('foreign_key'), a['target']))
+
     removed = 0
     for name, t in tables.items():
         kept = []
         for a in t['associations']:
             if _assoc_provenance(a) in ('db_fk', 'schema_fk'):
                 candidates = explicit_by_pair.get(frozenset((name, a['target'])), [])
-                covering = [(n, ea) for n, ea in candidates
-                            if not ea.get('foreign_key') or ea['foreign_key'] == a.get('foreign_key')]
+                covering = [(n, ea) for n, ea in candidates if covers(ea, name, a)]
                 if covering:
                     has_cardinality = any(ea['type'] in ('has_one', 'has_many') for _, ea in covering)
                     if a['type'] == 'has_one' and not has_cardinality:
@@ -2351,6 +2434,15 @@ def parse_prisma(schema_path):
                 continue
             target = table_of(ftype)
             fields = re.search(r'fields:\s*\[\s*(\w+)', rest)
+            if fields:
+                all_fields = re.search(r'fields:\s*\[([^\]]*)\]', rest)
+                names = [f.strip() for f in all_fields.group(1).split(',') if f.strip()] \
+                    if all_fields else []
+                if len(names) > 1:
+                    print(f"Warning: prisma model {model!r} relation {fname!r} has a composite "
+                          f"foreign key ({', '.join(names)}); only the first column "
+                          f"({names[0]}) is shown; composite FKs are not yet supported",
+                          file=sys.stderr)
             if is_list:
                 # the SAME relation has a list field on the other side too ->
                 # implicit many-to-many (see paired_list_field for why the
@@ -2817,7 +2909,7 @@ def parse_sqlalchemy(root):
                 continue
             bases = [b.attr if isinstance(b, ast.Attribute) else
                      b.id if isinstance(b, ast.Name) else '' for b in node.bases]
-            tablename, abstract, fields = None, False, []
+            tablename, abstract, fields, table_args_fks = None, False, [], []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
                 if (fname_ is None and isinstance(stmt, ast.AnnAssign)
@@ -2837,6 +2929,17 @@ def parse_sqlalchemy(root):
                     tablename = value.value
                 elif fname_ == '__abstract__' and isinstance(value, ast.Constant):
                     abstract = bool(value.value)
+                elif fname_ == '__table_args__':
+                    # ForeignKeyConstraint([...], [...]) here is not read: note
+                    # it (pass 2 knows the table name) rather than drop it silently
+                    for el in ast.walk(value):
+                        if (isinstance(el, ast.Call)
+                                and _sqlalchemy_call_name(el) == 'ForeignKeyConstraint'):
+                            cols_node = el.args[0] if el.args else None
+                            names = ([e.value for e in cols_node.elts
+                                      if isinstance(e, ast.Constant)]
+                                     if isinstance(cols_node, (ast.List, ast.Tuple)) else [])
+                            table_args_fks.append((names, el.lineno))
                 elif isinstance(value, ast.Call):
                     call_name = _sqlalchemy_call_name(value)
                     if call_name in _SQLALCHEMY_COLUMN_CALLS:
@@ -2850,7 +2953,8 @@ def parse_sqlalchemy(root):
             # equivalent app boundary) silently keeps the last one parsed;
             # narrow enough not to special-case for a single-project overlay.
             classes[node.name] = {'bases': bases, 'tablename': tablename, 'abstract': abstract,
-                                  'fields': fields, 'file': str(path), 'lineno': node.lineno}
+                                  'fields': fields, 'file': str(path), 'lineno': node.lineno,
+                                  'table_args_fks': table_args_fks}
 
     # `class Base(DeclarativeBase): pass` (the 2.0-style app-defined base) is
     # a declarative BASE, not a model: no __tablename__, no columns or
@@ -2915,6 +3019,15 @@ def parse_sqlalchemy(root):
             concrete.append(name)
             warnings.append(f"{c['file']}:{c['lineno']}: model class {name!r} has no "
                             f"__tablename__ — using {table_of[name]!r}")
+
+    for name in concrete:
+        for names, lineno in classes[name]['table_args_fks']:
+            what = (f"composite foreign key ({', '.join(names)})" if len(names) > 1
+                    else f"ForeignKeyConstraint ({', '.join(names) or '?'})")
+            warnings.append(
+                f"{classes[name]['file']}:{lineno}: table {table_of[name]!r} {what} in "
+                f"__table_args__ is ignored; composite FKs are not yet supported "
+                f"(declare single-column ForeignKey(...) on the column to show an edge)")
 
     def call_type_name(node):
         if isinstance(node, ast.Call):
@@ -2992,7 +3105,9 @@ def parse_sqlalchemy(root):
             col_name = physical or f['name']
             primary = bool(const(kw.get('primary_key')))
             if primary:
-                pk = col_name
+                # composite PK: every primary column, in declaration order
+                pk = col_name if pk is None else (
+                    [pk, col_name] if isinstance(pk, str) else pk + [col_name])
             ann_name, ann_collection, ann_optional = _unwrap_mapped_annotation(f.get('annotation'))
             # In the 2.0 style the annotation, not a keyword, is what declares
             # nullability: `Mapped[str]` is NOT NULL, `Mapped[Optional[str]]`
@@ -14474,28 +14589,29 @@ def emit_digest_document(tables, notes_data, groups_data, title=None, verbose=Fa
 #
 # THE LOSSY CONTRACT — read this before touching Ref generation:
 #
-#   Only `belongs_to` associations with a truthy `foreign_key` ever produce a
-#   `Ref:` line. This is narrower than it looks, and deliberately so. Across
-#   every provider in this codebase (db/base.py, frameworks/rails.py,
-#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s
-#   `foreign_key` ALWAYS names a column on that association's own/declaring
-#   table — every provider agrees on this, so it's always safe to render
-#   `Ref: <this table>.<fk> > <target>.<target pk>`.
+#   `belongs_to` associations with a truthy `foreign_key` produce
+#   `Ref: <this table>.<fk> > <target>.<target pk>` (many-to-one). Across every
+#   provider in this codebase (db/base.py, frameworks/rails.py,
+#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s `foreign_key`
+#   ALWAYS names a column on that association's own/declaring table, so this
+#   is always safe.
 #
-#   `has_one`'s `foreign_key` is NOT safe the same way: it is AMBIGUOUS across
-#   providers. db/base.py and frameworks/prisma.py both auto-label a
-#   same-table unique FK column as `has_one` (for them, `foreign_key` is
-#   still a column on the DECLARING table, exactly like belongs_to) — but
-#   frameworks/rails.py's hand-written `has_one :profile, foreign_key: :xyz`
-#   scan means the OPPOSITE: `xyz` names a column on the OTHER (target)
-#   table, not this one. Once an association reaches canonical_schema there
-#   is no remaining signal for which provider produced a given `has_one`, so
-#   a `has_one`'s `foreign_key` cannot be safely resolved to a `Ref:` without
-#   risking a Ref that points at a column that doesn't exist on the source
-#   table (silently WRONG DBML, not just incomplete). So `has_one`/
-#   `has_many`/`has_and_belongs_to_many` are excluded from Ref generation
-#   ENTIRELY — only ever `belongs_to`. Do not "fix" this by adding `has_one`
-#   back in; it would ship a wrong Ref for Rails schemas.
+#   `has_one`'s `foreign_key` is AMBIGUOUS across providers. db/base.py,
+#   frameworks/prisma.py and frameworks/django.py label a same-table unique FK
+#   column as `has_one` (the column is on the DECLARING table, exactly like
+#   belongs_to) — but frameworks/rails.py's hand-written `has_one :profile,
+#   foreign_key: :xyz` means the OPPOSITE: `xyz` names a column on the OTHER
+#   (target) table. Once an association reaches canonical_schema there is no
+#   signal for which provider produced it, so the column itself is the
+#   discriminator: a `has_one` is emitted as the one-to-one
+#   `Ref: <this table>.<fk> - <target>.<target pk>` ONLY when its
+#   `foreign_key` column exists on the source table AND NOT on the target
+#   table (then the FK is unambiguously owned by the source — our own DBML
+#   parser's `Ref: a.b - c.d`, DB/Prisma/Django unique FKs). Every other
+#   `has_one` (Rails-style FK on the target, no foreign_key, a column present
+#   on both sides) stays omitted — a wrong Ref would be silently WRONG DBML —
+#   and one stderr warning reports how many were omitted. `has_many`/
+#   `has_and_belongs_to_many` never produce a Ref.
 #
 #   A polymorphic `belongs_to` is skipped silently (no warning) — its
 #   `target` is a synthetic, tableless placeholder (canonical_schema keeps it
@@ -14699,29 +14815,40 @@ def _render_table(name, t):
 
 def _collect_refs(tables):
     """Every `Ref:` tuple `(source_table, foreign_key, target_table,
-    target_pk_column)` this schema resolves to, sorted by that same tuple for
-    deterministic output. See the module docstring for the full lossy-
-    contract reasoning; in short: only `belongs_to` + truthy `foreign_key`,
-    never `has_one`/`has_many`/`has_and_belongs_to_many`; a polymorphic
-    belongs_to is skipped silently; a target with no single-column PK is
-    skipped with a stderr warning. Dedups defensively on
-    (source_table, foreign_key, target_table), keeping only the first
-    occurrence, should a duplicate somehow occur."""
-    seen = set()
-    kept = []
+    target_pk_column, op)` this schema resolves to, sorted for deterministic
+    output; `op` is `>` (many-to-one, from a `belongs_to`) or `-` (one-to-one,
+    from a `has_one` whose FK column lives on the source table and not on the
+    target). See the module docstring for the full lossy-contract reasoning:
+    other `has_one`s (and has_many/habtm) are omitted, with ONE stderr warning
+    carrying their count; a polymorphic `belongs_to` is skipped silently; a
+    target with no single-column PK is skipped with a stderr warning. Dedups
+    defensively on (source_table, foreign_key, target_table); a one-to-one
+    wins over a many-to-one on the same key."""
+    kept = {}
+    omitted_has_one = 0
     for name in sorted(tables):
         t = tables[name]
         for a in t.get('associations', []):
-            if a.get('type') != 'belongs_to' or not a.get('foreign_key'):
+            typ = a.get('type')
+            if typ not in ('belongs_to', 'has_one'):
                 continue
             if a.get('polymorphic'):
                 continue  # synthetic tableless target — nothing real to reference
+            fk = a.get('foreign_key')
             target = a['target']
-            fk = a['foreign_key']
-            key = (name, fk, target)
-            if key in seen:
+            if typ == 'has_one':
+                src_cols = {c['name'] for c in t.get('columns', [])}
+                tgt_cols = {c['name'] for c in tables[target].get('columns', [])}
+                if not fk or fk not in src_cols or fk in tgt_cols:
+                    omitted_has_one += 1
+                    continue
+            elif not fk:
                 continue
-            seen.add(key)
+            key = (name, fk, target)
+            if key in kept:
+                if typ == 'has_one':
+                    kept[key] = (kept[key][0], '-')
+                continue
             target_table = tables[target]  # guaranteed present: canonical_schema
                                             # already pruned any dangling non-poly target
             target_primary = _composite_pk_columns(target_table.get('columns', []))
@@ -14729,9 +14856,12 @@ def _collect_refs(tables):
                 print(f'Warning: --emit-dbml: skipping Ref {name}.{fk} -> {target} '
                       '(target has no single-column primary key)', file=sys.stderr)
                 continue
-            kept.append((name, fk, target, target_primary[0]))
-    kept.sort()
-    return kept
+            kept[key] = (target_primary[0], '-' if typ == 'has_one' else '>')
+    if omitted_has_one:
+        print(f'Warning: --emit-dbml: {omitted_has_one} has_one association(s) not emitted '
+              '(foreign key is on the target table or not named; DBML Refs are written '
+              'from the FK-owning side only)', file=sys.stderr)
+    return sorted((n, fk, tg, pk, op) for (n, fk, tg), (pk, op) in kept.items())
 
 
 def render_dbml(schema):
@@ -14755,8 +14885,8 @@ def render_dbml(schema):
     refs = _collect_refs(tables)
     if refs:
         lines.append('')
-        for source, fk, target, target_pk in refs:
-            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} > {_ident(target)}.{_ident(target_pk)}')
+        for source, fk, target, target_pk, op in refs:
+            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} {op} {_ident(target)}.{_ident(target_pk)}')
 
     return '\n'.join(lines) + '\n'
 
@@ -16620,6 +16750,8 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        for ix in t.get('indexes', []):
+            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')
@@ -16741,10 +16873,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     if args.only:
         pats = patterns(args.only)
-        tables = {k: v for k, v in tables.items() if any(fnmatch(k, p) for p in pats)}
+        tables = {k: v for k, v in tables.items() if any(fnmatchcase(k, p) for p in pats)}
     if args.exclude:
         pats = patterns(args.exclude)
-        tables = {k: v for k, v in tables.items() if not any(fnmatch(k, p) for p in pats)}
+        tables = {k: v for k, v in tables.items() if not any(fnmatchcase(k, p) for p in pats)}
     if args.only or args.exclude:
         if not tables:
             sys.exit('Error: no tables left after --only/--exclude filtering')

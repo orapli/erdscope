@@ -16,28 +16,29 @@
 #
 # THE LOSSY CONTRACT — read this before touching Ref generation:
 #
-#   Only `belongs_to` associations with a truthy `foreign_key` ever produce a
-#   `Ref:` line. This is narrower than it looks, and deliberately so. Across
-#   every provider in this codebase (db/base.py, frameworks/rails.py,
-#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s
-#   `foreign_key` ALWAYS names a column on that association's own/declaring
-#   table — every provider agrees on this, so it's always safe to render
-#   `Ref: <this table>.<fk> > <target>.<target pk>`.
+#   `belongs_to` associations with a truthy `foreign_key` produce
+#   `Ref: <this table>.<fk> > <target>.<target pk>` (many-to-one). Across every
+#   provider in this codebase (db/base.py, frameworks/rails.py,
+#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s `foreign_key`
+#   ALWAYS names a column on that association's own/declaring table, so this
+#   is always safe.
 #
-#   `has_one`'s `foreign_key` is NOT safe the same way: it is AMBIGUOUS across
-#   providers. db/base.py and frameworks/prisma.py both auto-label a
-#   same-table unique FK column as `has_one` (for them, `foreign_key` is
-#   still a column on the DECLARING table, exactly like belongs_to) — but
-#   frameworks/rails.py's hand-written `has_one :profile, foreign_key: :xyz`
-#   scan means the OPPOSITE: `xyz` names a column on the OTHER (target)
-#   table, not this one. Once an association reaches canonical_schema there
-#   is no remaining signal for which provider produced a given `has_one`, so
-#   a `has_one`'s `foreign_key` cannot be safely resolved to a `Ref:` without
-#   risking a Ref that points at a column that doesn't exist on the source
-#   table (silently WRONG DBML, not just incomplete). So `has_one`/
-#   `has_many`/`has_and_belongs_to_many` are excluded from Ref generation
-#   ENTIRELY — only ever `belongs_to`. Do not "fix" this by adding `has_one`
-#   back in; it would ship a wrong Ref for Rails schemas.
+#   `has_one`'s `foreign_key` is AMBIGUOUS across providers. db/base.py,
+#   frameworks/prisma.py and frameworks/django.py label a same-table unique FK
+#   column as `has_one` (the column is on the DECLARING table, exactly like
+#   belongs_to) — but frameworks/rails.py's hand-written `has_one :profile,
+#   foreign_key: :xyz` means the OPPOSITE: `xyz` names a column on the OTHER
+#   (target) table. Once an association reaches canonical_schema there is no
+#   signal for which provider produced it, so the column itself is the
+#   discriminator: a `has_one` is emitted as the one-to-one
+#   `Ref: <this table>.<fk> - <target>.<target pk>` ONLY when its
+#   `foreign_key` column exists on the source table AND NOT on the target
+#   table (then the FK is unambiguously owned by the source — our own DBML
+#   parser's `Ref: a.b - c.d`, DB/Prisma/Django unique FKs). Every other
+#   `has_one` (Rails-style FK on the target, no foreign_key, a column present
+#   on both sides) stays omitted — a wrong Ref would be silently WRONG DBML —
+#   and one stderr warning reports how many were omitted. `has_many`/
+#   `has_and_belongs_to_many` never produce a Ref.
 #
 #   A polymorphic `belongs_to` is skipped silently (no warning) — its
 #   `target` is a synthetic, tableless placeholder (canonical_schema keeps it
@@ -241,29 +242,40 @@ def _render_table(name, t):
 
 def _collect_refs(tables):
     """Every `Ref:` tuple `(source_table, foreign_key, target_table,
-    target_pk_column)` this schema resolves to, sorted by that same tuple for
-    deterministic output. See the module docstring for the full lossy-
-    contract reasoning; in short: only `belongs_to` + truthy `foreign_key`,
-    never `has_one`/`has_many`/`has_and_belongs_to_many`; a polymorphic
-    belongs_to is skipped silently; a target with no single-column PK is
-    skipped with a stderr warning. Dedups defensively on
-    (source_table, foreign_key, target_table), keeping only the first
-    occurrence, should a duplicate somehow occur."""
-    seen = set()
-    kept = []
+    target_pk_column, op)` this schema resolves to, sorted for deterministic
+    output; `op` is `>` (many-to-one, from a `belongs_to`) or `-` (one-to-one,
+    from a `has_one` whose FK column lives on the source table and not on the
+    target). See the module docstring for the full lossy-contract reasoning:
+    other `has_one`s (and has_many/habtm) are omitted, with ONE stderr warning
+    carrying their count; a polymorphic `belongs_to` is skipped silently; a
+    target with no single-column PK is skipped with a stderr warning. Dedups
+    defensively on (source_table, foreign_key, target_table); a one-to-one
+    wins over a many-to-one on the same key."""
+    kept = {}
+    omitted_has_one = 0
     for name in sorted(tables):
         t = tables[name]
         for a in t.get('associations', []):
-            if a.get('type') != 'belongs_to' or not a.get('foreign_key'):
+            typ = a.get('type')
+            if typ not in ('belongs_to', 'has_one'):
                 continue
             if a.get('polymorphic'):
                 continue  # synthetic tableless target — nothing real to reference
+            fk = a.get('foreign_key')
             target = a['target']
-            fk = a['foreign_key']
-            key = (name, fk, target)
-            if key in seen:
+            if typ == 'has_one':
+                src_cols = {c['name'] for c in t.get('columns', [])}
+                tgt_cols = {c['name'] for c in tables[target].get('columns', [])}
+                if not fk or fk not in src_cols or fk in tgt_cols:
+                    omitted_has_one += 1
+                    continue
+            elif not fk:
                 continue
-            seen.add(key)
+            key = (name, fk, target)
+            if key in kept:
+                if typ == 'has_one':
+                    kept[key] = (kept[key][0], '-')
+                continue
             target_table = tables[target]  # guaranteed present: canonical_schema
                                             # already pruned any dangling non-poly target
             target_primary = _composite_pk_columns(target_table.get('columns', []))
@@ -271,9 +283,12 @@ def _collect_refs(tables):
                 print(f'Warning: --emit-dbml: skipping Ref {name}.{fk} -> {target} '
                       '(target has no single-column primary key)', file=sys.stderr)
                 continue
-            kept.append((name, fk, target, target_primary[0]))
-    kept.sort()
-    return kept
+            kept[key] = (target_primary[0], '-' if typ == 'has_one' else '>')
+    if omitted_has_one:
+        print(f'Warning: --emit-dbml: {omitted_has_one} has_one association(s) not emitted '
+              '(foreign key is on the target table or not named; DBML Refs are written '
+              'from the FK-owning side only)', file=sys.stderr)
+    return sorted((n, fk, tg, pk, op) for (n, fk, tg), (pk, op) in kept.items())
 
 
 def render_dbml(schema):
@@ -297,8 +312,8 @@ def render_dbml(schema):
     refs = _collect_refs(tables)
     if refs:
         lines.append('')
-        for source, fk, target, target_pk in refs:
-            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} > {_ident(target)}.{_ident(target_pk)}')
+        for source, fk, target, target_pk, op in refs:
+            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} {op} {_ident(target)}.{_ident(target_pk)}')
 
     return '\n'.join(lines) + '\n'
 

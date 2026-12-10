@@ -349,6 +349,8 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        for ix in t.get('indexes', []):
+            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')
@@ -470,10 +472,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     if args.only:
         pats = patterns(args.only)
-        tables = {k: v for k, v in tables.items() if any(fnmatch(k, p) for p in pats)}
+        tables = {k: v for k, v in tables.items() if any(fnmatchcase(k, p) for p in pats)}
     if args.exclude:
         pats = patterns(args.exclude)
-        tables = {k: v for k, v in tables.items() if not any(fnmatch(k, p) for p in pats)}
+        tables = {k: v for k, v in tables.items() if not any(fnmatchcase(k, p) for p in pats)}
     if args.only or args.exclude:
         if not tables:
             sys.exit('Error: no tables left after --only/--exclude filtering')

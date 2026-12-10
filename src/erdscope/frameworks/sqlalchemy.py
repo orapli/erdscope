@@ -198,7 +198,7 @@ def parse_sqlalchemy(root):
                 continue
             bases = [b.attr if isinstance(b, ast.Attribute) else
                      b.id if isinstance(b, ast.Name) else '' for b in node.bases]
-            tablename, abstract, fields = None, False, []
+            tablename, abstract, fields, table_args_fks = None, False, [], []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
                 if (fname_ is None and isinstance(stmt, ast.AnnAssign)
@@ -218,6 +218,17 @@ def parse_sqlalchemy(root):
                     tablename = value.value
                 elif fname_ == '__abstract__' and isinstance(value, ast.Constant):
                     abstract = bool(value.value)
+                elif fname_ == '__table_args__':
+                    # ForeignKeyConstraint([...], [...]) here is not read: note
+                    # it (pass 2 knows the table name) rather than drop it silently
+                    for el in ast.walk(value):
+                        if (isinstance(el, ast.Call)
+                                and _sqlalchemy_call_name(el) == 'ForeignKeyConstraint'):
+                            cols_node = el.args[0] if el.args else None
+                            names = ([e.value for e in cols_node.elts
+                                      if isinstance(e, ast.Constant)]
+                                     if isinstance(cols_node, (ast.List, ast.Tuple)) else [])
+                            table_args_fks.append((names, el.lineno))
                 elif isinstance(value, ast.Call):
                     call_name = _sqlalchemy_call_name(value)
                     if call_name in _SQLALCHEMY_COLUMN_CALLS:
@@ -231,7 +242,8 @@ def parse_sqlalchemy(root):
             # equivalent app boundary) silently keeps the last one parsed;
             # narrow enough not to special-case for a single-project overlay.
             classes[node.name] = {'bases': bases, 'tablename': tablename, 'abstract': abstract,
-                                  'fields': fields, 'file': str(path), 'lineno': node.lineno}
+                                  'fields': fields, 'file': str(path), 'lineno': node.lineno,
+                                  'table_args_fks': table_args_fks}
 
     # `class Base(DeclarativeBase): pass` (the 2.0-style app-defined base) is
     # a declarative BASE, not a model: no __tablename__, no columns or
@@ -296,6 +308,15 @@ def parse_sqlalchemy(root):
             concrete.append(name)
             warnings.append(f"{c['file']}:{c['lineno']}: model class {name!r} has no "
                             f"__tablename__ — using {table_of[name]!r}")
+
+    for name in concrete:
+        for names, lineno in classes[name]['table_args_fks']:
+            what = (f"composite foreign key ({', '.join(names)})" if len(names) > 1
+                    else f"ForeignKeyConstraint ({', '.join(names) or '?'})")
+            warnings.append(
+                f"{classes[name]['file']}:{lineno}: table {table_of[name]!r} {what} in "
+                f"__table_args__ is ignored; composite FKs are not yet supported "
+                f"(declare single-column ForeignKey(...) on the column to show an edge)")
 
     def call_type_name(node):
         if isinstance(node, ast.Call):
@@ -373,7 +394,9 @@ def parse_sqlalchemy(root):
             col_name = physical or f['name']
             primary = bool(const(kw.get('primary_key')))
             if primary:
-                pk = col_name
+                # composite PK: every primary column, in declaration order
+                pk = col_name if pk is None else (
+                    [pk, col_name] if isinstance(pk, str) else pk + [col_name])
             ann_name, ann_collection, ann_optional = _unwrap_mapped_annotation(f.get('annotation'))
             # In the 2.0 style the annotation, not a keyword, is what declares
             # nullability: `Mapped[str]` is NOT NULL, `Mapped[Optional[str]]`

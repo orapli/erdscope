@@ -25,3 +25,4 @@ Table users {
 
 Ref: posts.parent_id > posts.id
 Ref: posts.user_id > users.id
+Ref: profiles.user_id - users.id

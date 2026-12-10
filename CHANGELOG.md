@@ -78,6 +78,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merge pass; `relations:` entries reject unknown keys and non-boolean
   `one_to_one`; `erdscope demo --no-html` no longer opens a browser tab for a
   page it never wrote.
+- **Config association drops only remove lower-layer associations.** A config
+  `drop: true` entry used to also erase an association the same config layer
+  re-added on that column (`[{drop}, {name: author, ...}]` silently produced no
+  edge); the re-add is now kept.
+- **A column-less explicit association no longer swallows every FK of a table
+  pair.** `users has_many :posts` with no `foreign_key` covered both
+  `posts.author_id` and `posts.editor_id`; it now covers the pair's only FK, or
+  (with several) just the conventional `<singular>_id` one, and the rest stay.
+- **`--only`/`--exclude` patterns are case-sensitive on every platform**
+  (previously case-insensitive on Windows only).
+- **Composite primary keys are reported consistently.** `primary_key` is a
+  string for one column and an ordered list for a composite key (previously the
+  DB adapters and SQLAlchemy kept only one column); every PK column carries
+  `primary: true`.
+- **Composite foreign keys are no longer truncated silently.** Prisma
+  `fields: [a, b]` (only the first column is shown), SQLAlchemy
+  `ForeignKeyConstraint` in `__table_args__` (ignored) and SQLite multi-column
+  FKs (shown per column) now print a warning; full support is planned.
+- **`--emit-dbml` emits one-to-one Refs.** A `has_one` whose FK column lives on
+  the source table (and not on the target) is written as
+  `Ref: profiles.user_id - users.id`; other `has_one` associations are still
+  omitted, with one warning stating how many.
+- **A partial unique index no longer makes an FK look one-to-one** (PostgreSQL
+  `WHERE` indexes, SQLite partial indexes; also `--infer-fk` and `relations:`).
+  The index is still listed as unique; the marker is internal and never written.
 
 ### Changed
 

@@ -201,7 +201,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
-    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME)
+    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
+                 [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
+                 partial (`WHERE ...`) index; it is kept as the private
+                 `_partial` marker (never output) and excluded from 1:1 detection
     """
     tables = {}
     for tname, tcomment in table_rows:
@@ -222,16 +225,31 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['extra'] = extra
         if comment:
             c['comment'] = comment
-        if key == 'PRI' and t['primary_key'] is None:
-            t['primary_key'] = col
+        if key == 'PRI':
+            # contract: str for a single-column PK, an ordered list for a
+            # composite one (column order — COLUMN_KEY carries no key position)
+            pk = t['primary_key']
+            if pk is None:
+                t['primary_key'] = col
+            elif isinstance(pk, str):
+                t['primary_key'] = [pk, col]
+            else:
+                pk.append(col)
         t['columns'].append(c)
     idx = {}
-    for tname, iname, non_unique, seq, col in index_rows:
+    for row in index_rows:
+        tname, iname, non_unique, seq, col = row[:5]
+        partial = len(row) > 5 and str(row[5]) in ('1', 'True', 't', 'true')
         if tname not in tables:
             continue
         key = (tname, iname)
         e = idx.setdefault(key, {'name': iname, 'columns': [],
                                  'unique': str(non_unique) in ('0', 'False')})
+        if partial and e['unique']:
+            # a partial unique index is unique only over the rows its predicate
+            # selects, so it must not make an FK look 1:1. Private marker:
+            # serialize_for_viewer strips it, every other output whitelists keys.
+            e['_partial'] = True
         if not col:
             # functional/expression index component (MySQL 8 reports
             # COLUMN_NAME NULL): no column to show. The index no longer covers
@@ -263,4 +281,5 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 def _unique_single_col(table, col):
     """True if `col` is, by itself, the entire column list of some unique
     index on `table` — the DB-level signal for "this FK is really 1:1"."""
-    return any(ix['unique'] and ix['columns'] == [col] for ix in table['indexes'])
+    return any(ix['unique'] and not ix.get('_partial') and ix['columns'] == [col]
+               for ix in table['indexes'])
