@@ -6,15 +6,16 @@ def mysql_query_rows(url, sql):
     Prefers PyMySQL when installed; otherwise shells out to the mysql CLI,
     so the tool itself stays dependency-free."""
     u = urlparse(url)
-    host, port, db = u.hostname or '127.0.0.1', u.port or 3306, u.path.lstrip('/')
+    host, port, db = u.hostname or '127.0.0.1', u.port or 3306, _url_unquote(u.path.lstrip('/'))
+    user, upass = _url_unquote(u.username), _url_unquote(u.password)
     try:
         import pymysql
     except ImportError:
         pymysql = None
     if pymysql:
         try:
-            conn = pymysql.connect(host=host, port=port, user=u.username,
-                                   password=u.password or os.environ.get('MYSQL_PWD', ''),
+            conn = pymysql.connect(host=host, port=port, user=user,
+                                   password=upass or os.environ.get('MYSQL_PWD', ''),
                                    database=db, charset='utf8mb4')
         except pymysql.err.MySQLError as e:
             # wrong host/password/db is the single most common daily failure
@@ -38,24 +39,25 @@ def mysql_query_rows(url, sql):
     # the literal two-char marker \N, all unescaped below.
     cmd = ['mysql', '--batch', '--skip-column-names',
            '--default-character-set=utf8mb4', '-h', host, '-P', str(port)]
-    if u.username:
-        cmd += ['-u', u.username]
+    if user:
+        cmd += ['-u', user]
     cmd += [db, '-e', sql]
     env = dict(os.environ)
-    if u.password:
-        env['MYSQL_PWD'] = u.password  # keep the password off the argv
+    if upass:
+        env['MYSQL_PWD'] = upass  # keep the password off the argv
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, env=env)
     except FileNotFoundError:
         sys.exit('Error: neither PyMySQL nor the mysql CLI is available '
                  '(pip install pymysql, or install a MySQL client)')
     if r.returncode != 0:
-        sys.exit(f'Error: mysql query failed: {r.stderr.strip()}')
+        sys.exit(f'Error: mysql query failed: '
+                 f"{r.stderr.decode('utf-8', errors='replace').strip()}")
     return [tuple(_unescape_mysql_field(v) for v in line.split('\t'))
-            for line in r.stdout.splitlines()]
+            for line in _cli_lines(r.stdout)]
 
 def parse_mysql(url):
-    db = urlparse(url).path.lstrip('/')
+    db = _url_unquote(urlparse(url).path.lstrip('/'))
     if not re.fullmatch(r'\w+', db or ''):
         sys.exit('Error: the mysql URL must include a database name, '
                  'e.g. mysql://readonly@127.0.0.1:3307/myapp_production')

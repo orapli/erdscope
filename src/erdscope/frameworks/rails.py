@@ -45,7 +45,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
     # model of their own) can be resolved transitively below, the same way
     # parse_django resolves models.Model through abstract base classes.
     class_info = {}
-    for path in models_dir.rglob('*.rb'):
+    for path in sorted(models_dir.rglob('*.rb')):
         try:
             content = path.read_text(encoding='utf-8', errors='replace')
         except Exception:
@@ -162,11 +162,11 @@ def _parse_rails_models(models_dir, fragment, table_map):
         ):
             assoc_type, sym, opts = m2.group(1), m2.group(2), m2.group(3)
             through_m = re.search(r'through:\s*:(\w+)', opts)
-            class_m   = re.search(r"class_name:\s*['\"]([^'\"]+)['\"]", opts)
-            fk_m      = re.search(r"foreign_key:\s*['\"]([^'\"]+)['\"]", opts)
+            class_m   = re.search(r"(?::class_name\s*=>|\bclass_name:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
+            fk_m      = re.search(r"(?::foreign_key\s*=>|\bforeign_key:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
             poly      = re.search(r'polymorphic:\s*true', opts) is not None
             if class_m:
-                target_table = class_to_table(class_m.group(1))
+                target_table = class_to_table(class_m.group(1) or class_m.group(2))
             elif assoc_type in ('belongs_to', 'has_one'):
                 target_table = pluralize(to_snake(sym))
             else:
@@ -174,7 +174,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
             target_table = target_override.get(target_table, target_table)
             assoc = {'type': assoc_type, 'name': sym, 'target': target_table}
             if through_m: assoc['through'] = through_m.group(1)
-            if fk_m:      assoc['foreign_key'] = fk_m.group(1)
+            if fk_m:      assoc['foreign_key'] = fk_m.group(1) or fk_m.group(2)
             # belongs_to holds the FK on *this* table; without an explicit
             # foreign_key: option Rails defaults to the convention column —
             # backfill it so FK badges/inference have a real column to point

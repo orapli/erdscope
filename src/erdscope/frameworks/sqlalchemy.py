@@ -201,6 +201,17 @@ def parse_sqlalchemy(root):
             tablename, abstract, fields = None, False, []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
+                if (fname_ is None and isinstance(stmt, ast.AnnAssign)
+                        and stmt.value is None and isinstance(stmt.target, ast.Name)
+                        and isinstance(stmt.annotation, ast.Subscript)
+                        and _annotation_name(stmt.annotation.value) == 'Mapped'):
+                    # annotation-only `name: Mapped[str]` (2.0 style, no
+                    # mapped_column()): a column unless its type turns out to
+                    # be a mapped class/collection — decided in pass 2, once
+                    # every class name is known
+                    fields.append({'kind': 'column', 'name': stmt.target.id, 'call': None,
+                                   'annotation': stmt.annotation, 'lineno': stmt.lineno})
+                    continue
                 if fname_ is None:
                     continue
                 if fname_ == '__tablename__' and isinstance(value, ast.Constant) and isinstance(value.value, str):
@@ -319,11 +330,13 @@ def parse_sqlalchemy(root):
     def fk_target_table(fk_call):
         # ForeignKey('table.col') / ForeignKey('schema.table.col') — always a
         # dotted string in statically-analysable code; the target table is
-        # the FIRST segment (no class->table resolution needed, unlike
-        # Rails/Django: this already names the physical table)
+        # the second-to-last segment (no class->table resolution needed,
+        # unlike Rails/Django: this already names the physical table)
         if fk_call.args and isinstance(fk_call.args[0], ast.Constant) and isinstance(fk_call.args[0].value, str):
             parts = fk_call.args[0].value.split('.')
-            return parts[0] if parts and parts[0] else None
+            if len(parts) >= 2:
+                return parts[-2] or None
+            return parts[0] or None
         return None
 
     def resolve_rel_target(node):
@@ -350,7 +363,13 @@ def parse_sqlalchemy(root):
         for f in fields:
             if f['kind'] != 'column':
                 continue
-            physical, type_node, fk_call, kw = parse_col_call(f['call'])
+            if f['call'] is None:
+                a_name, a_coll, _ = _unwrap_mapped_annotation(f.get('annotation'))
+                if a_name is None or a_coll or a_name in classes:
+                    continue  # a relationship-style annotation, not a column
+                physical, type_node, fk_call, kw = None, None, None, {}
+            else:
+                physical, type_node, fk_call, kw = parse_col_call(f['call'])
             col_name = physical or f['name']
             primary = bool(const(kw.get('primary_key')))
             if primary:

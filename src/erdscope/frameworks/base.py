@@ -213,3 +213,47 @@ def infer_fk_associations(tables):
             outgoing.add(target)
             added += 1
     return added
+
+
+def _split_top_level(s):
+    """Split `s` on commas at bracket/paren/brace depth 0 and outside quotes —
+    shared by call-argument lists, `[...]` arrays, and `{...}` hashes."""
+    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            cur.append(c)
+            if c == '\\' and i + 1 < n:
+                cur.append(s[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in '\'"':
+            quote = c
+            cur.append(c)
+            i += 1
+            continue
+        if c in '([{':
+            depth += 1
+            cur.append(c)
+            i += 1
+            continue
+        if c in ')]}':
+            depth -= 1
+            cur.append(c)
+            i += 1
+            continue
+        if c == ',' and depth == 0:
+            parts.append(''.join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    tail = ''.join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
