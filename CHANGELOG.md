@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Viewer: "Download/Copy Updated HTML" no longer corrupts data containing
+  `$`.** `$'`, `$&` or `$$` in a comment or note (PostgreSQL `$$` defaults
+  are common) were read as string-replacement patterns, so the exported page
+  could fail to load at all.
+- **Viewer: a note on a non-FK column in the Data Dictionary no longer
+  overwrites the table's note.** Non-FK column rows offer no note control
+  (column notes are not a scope); FK columns and table rows are unchanged.
+- **Viewer: the read-only Data Dictionary tab shows no edit controls** (Save
+  used to raise a `ReferenceError` there), and Escape inside the inline note
+  editor cancels only the edit instead of closing the whole dialog.
+- **DBML input:** a standalone `Ref: a.b > c.d [delete: cascade]` is parsed
+  instead of being dropped; settings brackets are found quote-aware, so
+  `[pk, note: 'see [docs]']` keeps its `pk` and `text[]` keeps its `[]`;
+  escaped quotes in identifiers round-trip.
+- **DBML output:** types with spaces (`int unsigned`) are quoted, backslashes
+  are escaped, and a multi-line note containing `'''` no longer truncates on
+  re-import.
+- **Excel:** an index without a name (DBML `[unique]`, Mermaid `UK`) no longer
+  crashes `--excel`; a table named `notes`/`groups` no longer collides with
+  the Notes/Groups sheet; XML-invalid control characters in comments are
+  removed instead of producing a workbook Excel must repair.
+- **PlantUML output:** entity aliases are unique, so non-ASCII table names
+  (`顧客`, `注文`) and `user-roles`/`user_roles` no longer collapse into one
+  entity; multi-line comments stay on one line.
+- **Rails `db/schema.rb`:** `add_foreign_key` to tables like `purchases`,
+  `courses` or `sizes` resolves the default `<singular>_id` column instead of
+  dropping the FK.
+- **Rails models:** `foreign_key: :author_id`, `class_name: :User` and the
+  `:class_name => "Topic"` hashrocket form are understood.
+- **Prisma:** `@default("{}")` no longer truncates the model, and `//` inside
+  a string (`"https://…"`) is no longer treated as a comment.
+- **SQLAlchemy:** `ForeignKey("schema.table.col")` targets the table, not the
+  schema; 2.0-style annotation-only columns (`name: Mapped[str]`) are kept.
+- **Django:** table order no longer depends on `PYTHONHASHSEED`, so the
+  generated HTML is byte-stable across runs.
+- **Laravel:** `abstract class` models are skipped, `#` comments are stripped,
+  and `hasManyThrough`/`hasOneThrough`/`morphedByMany` are reported as
+  unsupported instead of being dropped silently.
+- **MySQL:** a functional (expression) index no longer aborts the run.
+  **PostgreSQL:** `INCLUDE` columns are no longer counted as index keys.
+  Percent-encoded user names, passwords and database names in URLs are
+  decoded; CLI-client output is read as UTF-8 and split on newlines only.
+- **CLI:** the title is HTML-escaped; at most one `--emit-*` output may write
+  to stdout; a merge conflict warning is printed once instead of once per
+  merge pass; `relations:` entries reject unknown keys and non-boolean
+  `one_to_one`; `erdscope demo --no-html` no longer opens a browser tab for a
+  page it never wrote.
+
+### Changed
+
+- The build refuses a source fragment that lacks a trailing newline or that
+  redefines a top-level function or class already defined in another
+  fragment (the flat namespace made the later definition win silently).
+  Duplicated helpers were merged accordingly (`_split_top_level`, the
+  Mermaid/PlantUML edge helpers, config association identity), and the
+  `--emit-*` outputs are driven by a single table in `cli.py`.
+
 ## [0.12.2] - 2026-07-26
 
 ### Added
