@@ -67,9 +67,9 @@ def _assoc_role(a):
     so it's never wrongly merged with a real owner_fk."""
     if a.get('foreign_key'):
         return 'owner_fk'
-    if a['type'] in ('has_many', 'has_and_belongs_to_many'):
+    if a.get('type') in ('has_many', 'has_and_belongs_to_many'):
         return 'collection'
-    if a['type'] == 'has_one':
+    if a.get('type') == 'has_one':
         return 'inverse_one'
     return 'named'
 
@@ -83,9 +83,11 @@ def association_key(source_table, a):
     `belongs_to :user` matches and merges in Phase A, while a renamed
     `belongs_to :author` stays separate and Phase B reconcile_db_fks drops the
     now-covered DB FK — no double edge either way. A single-column FK is
-    normalized to a frozenset, leaving room for future composite FKs (§4.2)."""
+    normalized to a frozenset, leaving room for future composite FKs (§4.2).
+    Reads with .get() so a config DropOperation (which may omit name/type)
+    gets an identity by the same rule — see _config_assoc_identity."""
     fk = frozenset([a['foreign_key']]) if a.get('foreign_key') else frozenset()
-    key = [source_table, a['target'], fk, _assoc_role(a), a['name']]
+    key = [source_table, a.get('target'), fk, _assoc_role(a), a.get('name')]
     if a.get('through'):
         key.append(('through', a['through']))
     if a.get('polymorphic'):

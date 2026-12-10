@@ -525,29 +525,14 @@ def _check_config_indexes(indexes, path, where):
         seen.add(identity)
 
 def _config_assoc_identity(a):
-    """Stable identity for an association fragment/drop, used only for
-    Config-internal duplicate detection. Mirrors the runtime association_key
-    (§8.1) so the two never disagree about what counts as "the same" edge:
-    role (owner_fk / collection / inverse_one / named) + target + FK column +
-    name, PLUS `through` and `polymorphic` when present. Including the last two
-    is what lets two associations that share type/name/target but differ only in
-    `through` (e.g. `through: orders` vs `through: archived_orders`) coexist —
-    the runtime treats them as distinct, so the syntactic check must too. `name`
-    is part of the identity for every role, so the Rails alias pattern (`user`
-    AND `author`, both on `user_id` -> `users`) is not a duplicate; an exact
-    duplicate is still caught. Uses .get() throughout so a DropOperation (which
-    may omit name/type) is handled by the same rule."""
-    role = ('owner_fk' if a.get('foreign_key')
-            else 'collection' if a.get('type') in ('has_many', 'has_and_belongs_to_many')
-            else 'inverse_one' if a.get('type') == 'has_one'
-            else 'named')
-    fk = frozenset([a['foreign_key']]) if a.get('foreign_key') else frozenset()
-    ident = [role, a.get('target'), fk, a.get('name')]
-    if a.get('through'):
-        ident.append(('through', a['through']))
-    if a.get('polymorphic'):
-        ident.append(('polymorphic', True))
-    return tuple(ident)
+    """Identity for an association fragment/drop, used only for Config-internal
+    duplicate detection. It IS the runtime association_key (§8.1) — not a copy
+    of its rule — so the two can never disagree about what counts as "the
+    same" edge (e.g. `through: orders` vs `through: archived_orders` stay
+    distinct; the Rails alias pattern `user` + `author` on one FK is not a
+    duplicate). The owning table is the same for every association compared
+    here, so it is left out."""
+    return association_key(None, a)
 
 def _check_config_associations(assocs, path, where):
     if not isinstance(assocs, list):
