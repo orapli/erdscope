@@ -75,7 +75,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
 """
 import abc, ast, contextlib, copy, getpass, hashlib, io, os, subprocess, sys, json, re, argparse
 from html import escape as _html_escape
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import urlparse
 

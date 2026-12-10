@@ -52,3 +52,4 @@ Ref: post_tags.post_id > posts.id
 Ref: post_tags.tag_id > tags.id
 Ref: posts.parent_id > posts.id
 Ref: posts.user_id > users.id
+Ref: profiles.user_id - users.id

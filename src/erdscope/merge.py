@@ -357,6 +357,20 @@ def _normalize_primary_key(tname, t, warn=True, authoritative=False):
     if missing and warn:
         print(f"Warning: table {tname!r} primary_key names column(s) not present: "
               f"{', '.join(missing)}", file=sys.stderr)
+    # Single normalization point for the contract "every PK column has
+    # primary: true; primary_key is a str for one column, an ordered list for a
+    # composite key, None for none": re-derive primary_key from the (now
+    # corrected) column flags. Names already in pk_names keep their declared
+    # order; flagged columns it didn't list follow in column order. With no
+    # flagged column at all (a sparse table, or a PK naming only absent
+    # columns) the declared value is left alone so the warning above stays true.
+    flagged = [c['name'] for c in t['columns'] if c.get('primary')]
+    if flagged:
+        ordered = [n for n in pk_names if n in flagged]
+        ordered += [n for n in flagged if n not in ordered]
+        t['primary_key'] = ordered[0] if len(ordered) == 1 else ordered
+    elif not pk_names:
+        t['primary_key'] = None
 
 def merge_ir(layers, quiet=False):
     """Merge an ordered list of ProviderResults (low→high spec priority — the

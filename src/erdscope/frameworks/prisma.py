@@ -169,6 +169,15 @@ def parse_prisma(schema_path):
                 continue
             target = table_of(ftype)
             fields = re.search(r'fields:\s*\[\s*(\w+)', rest)
+            if fields:
+                all_fields = re.search(r'fields:\s*\[([^\]]*)\]', rest)
+                names = [f.strip() for f in all_fields.group(1).split(',') if f.strip()] \
+                    if all_fields else []
+                if len(names) > 1:
+                    print(f"Warning: prisma model {model!r} relation {fname!r} has a composite "
+                          f"foreign key ({', '.join(names)}); only the first column "
+                          f"({names[0]}) is shown; composite FKs are not yet supported",
+                          file=sys.stderr)
             if is_list:
                 # the SAME relation has a list field on the other side too ->
                 # implicit many-to-many (see paired_list_field for why the

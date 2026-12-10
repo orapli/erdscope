@@ -55,6 +55,27 @@ def postgres_query_rows(url, sql):
     return [tuple(_unescape_copy_field(v) for v in line.split('\t'))
             for line in _cli_lines(r.stdout)]
 
+def postgres_index_sql(schema):
+    """Index query. The 6th column flags a PARTIAL index (`WHERE ...`,
+    pg_index.indpred set): mysql_ir keeps it as the private `_partial` marker
+    so a conditional unique index never promotes an FK to 1:1."""
+    return (
+        f"SELECT c.relname, i.relname, "
+        f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
+        f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)), "
+        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END "
+        f"FROM pg_index ix "
+        f"JOIN pg_class c ON c.oid = ix.indrelid "
+        f"JOIN pg_class i ON i.oid = ix.indexrelid "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
+        f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
+        f"AND k.attnum > 0 "
+        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
+        f"AND NOT c.relispartition "
+        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
+        f"ORDER BY c.relname, i.relname, k.ord")
+
 def parse_postgres(url):
     """Read the schema from a live PostgreSQL database and build the IR.
 
@@ -122,21 +143,7 @@ def parse_postgres(url):
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
         f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
         f"ORDER BY conrel.relname, a.attname")
-    index_rows = postgres_query_rows(url,
-        f"SELECT c.relname, i.relname, "
-        f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
-        f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)) "
-        f"FROM pg_index ix "
-        f"JOIN pg_class c ON c.oid = ix.indrelid "
-        f"JOIN pg_class i ON i.oid = ix.indexrelid "
-        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
-        f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
-        f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
-        f"AND k.attnum > 0 "
-        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
-        f"AND NOT c.relispartition "
-        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
-        f"ORDER BY c.relname, i.relname, k.ord")
+    index_rows = postgres_query_rows(url, postgres_index_sql(schema))
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
 @register_adapter
