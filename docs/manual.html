@@ -1426,8 +1426,8 @@ cannot detect.</p>
 <h3 id="viewer-save-changes">Save proposed changes from the viewer: Config JSON &amp; Updated HTML</h3>
 <p>Everything from <a href="#viewer-notes-live">Editing notes in the browser</a> and <a
 href="#viewer-tobe">Proposed schema (ToBe)</a> is auto-saved to your browser's LocalStorage as
-you go, and restored the next time you open this same generated HTML file — but LocalStorage
-never leaves your browser. To turn those edits into a file you can commit, attach, or feed back
+you go, and restored the next time you open this same diagram (see <a href="#viewer-drafts">Drafts
+in LocalStorage</a> below) — but LocalStorage never leaves your browser. To turn those edits into a file you can commit, attach, or feed back
 into the CLI, use the toolbar's <span class="btn-example">⬇ Export</span> menu's <strong>Save
 proposed changes</strong> section, or the status indicator that sits next to the Export button
 at all times: <code>✓ Changes exported</code> (green) when nothing is pending, or <code>⚠️
@@ -1435,8 +1435,8 @@ Unexported changes</code> (amber) as soon as you edit a note or add a proposed t
 <p>Clicking that indicator, in either state, opens a small modal with four actions: <span
 class="btn-example">⬇ Download Config JSON</span>, <span class="btn-example">📄 Download
 Updated HTML</span>, <span class="btn-example">📋 Copy Config JSON</span>, and <span
-class="btn-example">Discard &amp; Reset Changes</span> (reloads the page and wipes both the
-pending edit and anything already persisted). The same two formats, as Copy/Download pairs,
+class="btn-example">Discard &amp; Reset Changes</span> (deletes this diagram's draft and reloads
+the page from the embedded data). The same two formats, as Copy/Download pairs,
 are also reachable directly from the Export menu without going through that modal. Once you
 export, the indicator switches back to <code>✓ Changes exported</code>.</p>
 <p><strong>Why two formats:</strong> Config JSON is a normal <a href="#config-file">config
@@ -1446,7 +1446,31 @@ into the CLI with <code>--config</code> (to re-apply your edits on the next run)
 href="#emit-config"><code>--emit-config</code></a> produces, scoped to just the tables you
 touched in the browser rather than the whole schema. Updated HTML is the opposite: a new,
 self-contained copy of this same viewer with every edit already embedded, for handing to
-someone who just wants to open a file and look — no CLI, no config, nothing to re-run.</p>
+someone who just wants to open a file and look — no CLI, no config, nothing to re-run. It is
+built from the page as it was when it loaded, plus the current data, so menus you had open, the
+rendered diagram and other on-screen state are not baked into the file.</p>
+<h4 id="viewer-drafts">Drafts in LocalStorage</h4>
+<p>Your browser edits are saved as a <strong>draft</strong> as soon as you make them. A draft
+belongs to one exact version of a diagram: it is keyed by the page title plus a fingerprint of
+the data embedded in the HTML. So two diagrams with the same title but different contents (for
+example two runs with different <code>--only</code> filters) never share a draft, and a
+regenerated diagram never has its new notes or groups overwritten by an old draft.</p>
+<ul>
+<li><strong>Same diagram reopened:</strong> the draft is restored automatically. If it was not
+exported yet, the indicator shows <code>⚠️ Unexported changes</code> and the browser warns
+before you leave the page.</li>
+<li><strong>Nothing to save:</strong> opening a diagram or exporting it without editing anything
+writes no draft. Exporting marks an existing draft as exported. Up to five drafts are kept per
+title; older ones are removed.</li>
+<li><strong>Diagram regenerated (or opened from an older viewer):</strong> an earlier draft is
+<em>not</em> applied automatically. A dialog describes it (when it was saved, how many notes
+and proposed items it holds) and offers <span class="btn-example">Merge additions only</span>
+(adds the notes, groups and proposed items that don't exist yet, and overwrites nothing),
+<span class="btn-example">Save as Config JSON</span>, <span class="btn-example">Discard</span>
+(deletes that draft) and <span class="btn-example">Ignore</span> (keeps it; Escape and ✕ do
+the same). Drafts saved by viewers before this version offer no Merge, and are never deleted
+unless you choose Discard. A dialog is not shown when merging would add nothing.</li>
+</ul>
 <div class="warn"><strong>A proposed entry doesn't disappear once it's real, and its export
 isn't scoped to just itself</strong>
 Config has no "this was proposed" marker, and config merges as the highest-priority layer, so

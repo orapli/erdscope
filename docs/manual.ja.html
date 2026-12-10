@@ -1417,8 +1417,7 @@ association は常に <code>manual</code> として表示されます。複合�
 <h3 id="viewer-save-changes">ビューアからの変更保存：Config JSON と Updated HTML</h3>
 <p><a href="#viewer-notes-live">ブラウザでのメモ編集</a>と<a href="#viewer-tobe">提案スキーマ
 （ToBe）</a>で行った変更はすべて、作業しているそばからブラウザの LocalStorage に自動保存され、
-同じ生成済み HTML ファイルを次に開いたときに復元されます — ただし LocalStorage はブラウザの外に
-出ることはありません。コミットしたり、添付したり、CLI に戻したりできるファイルにするには、
+同じ図を次に開いたときに復元されます（下の<a href="#viewer-drafts">LocalStorage の下書き</a>を参照） — ただし LocalStorage はブラウザの外に出ることはありません。コミットしたり、添付したり、CLI に戻したりできるファイルにするには、
 ツールバーの <span class="btn-example">⬇ Export</span> メニューの<strong>Save proposed
 changes</strong>セクションを使うか、Export ボタンの隣に常時表示されているステータス表示を
 クリックしてください — 保留中の変更がなければ緑の <code>✓ Changes exported</code>、メモを
@@ -1427,8 +1426,7 @@ changes</strong>セクションを使うか、Export ボタンの隣に常時表
 <p>どちらの状態でもこの表示をクリックすると、4つのアクションを持つ小さなモーダルが開きます: <span
 class="btn-example">⬇ Download Config JSON</span>、<span class="btn-example">📄 Download
 Updated HTML</span>、<span class="btn-example">📋 Copy Config JSON</span>、そして <span
-class="btn-example">Discard &amp; Reset Changes</span>（ページを再読み込みし、未エクスポートの
-変更とすでに永続化された変更の両方を消去します）。同じ2つの形式は、このモーダルを介さずに
+class="btn-example">Discard &amp; Reset Changes</span>（この図の下書きを削除し、埋め込まれたデータからページを読み込み直します）。同じ2つの形式は、このモーダルを介さずに
 Export メニューの Copy/Download ペアからも直接利用できます。エクスポートすると、表示は
 <code>✓ Changes exported</code> に戻ります。</p>
 <p><strong>2つの形式がある理由:</strong> Config JSON は通常の<a href="#config-file">設定
@@ -1438,7 +1436,15 @@ Export メニューの Copy/Download ペアからも直接利用できます。�
 href="#emit-config"><code>--emit-config</code></a> が生成するのと同じ形ですが、スキーマ全体
 ではなくブラウザで触れたテーブルだけに絞られています。Updated HTML はその逆です — 変更がすべて
 埋め込み済みの、この同じビューアの新しい自己完結コピーで、CLI も設定ファイルも再実行も不要で、
-ファイルを開いて見るだけでよい相手に渡すためのものです。</p>
+ファイルを開いて見るだけでよい相手に渡すためのものです。読み込み時点のページに現在のデータを埋め込んで作るので、開いていたメニューや描画済みの図などの画面上の状態はファイルに入りません。</p>
+<h4 id="viewer-drafts">LocalStorage の下書き</h4>
+<p>ブラウザでの編集は、行ったそばから<strong>下書き</strong>として保存されます。下書きは図の特定の版にひも付きます。キーはページのタイトルと、HTML に埋め込まれたデータの指紋（fingerprint）の組み合わせです。そのため、タイトルが同じでも中身が違う2つの図（たとえば <code>--only</code> を変えて生成した2枚）が下書きを共有することはなく、再生成した図の新しいメモやグループが古い下書きで上書きされることもありません。</p>
+<ul>
+<li><strong>同じ図を開き直したとき:</strong> 下書きは自動で復元されます。まだエクスポートしていなければ、表示は <code>⚠️ Unexported changes</code> になり、ページを離れる前にブラウザが警告します。</li>
+<li><strong>保存するものがないとき:</strong> 図を開いただけ、または何も編集せずにエクスポートしただけでは、下書きは作られません。エクスポートすると、既存の下書きはエクスポート済みとして記録されます。下書きはタイトルごとに最大5件まで保持し、古いものから削除します。</li>
+<li><strong>図を再生成したとき（または旧版のビューアの下書きがあるとき）:</strong> 以前の下書きは<em>自動では適用されません</em>。保存日時と、含まれるメモ・提案項目の数を示すダイアログが開き、<span class="btn-example">Merge additions only</span>（まだ存在しないメモ・グループ・提案項目だけを追加し、何も上書きしない）、<span class="btn-example">Save as Config JSON</span>、<span class="btn-example">Discard</span>（その下書きを削除）、<span class="btn-example">Ignore</span>（下書きを残す。Escape と ✕ も同じ）を選べます。この版より前のビューアが保存した下書きには
+Merge がなく、Discard を選ばない限り削除されません。取り込んでも何も増えない下書きではダイアログは出ません。</li>
+</ul>
 <div class="warn"><strong>提案エントリは実装後も消えず、エクスポートも自分自身だけに絞られない</strong>
 設定には「これは提案だった」というマーカーがなく、設定は最優先レイヤーとしてマージされるため、
 実際にそのカラムをデータベースに追加したあとも、このファイルはデータベースが今報告している内容を
