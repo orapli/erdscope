@@ -42,7 +42,7 @@ python3 -m unittest discover -s tests -v
 - Playwright drives `tests/test_e2e.py` in Chromium.
 - `openpyxl` round-trips generated workbooks in tests.
 - PyYAML enables YAML config tests; JSON config remains dependency-free.
-- Node.js is used by the note/config-export contract tests to execute the embedded viewer script.
+- Node.js is used by note/config-export and proposed-schema contract tests to execute the embedded viewer script; those Node-dependent tests skip cleanly when Node is unavailable.
 
 Automated browser coverage does not currently include Firefox or WebKit.
 
@@ -92,7 +92,7 @@ git diff --exit-code docs/index.html
 python3 docs/gen_shots.py
 ```
 
-Treat drift as a build failure. `erd.py` and `docs/index.html` are committed artifacts; source fragments and generators are authoritative.
+Treat drift as a build failure. `erd.py` and `docs/index.html` are committed artifacts; source fragments and generators are authoritative. Generated text artifacts are intentionally UTF-8 with LF line endings on every platform, and `.gitattributes` keeps Git checkouts LF so byte-exact drift checks also hold on Windows. The showcase's SQLite and XLSX inputs remain binary.
 
 ## Performance benchmark
 
@@ -146,6 +146,6 @@ Before pushing a `v*` tag:
 - `erd.py --check`, demo regeneration diff, and screenshot smoke test pass.
 - `pyproject.toml`, `CHANGELOG.md`, and tag version agree; `tests/test_version.py` keeps the standalone runtime version aligned with package metadata and verifies both `--version` and `-V`.
 - `python -m build` succeeds and package contents are inspected.
-- The release workflow's `verify` job passes: tag/version and CHANGELOG checks succeed, and the built wheel installs and passes `erdscope --version` plus the demo smoke test before `publish` can run.
+- The release workflow's `verify` job passes: it first waits for the commit's `ci.yml` run to succeed, then checks tag/version and CHANGELOG, and confirms the built wheel installs and passes `erdscope --version` plus the demo smoke test before `publish` can run.
 
 The tag workflow uses PyPI trusted publishing and requires no API token in repository secrets (`.github/workflows/release.yml`).
