@@ -13,13 +13,15 @@
 _LARAVEL_MODEL_BASE_RE = re.compile(r'^(?:\w*Model|Authenticatable|Pivot)$')
 _LARAVEL_DETECT_CLASS_RE = re.compile(r'class \w+ extends (\w*Model|Authenticatable|Pivot)')
 _LARAVEL_DETECT_ELOQUENT_USE = 'use Illuminate\\Database\\Eloquent\\'
-_LARAVEL_CLASS_DEF_RE = re.compile(r'class\s+(\w+)\s+extends\s+([\w\\]+)')
+_LARAVEL_CLASS_DEF_RE = re.compile(r'(\babstract\s+)?(?:final\s+)?\bclass\s+(\w+)\s+extends\s+([\w\\]+)')
 _LARAVEL_TABLE_OVERRIDE_RE = re.compile(r"protected\s+\$table\s*=\s*['\"]([^'\"]+)['\"]")
 _LARAVEL_METHOD_DEF_RE = re.compile(r'function\s+(\w+)\s*\([^)]*\)')
 _LARAVEL_ASSOC_CALL_RE = re.compile(
     r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|morphTo|morphMany|morphOne|morphToMany)'
     r'\s*\(([^)]*)\)'
 )
+_LARAVEL_UNSUPPORTED_CALL_RE = re.compile(
+    r'\$this->(hasManyThrough|hasOneThrough|morphedByMany)\s*\(')
 _LARAVEL_CLASS_CONST_RE = re.compile(r'^\\?([\w\\]+)::class$')
 
 # Eloquent method -> IR association type. morphMany/morphOne/morphToMany share
@@ -70,28 +72,19 @@ def _looks_like_laravel_models(root):
 
 
 def _strip_php_comments(content):
-    """Blank out `//` line comments and `/* ... */` block comments before any
-    regex scan — the same comment-stripped-source tactic rails.py uses for
-    Ruby's `#` comments, so a relation call or `$table` assignment mentioned
-    only in a comment is never mistaken for real code. Newlines inside a block
-    comment are preserved (replaced 1:1) so absolute line numbers computed
-    later for warnings stay correct."""
-    content = re.sub(r'//[^\n]*', '', content)
-    return re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group(0).count('\n'), content, flags=re.S)
-
-
-def _split_top_level(s):
-    """Split a PHP call's argument list on commas at bracket/paren/quote depth
-    0 — the same shared-tactic call-argument splitter rails_schema.py uses for
-    Ruby, reimplemented here for PHP (single/double-quote strings with
-    backslash escaping, same shape as Ruby's for this purpose)."""
-    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
+    """Blank out `//` and `#` line comments and `/* ... */` block comments
+    before any regex scan, so a relation call or `$table` assignment mentioned
+    only in a comment is never mistaken for real code. Quote-aware (a `//` in
+    'http://x' is not a comment), and `#[` (a PHP 8 attribute) is NOT a
+    comment. Newlines inside comments are preserved so absolute line numbers
+    computed later for warnings stay correct."""
+    out, i, n, quote = [], 0, len(content), None
     while i < n:
-        c = s[i]
+        c = content[i]
         if quote:
-            cur.append(c)
+            out.append(c)
             if c == '\\' and i + 1 < n:
-                cur.append(s[i + 1])
+                out.append(content[i + 1])
                 i += 2
                 continue
             if c == quote:
@@ -100,30 +93,21 @@ def _split_top_level(s):
             continue
         if c in '\'"':
             quote = c
-            cur.append(c)
+            out.append(c)
             i += 1
-            continue
-        if c in '([{':
-            depth += 1
-            cur.append(c)
+        elif c == '/' and content.startswith('//', i) or (
+                c == '#' and not content.startswith('#[', i)):
+            j = content.find('\n', i)
+            i = n if j < 0 else j
+        elif c == '/' and content.startswith('/*', i):
+            j = content.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append('\n' * content.count('\n', i, j))
+            i = j
+        else:
+            out.append(c)
             i += 1
-            continue
-        if c in ')]}':
-            depth -= 1
-            cur.append(c)
-            i += 1
-            continue
-        if c == ',' and depth == 0:
-            parts.append(''.join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
-    tail = ''.join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
+    return ''.join(out)
 
 
 def _string_literal(tok):
@@ -221,6 +205,10 @@ def _parse_class_relations(info, frag, target_override, warn):
         mend = method_matches[i + 1].start() if i + 1 < len(method_matches) else len(body)
         method_body = body[mstart:mend]
         method_abs_start = body_offset + mstart
+        for call in _LARAVEL_UNSUPPORTED_CALL_RE.finditer(method_body):
+            line_no = clean.count('\n', 0, method_abs_start + call.start()) + 1
+            warn(path, line_no, f'{call.group(1)}() call for {method_name!r} is not '
+                 'supported — relation skipped')
         for call in _LARAVEL_ASSOC_CALL_RE.finditer(method_body):
             eloquent_method, args_str = call.group(1), call.group(2)
             line_no = clean.count('\n', 0, method_abs_start + call.start()) + 1
@@ -252,8 +240,9 @@ def _parse_laravel_models(models_dir, fragment, table_map, warn):
         for i, cm in enumerate(matches):
             start = cm.end()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(clean)
-            class_info[cm.group(1)] = {
-                'base': cm.group(2), 'body': clean[start:end],
+            class_info[cm.group(2)] = {
+                'abstract': bool(cm.group(1)),
+                'base': cm.group(3), 'body': clean[start:end],
                 'body_offset': start, 'clean': clean, 'path': path,
             }
 
@@ -264,7 +253,8 @@ def _parse_laravel_models(models_dir, fragment, table_map, warn):
     # here (unlike the fast directory-level detect() scan) we've already
     # committed to parsing this project as Laravel.
     model_names = [name for name, c in class_info.items()
-                   if _LARAVEL_MODEL_BASE_RE.match(c['base'].rsplit('\\', 1)[-1])]
+                   if not c['abstract']
+                   and _LARAVEL_MODEL_BASE_RE.match(c['base'].rsplit('\\', 1)[-1])]
 
     # protected $table = '...' overrides the naming convention for this
     # model's own table, same escape hatch Rails' self.table_name is.

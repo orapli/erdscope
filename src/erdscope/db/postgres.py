@@ -10,8 +10,9 @@ def postgres_query_rows(url, sql):
     framing contract mysql --batch provides, so free-text comments can't
     corrupt the field/record structure."""
     u = urlparse(url)
-    host, port, db = u.hostname or '127.0.0.1', u.port or 5432, u.path.lstrip('/')
-    password = u.password or os.environ.get('PGPASSWORD', '')
+    host, port, db = u.hostname or '127.0.0.1', u.port or 5432, _url_unquote(u.path.lstrip('/'))
+    user = _url_unquote(u.username)
+    password = _url_unquote(u.password) or os.environ.get('PGPASSWORD', '')
     driver = None
     try:
         import psycopg as driver  # psycopg 3
@@ -22,7 +23,7 @@ def postgres_query_rows(url, sql):
             pass
     if driver:
         try:
-            conn = driver.connect(host=host, port=port, user=u.username,
+            conn = driver.connect(host=host, port=port, user=user,
                                   password=password, dbname=db)
         except driver.Error as e:
             sys.exit(f'Error: could not connect to PostgreSQL at {host}:{port}: {e}')
@@ -36,21 +37,23 @@ def postgres_query_rows(url, sql):
         finally:
             conn.close()
     cmd = ['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', host, '-p', str(port)]
-    if u.username:
-        cmd += ['-U', u.username]
+    if user:
+        cmd += ['-U', user]
     cmd += ['-d', db, '-c', f'COPY ({sql}) TO STDOUT']
     env = dict(os.environ)
     if password:
         env['PGPASSWORD'] = password  # keep the password off the argv
+    env['PGCLIENTENCODING'] = 'UTF8'
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, env=env)
     except FileNotFoundError:
         sys.exit('Error: neither psycopg/psycopg2 nor the psql CLI is available '
                  '(pip install "psycopg[binary]", or install a PostgreSQL client)')
     if r.returncode != 0:
-        sys.exit(f'Error: postgres query failed: {r.stderr.strip()}')
+        sys.exit(f'Error: postgres query failed: '
+                 f"{r.stderr.decode('utf-8', errors='replace').strip()}")
     return [tuple(_unescape_copy_field(v) for v in line.split('\t'))
-            for line in r.stdout.splitlines()]
+            for line in _cli_lines(r.stdout)]
 
 def parse_postgres(url):
     """Read the schema from a live PostgreSQL database and build the IR.
@@ -66,7 +69,7 @@ def parse_postgres(url):
       serial's noisy nextval(...) default is blanked for display parity
     """
     u = urlparse(url)
-    db = u.path.lstrip('/')
+    db = _url_unquote(u.path.lstrip('/'))
     if not re.fullmatch(r'\w+', db or ''):
         sys.exit('Error: the postgres URL must include a database name, '
                  'e.g. postgres://readonly@127.0.0.1:5432/myapp_production')
@@ -132,6 +135,7 @@ def parse_postgres(url):
         f"AND k.attnum > 0 "
         f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
         f"AND NOT c.relispartition "
+        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
         f"ORDER BY c.relname, i.relname, k.ord")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 

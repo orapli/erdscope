@@ -450,6 +450,22 @@ def _unescape_mysql_field(s):
 def _unescape_copy_field(s):
     return _unescape_tsv_field(s, _COPY_TSV_ESCAPES)
 
+def _url_unquote(s):
+    """Percent-decode a URL component (user / password / database name) —
+    urlparse leaves `p%40ss` encoded, but the server wants `p@ss`."""
+    from urllib.parse import unquote
+    return unquote(s) if s else s
+
+def _cli_lines(stdout):
+    """Records of a client CLI's stdout: bytes decoded as UTF-8 and split on
+    newline ONLY (str.splitlines also breaks on \x1c-\x1e, \x85, U+2028/2029
+    and \f, all of which can legitimately occur inside a free-text comment)."""
+    text = stdout.decode('utf-8', errors='replace') if isinstance(stdout, bytes) else stdout
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    return [ln[:-1] if ln.endswith('\r') else ln for ln in lines]
+
 def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     """Build the IR from information_schema rows (pure; unit-testable).
 
@@ -488,9 +504,18 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
         key = (tname, iname)
         e = idx.setdefault(key, {'name': iname, 'columns': [],
                                  'unique': str(non_unique) in ('0', 'False')})
+        if not col:
+            # functional/expression index component (MySQL 8 reports
+            # COLUMN_NAME NULL): no column to show. The index no longer covers
+            # exactly its listed columns, so it can't count as unique for 1:1
+            # detection.
+            e['unique'] = False
+            continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):
         e['columns'] = [c for _, c in sorted(e['columns'])]
+        if not e['columns']:
+            continue
         tables[tname]['indexes'].append(e)
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can
@@ -519,15 +544,16 @@ def mysql_query_rows(url, sql):
     Prefers PyMySQL when installed; otherwise shells out to the mysql CLI,
     so the tool itself stays dependency-free."""
     u = urlparse(url)
-    host, port, db = u.hostname or '127.0.0.1', u.port or 3306, u.path.lstrip('/')
+    host, port, db = u.hostname or '127.0.0.1', u.port or 3306, _url_unquote(u.path.lstrip('/'))
+    user, upass = _url_unquote(u.username), _url_unquote(u.password)
     try:
         import pymysql
     except ImportError:
         pymysql = None
     if pymysql:
         try:
-            conn = pymysql.connect(host=host, port=port, user=u.username,
-                                   password=u.password or os.environ.get('MYSQL_PWD', ''),
+            conn = pymysql.connect(host=host, port=port, user=user,
+                                   password=upass or os.environ.get('MYSQL_PWD', ''),
                                    database=db, charset='utf8mb4')
         except pymysql.err.MySQLError as e:
             # wrong host/password/db is the single most common daily failure
@@ -551,24 +577,25 @@ def mysql_query_rows(url, sql):
     # the literal two-char marker \N, all unescaped below.
     cmd = ['mysql', '--batch', '--skip-column-names',
            '--default-character-set=utf8mb4', '-h', host, '-P', str(port)]
-    if u.username:
-        cmd += ['-u', u.username]
+    if user:
+        cmd += ['-u', user]
     cmd += [db, '-e', sql]
     env = dict(os.environ)
-    if u.password:
-        env['MYSQL_PWD'] = u.password  # keep the password off the argv
+    if upass:
+        env['MYSQL_PWD'] = upass  # keep the password off the argv
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, env=env)
     except FileNotFoundError:
         sys.exit('Error: neither PyMySQL nor the mysql CLI is available '
                  '(pip install pymysql, or install a MySQL client)')
     if r.returncode != 0:
-        sys.exit(f'Error: mysql query failed: {r.stderr.strip()}')
+        sys.exit(f'Error: mysql query failed: '
+                 f"{r.stderr.decode('utf-8', errors='replace').strip()}")
     return [tuple(_unescape_mysql_field(v) for v in line.split('\t'))
-            for line in r.stdout.splitlines()]
+            for line in _cli_lines(r.stdout)]
 
 def parse_mysql(url):
-    db = urlparse(url).path.lstrip('/')
+    db = _url_unquote(urlparse(url).path.lstrip('/'))
     if not re.fullmatch(r'\w+', db or ''):
         sys.exit('Error: the mysql URL must include a database name, '
                  'e.g. mysql://readonly@127.0.0.1:3307/myapp_production')
@@ -620,8 +647,9 @@ def postgres_query_rows(url, sql):
     framing contract mysql --batch provides, so free-text comments can't
     corrupt the field/record structure."""
     u = urlparse(url)
-    host, port, db = u.hostname or '127.0.0.1', u.port or 5432, u.path.lstrip('/')
-    password = u.password or os.environ.get('PGPASSWORD', '')
+    host, port, db = u.hostname or '127.0.0.1', u.port or 5432, _url_unquote(u.path.lstrip('/'))
+    user = _url_unquote(u.username)
+    password = _url_unquote(u.password) or os.environ.get('PGPASSWORD', '')
     driver = None
     try:
         import psycopg as driver  # psycopg 3
@@ -632,7 +660,7 @@ def postgres_query_rows(url, sql):
             pass
     if driver:
         try:
-            conn = driver.connect(host=host, port=port, user=u.username,
+            conn = driver.connect(host=host, port=port, user=user,
                                   password=password, dbname=db)
         except driver.Error as e:
             sys.exit(f'Error: could not connect to PostgreSQL at {host}:{port}: {e}')
@@ -646,21 +674,23 @@ def postgres_query_rows(url, sql):
         finally:
             conn.close()
     cmd = ['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', host, '-p', str(port)]
-    if u.username:
-        cmd += ['-U', u.username]
+    if user:
+        cmd += ['-U', user]
     cmd += ['-d', db, '-c', f'COPY ({sql}) TO STDOUT']
     env = dict(os.environ)
     if password:
         env['PGPASSWORD'] = password  # keep the password off the argv
+    env['PGCLIENTENCODING'] = 'UTF8'
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, env=env)
     except FileNotFoundError:
         sys.exit('Error: neither psycopg/psycopg2 nor the psql CLI is available '
                  '(pip install "psycopg[binary]", or install a PostgreSQL client)')
     if r.returncode != 0:
-        sys.exit(f'Error: postgres query failed: {r.stderr.strip()}')
+        sys.exit(f'Error: postgres query failed: '
+                 f"{r.stderr.decode('utf-8', errors='replace').strip()}")
     return [tuple(_unescape_copy_field(v) for v in line.split('\t'))
-            for line in r.stdout.splitlines()]
+            for line in _cli_lines(r.stdout)]
 
 def parse_postgres(url):
     """Read the schema from a live PostgreSQL database and build the IR.
@@ -676,7 +706,7 @@ def parse_postgres(url):
       serial's noisy nextval(...) default is blanked for display parity
     """
     u = urlparse(url)
-    db = u.path.lstrip('/')
+    db = _url_unquote(u.path.lstrip('/'))
     if not re.fullmatch(r'\w+', db or ''):
         sys.exit('Error: the postgres URL must include a database name, '
                  'e.g. postgres://readonly@127.0.0.1:5432/myapp_production')
@@ -742,6 +772,7 @@ def parse_postgres(url):
         f"AND k.attnum > 0 "
         f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
         f"AND NOT c.relispartition "
+        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
         f"ORDER BY c.relname, i.relname, k.ord")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
@@ -1522,6 +1553,50 @@ def infer_fk_associations(tables):
             outgoing.add(target)
             added += 1
     return added
+
+
+def _split_top_level(s):
+    """Split `s` on commas at bracket/paren/brace depth 0 and outside quotes —
+    shared by call-argument lists, `[...]` arrays, and `{...}` hashes."""
+    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            cur.append(c)
+            if c == '\\' and i + 1 < n:
+                cur.append(s[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in '\'"':
+            quote = c
+            cur.append(c)
+            i += 1
+            continue
+        if c in '([{':
+            depth += 1
+            cur.append(c)
+            i += 1
+            continue
+        if c in ')]}':
+            depth -= 1
+            cur.append(c)
+            i += 1
+            continue
+        if c == ',' and depth == 0:
+            parts.append(''.join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    tail = ''.join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
 # ---------------------------------------------------------------------------
 # Django models parser (**/models.py, AST based)
 # ---------------------------------------------------------------------------
@@ -1633,7 +1708,7 @@ def parse_django(root):
         out.extend(classes[key]['fields'])
         return out
 
-    concrete = [k for k in model_keys
+    concrete = [k for k in classes if k in model_keys
                 if not classes[k]['meta'].get('abstract')
                 and not classes[k]['meta'].get('proxy')]
     table_of = {k: classes[k]['meta'].get('db_table')
@@ -1759,13 +1834,15 @@ class DjangoOverlay(FrameworkOverlay):
 _LARAVEL_MODEL_BASE_RE = re.compile(r'^(?:\w*Model|Authenticatable|Pivot)$')
 _LARAVEL_DETECT_CLASS_RE = re.compile(r'class \w+ extends (\w*Model|Authenticatable|Pivot)')
 _LARAVEL_DETECT_ELOQUENT_USE = 'use Illuminate\\Database\\Eloquent\\'
-_LARAVEL_CLASS_DEF_RE = re.compile(r'class\s+(\w+)\s+extends\s+([\w\\]+)')
+_LARAVEL_CLASS_DEF_RE = re.compile(r'(\babstract\s+)?(?:final\s+)?\bclass\s+(\w+)\s+extends\s+([\w\\]+)')
 _LARAVEL_TABLE_OVERRIDE_RE = re.compile(r"protected\s+\$table\s*=\s*['\"]([^'\"]+)['\"]")
 _LARAVEL_METHOD_DEF_RE = re.compile(r'function\s+(\w+)\s*\([^)]*\)')
 _LARAVEL_ASSOC_CALL_RE = re.compile(
     r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|morphTo|morphMany|morphOne|morphToMany)'
     r'\s*\(([^)]*)\)'
 )
+_LARAVEL_UNSUPPORTED_CALL_RE = re.compile(
+    r'\$this->(hasManyThrough|hasOneThrough|morphedByMany)\s*\(')
 _LARAVEL_CLASS_CONST_RE = re.compile(r'^\\?([\w\\]+)::class$')
 
 # Eloquent method -> IR association type. morphMany/morphOne/morphToMany share
@@ -1816,28 +1893,19 @@ def _looks_like_laravel_models(root):
 
 
 def _strip_php_comments(content):
-    """Blank out `//` line comments and `/* ... */` block comments before any
-    regex scan — the same comment-stripped-source tactic rails.py uses for
-    Ruby's `#` comments, so a relation call or `$table` assignment mentioned
-    only in a comment is never mistaken for real code. Newlines inside a block
-    comment are preserved (replaced 1:1) so absolute line numbers computed
-    later for warnings stay correct."""
-    content = re.sub(r'//[^\n]*', '', content)
-    return re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group(0).count('\n'), content, flags=re.S)
-
-
-def _split_top_level(s):
-    """Split a PHP call's argument list on commas at bracket/paren/quote depth
-    0 — the same shared-tactic call-argument splitter rails_schema.py uses for
-    Ruby, reimplemented here for PHP (single/double-quote strings with
-    backslash escaping, same shape as Ruby's for this purpose)."""
-    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
+    """Blank out `//` and `#` line comments and `/* ... */` block comments
+    before any regex scan, so a relation call or `$table` assignment mentioned
+    only in a comment is never mistaken for real code. Quote-aware (a `//` in
+    'http://x' is not a comment), and `#[` (a PHP 8 attribute) is NOT a
+    comment. Newlines inside comments are preserved so absolute line numbers
+    computed later for warnings stay correct."""
+    out, i, n, quote = [], 0, len(content), None
     while i < n:
-        c = s[i]
+        c = content[i]
         if quote:
-            cur.append(c)
+            out.append(c)
             if c == '\\' and i + 1 < n:
-                cur.append(s[i + 1])
+                out.append(content[i + 1])
                 i += 2
                 continue
             if c == quote:
@@ -1846,30 +1914,21 @@ def _split_top_level(s):
             continue
         if c in '\'"':
             quote = c
-            cur.append(c)
+            out.append(c)
             i += 1
-            continue
-        if c in '([{':
-            depth += 1
-            cur.append(c)
+        elif c == '/' and content.startswith('//', i) or (
+                c == '#' and not content.startswith('#[', i)):
+            j = content.find('\n', i)
+            i = n if j < 0 else j
+        elif c == '/' and content.startswith('/*', i):
+            j = content.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append('\n' * content.count('\n', i, j))
+            i = j
+        else:
+            out.append(c)
             i += 1
-            continue
-        if c in ')]}':
-            depth -= 1
-            cur.append(c)
-            i += 1
-            continue
-        if c == ',' and depth == 0:
-            parts.append(''.join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
-    tail = ''.join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
+    return ''.join(out)
 
 
 def _string_literal(tok):
@@ -1967,6 +2026,10 @@ def _parse_class_relations(info, frag, target_override, warn):
         mend = method_matches[i + 1].start() if i + 1 < len(method_matches) else len(body)
         method_body = body[mstart:mend]
         method_abs_start = body_offset + mstart
+        for call in _LARAVEL_UNSUPPORTED_CALL_RE.finditer(method_body):
+            line_no = clean.count('\n', 0, method_abs_start + call.start()) + 1
+            warn(path, line_no, f'{call.group(1)}() call for {method_name!r} is not '
+                 'supported — relation skipped')
         for call in _LARAVEL_ASSOC_CALL_RE.finditer(method_body):
             eloquent_method, args_str = call.group(1), call.group(2)
             line_no = clean.count('\n', 0, method_abs_start + call.start()) + 1
@@ -1998,8 +2061,9 @@ def _parse_laravel_models(models_dir, fragment, table_map, warn):
         for i, cm in enumerate(matches):
             start = cm.end()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(clean)
-            class_info[cm.group(1)] = {
-                'base': cm.group(2), 'body': clean[start:end],
+            class_info[cm.group(2)] = {
+                'abstract': bool(cm.group(1)),
+                'base': cm.group(3), 'body': clean[start:end],
                 'body_offset': start, 'clean': clean, 'path': path,
             }
 
@@ -2010,7 +2074,8 @@ def _parse_laravel_models(models_dir, fragment, table_map, warn):
     # here (unlike the fast directory-level detect() scan) we've already
     # committed to parsing this project as Laravel.
     model_names = [name for name, c in class_info.items()
-                   if _LARAVEL_MODEL_BASE_RE.match(c['base'].rsplit('\\', 1)[-1])]
+                   if not c['abstract']
+                   and _LARAVEL_MODEL_BASE_RE.match(c['base'].rsplit('\\', 1)[-1])]
 
     # protected $table = '...' overrides the naming convention for this
     # model's own table, same escape hatch Rails' self.table_name is.
@@ -2113,12 +2178,67 @@ PRISMA_TYPES = {
     'Float': 'float', 'Decimal': 'decimal', 'Bytes': 'binary',
 }
 
+def _prisma_strip_comments(text):
+    """Cut every `//` comment that is outside a double-quoted string, so
+    `@default("https://x") @unique` keeps its @unique."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"' or c == '\n':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+        elif text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def _prisma_model_blocks(text):
+    """{model name: body} using brace-depth matching that ignores braces inside
+    double-quoted strings (`@default("{}")`)."""
+    blocks, pos = {}, 0
+    head = re.compile(r'\bmodel\s+(\w+)\s*\{')
+    while True:
+        m = head.search(text, pos)
+        if not m:
+            return blocks
+        depth, i, n, in_str = 1, m.end(), len(text), False
+        while i < n and depth:
+            c = text[i]
+            if in_str:
+                if c == '\\':
+                    i += 1
+                elif c == '"' or c == '\n':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+            i += 1
+        blocks[m.group(1)] = text[m.end():i - 1 if depth == 0 else i]
+        pos = i
+
+
 def parse_prisma(schema_path):
     text = schema_path.read_text(encoding='utf-8', errors='replace')
-    text = re.sub(r'//[^\n]*', '', text)  # strip comments
+    text = _prisma_strip_comments(text)
 
-    blocks = {m.group(1): m.group(2)
-              for m in re.finditer(r'model\s+(\w+)\s*\{([^}]*)\}', text)}
+    blocks = _prisma_model_blocks(text)
     enums = set(re.findall(r'enum\s+(\w+)\s*\{', text))
 
     def table_of(model):
@@ -2331,7 +2451,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
     # model of their own) can be resolved transitively below, the same way
     # parse_django resolves models.Model through abstract base classes.
     class_info = {}
-    for path in models_dir.rglob('*.rb'):
+    for path in sorted(models_dir.rglob('*.rb')):
         try:
             content = path.read_text(encoding='utf-8', errors='replace')
         except Exception:
@@ -2448,11 +2568,11 @@ def _parse_rails_models(models_dir, fragment, table_map):
         ):
             assoc_type, sym, opts = m2.group(1), m2.group(2), m2.group(3)
             through_m = re.search(r'through:\s*:(\w+)', opts)
-            class_m   = re.search(r"class_name:\s*['\"]([^'\"]+)['\"]", opts)
-            fk_m      = re.search(r"foreign_key:\s*['\"]([^'\"]+)['\"]", opts)
+            class_m   = re.search(r"(?::class_name\s*=>|\bclass_name:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
+            fk_m      = re.search(r"(?::foreign_key\s*=>|\bforeign_key:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
             poly      = re.search(r'polymorphic:\s*true', opts) is not None
             if class_m:
-                target_table = class_to_table(class_m.group(1))
+                target_table = class_to_table(class_m.group(1) or class_m.group(2))
             elif assoc_type in ('belongs_to', 'has_one'):
                 target_table = pluralize(to_snake(sym))
             else:
@@ -2460,7 +2580,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
             target_table = target_override.get(target_table, target_table)
             assoc = {'type': assoc_type, 'name': sym, 'target': target_table}
             if through_m: assoc['through'] = through_m.group(1)
-            if fk_m:      assoc['foreign_key'] = fk_m.group(1)
+            if fk_m:      assoc['foreign_key'] = fk_m.group(1) or fk_m.group(2)
             # belongs_to holds the FK on *this* table; without an explicit
             # foreign_key: option Rails defaults to the convention column —
             # backfill it so FK badges/inference have a real column to point
@@ -2689,6 +2809,17 @@ def parse_sqlalchemy(root):
             tablename, abstract, fields = None, False, []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
+                if (fname_ is None and isinstance(stmt, ast.AnnAssign)
+                        and stmt.value is None and isinstance(stmt.target, ast.Name)
+                        and isinstance(stmt.annotation, ast.Subscript)
+                        and _annotation_name(stmt.annotation.value) == 'Mapped'):
+                    # annotation-only `name: Mapped[str]` (2.0 style, no
+                    # mapped_column()): a column unless its type turns out to
+                    # be a mapped class/collection — decided in pass 2, once
+                    # every class name is known
+                    fields.append({'kind': 'column', 'name': stmt.target.id, 'call': None,
+                                   'annotation': stmt.annotation, 'lineno': stmt.lineno})
+                    continue
                 if fname_ is None:
                     continue
                 if fname_ == '__tablename__' and isinstance(value, ast.Constant) and isinstance(value.value, str):
@@ -2807,11 +2938,13 @@ def parse_sqlalchemy(root):
     def fk_target_table(fk_call):
         # ForeignKey('table.col') / ForeignKey('schema.table.col') — always a
         # dotted string in statically-analysable code; the target table is
-        # the FIRST segment (no class->table resolution needed, unlike
-        # Rails/Django: this already names the physical table)
+        # the second-to-last segment (no class->table resolution needed,
+        # unlike Rails/Django: this already names the physical table)
         if fk_call.args and isinstance(fk_call.args[0], ast.Constant) and isinstance(fk_call.args[0].value, str):
             parts = fk_call.args[0].value.split('.')
-            return parts[0] if parts and parts[0] else None
+            if len(parts) >= 2:
+                return parts[-2] or None
+            return parts[0] or None
         return None
 
     def resolve_rel_target(node):
@@ -2838,7 +2971,13 @@ def parse_sqlalchemy(root):
         for f in fields:
             if f['kind'] != 'column':
                 continue
-            physical, type_node, fk_call, kw = parse_col_call(f['call'])
+            if f['call'] is None:
+                a_name, a_coll, _ = _unwrap_mapped_annotation(f.get('annotation'))
+                if a_name is None or a_coll or a_name in classes:
+                    continue  # a relationship-style annotation, not a column
+                physical, type_node, fk_call, kw = None, None, None, {}
+            else:
+                physical, type_node, fk_call, kw = parse_col_call(f['call'])
             col_name = physical or f['name']
             primary = bool(const(kw.get('primary_key')))
             if primary:
@@ -3017,21 +3156,47 @@ _DYNAMIC = object()  # sentinel: this token couldn't be parsed as a Ruby literal
 _IRREGULAR_SINGULAR = {plural: singular for singular, plural in IRREGULAR.items()}
 
 
+def _singularize_candidates(word):
+    """Plausible singular forms of `word`, best guess first. Plural endings are
+    ambiguous (purchases -> purchase, statuses -> status, boxes -> box), so
+    callers that can check a candidate against real data (add_foreign_key's
+    default column) try them in order; _singularize() takes the first."""
+    if not word:
+        return [word]
+    if word in _IRREGULAR_SINGULAR:
+        return [_IRREGULAR_SINGULAR[word]]
+    if word.endswith('movies'):
+        return [word[:-1]]
+    if word.endswith(('series', 'species')):
+        return [word]
+    cands = []
+    if word.endswith('ies'):
+        cands += [word[:-3] + 'y', word[:-1]]
+    elif word.endswith('zzes'):
+        cands += [word[:-3], word[:-2], word[:-1]]
+    elif re.search(r'(ss|x|ch|sh|us|is)es$', word):
+        cands += [word[:-2], word[:-1]]
+    elif word.endswith('es'):
+        # -ses/-zes/-oes/-ees...: the 'e' usually belongs to the stem
+        # (purchases, courses, sizes, releases); -oes/-ses stems without it
+        # (heroes, buses) come second
+        cands += [word[:-1], word[:-2]]
+    elif word.endswith('s') and not word.endswith('ss'):
+        cands += [word[:-1]]
+    else:
+        cands += [word]
+    out = []
+    for c in cands:
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
 def _singularize(word):
     """Minimal singularizer, used ONLY to compute add_foreign_key's default
     column name (`<to_table singular>_id` — there is no general singularize
     helper elsewhere in the codebase, pluralize() only goes one way)."""
-    if not word:
-        return word
-    if word in _IRREGULAR_SINGULAR:
-        return _IRREGULAR_SINGULAR[word]
-    if word.endswith('ies'):
-        return word[:-3] + 'y'
-    if re.search(r'(s|x|z|ch|sh)es$', word):
-        return word[:-2]
-    if word.endswith('s'):
-        return word[:-1]
-    return word
+    return _singularize_candidates(word)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -3060,50 +3225,6 @@ def _strip_comment(line):
             return line[:i]
         i += 1
     return line
-
-
-def _split_top_level(s):
-    """Split `s` on commas at bracket/paren/brace depth 0 and outside quotes —
-    shared by call-argument lists, `[...]` arrays, and `{...}` hashes."""
-    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
-    while i < n:
-        c = s[i]
-        if quote:
-            cur.append(c)
-            if c == '\\' and i + 1 < n:
-                cur.append(s[i + 1])
-                i += 2
-                continue
-            if c == quote:
-                quote = None
-            i += 1
-            continue
-        if c in '\'"':
-            quote = c
-            cur.append(c)
-            i += 1
-            continue
-        if c in '([{':
-            depth += 1
-            cur.append(c)
-            i += 1
-            continue
-        if c in ')]}':
-            depth -= 1
-            cur.append(c)
-            i += 1
-            continue
-        if c == ',' and depth == 0:
-            parts.append(''.join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
-    tail = ''.join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
 
 
 def _unescape_ruby_string(inner, quote):
@@ -3424,8 +3545,10 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
                               f'{target!r}) — ignored')
         column = opts.get('column') if isinstance(opts.get('column'), str) \
             else f'{_singularize(target)}_id'
+        alts = [] if isinstance(opts.get('column'), str) else \
+            [f'{c}_id' for c in _singularize_candidates(target)[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
-                            'line': line_no})
+                            'line': line_no, 'alts': alts})
         return
     warn(line_no, f"unknown statement {line!r} — skipped")
 
@@ -3447,6 +3570,11 @@ def _resolve_pending_fks(tables, pending_fks, warn):
                           '— skipped')
             continue
         table = tables[tname]
+        if not any(c['name'] == col for c in table['columns']):
+            # the default (`<singular>_id`) column was a guess — try the other
+            # plausible singularizations before giving up
+            col = next((a for a in fk.get('alts', ())
+                        if any(c['name'] == a for c in table['columns'])), col)
         if not any(c['name'] == col for c in table['columns']):
             warn(line_no, f'foreign key on {tname!r} names column {col!r} which does not '
                           'exist — skipped')

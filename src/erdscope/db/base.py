@@ -178,6 +178,22 @@ def _unescape_mysql_field(s):
 def _unescape_copy_field(s):
     return _unescape_tsv_field(s, _COPY_TSV_ESCAPES)
 
+def _url_unquote(s):
+    """Percent-decode a URL component (user / password / database name) —
+    urlparse leaves `p%40ss` encoded, but the server wants `p@ss`."""
+    from urllib.parse import unquote
+    return unquote(s) if s else s
+
+def _cli_lines(stdout):
+    """Records of a client CLI's stdout: bytes decoded as UTF-8 and split on
+    newline ONLY (str.splitlines also breaks on \x1c-\x1e, \x85, U+2028/2029
+    and \f, all of which can legitimately occur inside a free-text comment)."""
+    text = stdout.decode('utf-8', errors='replace') if isinstance(stdout, bytes) else stdout
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    return [ln[:-1] if ln.endswith('\r') else ln for ln in lines]
+
 def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     """Build the IR from information_schema rows (pure; unit-testable).
 
@@ -216,9 +232,18 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
         key = (tname, iname)
         e = idx.setdefault(key, {'name': iname, 'columns': [],
                                  'unique': str(non_unique) in ('0', 'False')})
+        if not col:
+            # functional/expression index component (MySQL 8 reports
+            # COLUMN_NAME NULL): no column to show. The index no longer covers
+            # exactly its listed columns, so it can't count as unique for 1:1
+            # detection.
+            e['unique'] = False
+            continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):
         e['columns'] = [c for _, c in sorted(e['columns'])]
+        if not e['columns']:
+            continue
         tables[tname]['indexes'].append(e)
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can

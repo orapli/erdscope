@@ -109,7 +109,7 @@ def parse_django(root):
         out.extend(classes[key]['fields'])
         return out
 
-    concrete = [k for k in model_keys
+    concrete = [k for k in classes if k in model_keys
                 if not classes[k]['meta'].get('abstract')
                 and not classes[k]['meta'].get('proxy')]
     table_of = {k: classes[k]['meta'].get('db_table')
