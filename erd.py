@@ -5858,6 +5858,24 @@ body.dark .badge-proposed {
   </div>
 </div>
 
+<div id="draft-banner-modal" class="modal-backdrop hidden">
+  <div class="modal-dialog" style="max-width:520px;height:auto">
+    <div class="modal-hdr">
+      <span class="modal-title-text">Older draft found</span>
+      <button class="modal-close" id="btn-draft-x" title="Ignore (keeps the draft)">✕</button>
+    </div>
+    <div class="modal-bdy" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+      <p id="draft-banner-msg" style="font-size:13px;line-height:1.5;margin:0;color:#334155"></p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button class="diag-btn" id="btn-draft-merge" style="background:#2563eb;color:#fff;border:none;padding:6px 12px;font-weight:600" title="Add notes, groups and proposed items that do not exist here yet; nothing is overwritten">Merge additions only</button>
+        <button class="diag-btn" id="btn-draft-save" style="padding:6px 12px">Save as Config JSON</button>
+        <button class="diag-btn" id="btn-draft-discard" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;padding:6px 12px">Discard</button>
+        <button class="diag-btn" id="btn-draft-ignore" style="padding:6px 12px">Ignore</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="proposed-table-modal" class="modal-backdrop hidden">
   <div class="modal-dialog" style="max-width:500px;height:auto">
     <div class="modal-hdr">
@@ -5983,9 +6001,19 @@ body.dark .badge-proposed {
 
 <div id="toast"></div>
 
+<script type="application/json" id="erd-data">__DATA_JSON__</script>
 <script>
 'use strict';
-const DATA = __DATA_JSON__;
+// The diagram data lives in an inert JSON block (not in executable script
+// text), so "Updated HTML" can splice new data into a pristine snapshot of
+// the static markup with plain string slicing -- no regex over page text.
+// Nothing above this point has mutated the DOM yet. The block is emptied
+// right away so the snapshot is small and the raw JSON isn't held twice.
+const _erdDataEl = document.getElementById('erd-data');
+const ERD_DATA_RAW = _erdDataEl.textContent;
+const DATA = JSON.parse(ERD_DATA_RAW);
+_erdDataEl.textContent = '';
+const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
 // notes Phase 1: viewer-ready sidecar, already validated/resolved server-side
 // (resolve_and_validate_notes in providers.py) — DATA.notes is absent when no
 // notes were configured (demo byte-equality), so default to [] here.
@@ -11381,6 +11409,7 @@ function closeModalElement(modal) {
   else if (id === 'proposed-table-modal') closeProposedTableModal();
   else if (id === 'proposed-column-modal') closeProposedColumnModal();
   else if (id === 'note-edit-modal') closeNoteModal();
+  else if (id === 'draft-banner-modal') closeDraftBanner();
   else modal.classList.add('hidden');
 }
 
@@ -11504,78 +11533,115 @@ document.getElementById('btn-grid-csv-dl')?.addEventListener('click', downloadGr
 document.getElementById('btn-grid-copy')?.addEventListener('click', copyGridTSV);
 document.getElementById('btn-grid-csv')?.addEventListener('click', downloadGridCSV);
 
+// ── Drafts (localStorage, v2) ─────────────────────────────────────────────
+// Unexported edits are auto-saved per diagram *version*: the key carries a
+// fingerprint of the embedded data, so a regenerated diagram (or another one
+// with the same title, e.g. a different --only) never inherits a stale draft.
+// The envelope is stored in the viewer's own shape (NOTES/GROUPS as held in
+// memory), independent of exportConfigJSON:
+//   {v:2, base:<fp>, dirty:bool, savedAt:ISO, notes, groups,
+//    proposed:{tables:{name: table}, columns:{table: [column, ...]}}}
+// Rules: only a user edit (markConfigDirty) creates a draft; exporting only
+// flips an existing draft to dirty=false; startup never writes. A draft with
+// another fingerprint (or a legacy v1 `persisted_config`) is never applied
+// automatically -- see the draft banner below. Unknown `v` is ignored
+// silently and never deleted.
+const DRAFT_MAX_PER_TITLE = 5;
+function cyrb53(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return n.toString(16).padStart(14, '0');
+}
+const DRAFT_FP = cyrb53(ERD_DATA_RAW);
+const DRAFT_PREFIX = LS('draft2:');
+const DRAFT_KEY = DRAFT_PREFIX + DRAFT_FP;
+const LEGACY_DRAFT_KEY = LS('persisted_config');
+
 let isConfigDirty = false;
 
-function savePersistedConfig() {
-  try {
-    const configStr = exportConfigJSON();
-    setLS(LS('persisted_config'), configStr);
-  } catch(e) {}
+function captureProposed() {
+  const proposed = { tables: {}, columns: {} };
+  Object.keys(DATA.tables || {}).forEach(name => {
+    const t = DATA.tables[name];
+    if (!t) return;
+    if (t.isProposed) proposed.tables[name] = t;
+    else {
+      const cols = (t.columns || []).filter(c => c.isProposed);
+      if (cols.length) proposed.columns[name] = cols;
+    }
+  });
+  return proposed;
 }
 
+function readDraftRaw(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function listDraftKeys() {
+  const keys = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(DRAFT_PREFIX)) keys.push(k);
+    }
+  } catch (e) {}
+  return keys;
+}
+
+function gcDrafts() {
+  const entries = listDraftKeys().map(k => {
+    const d = readDraftRaw(k);
+    return { k, t: d && typeof d.savedAt === 'string' ? d.savedAt : '' };
+  });
+  if (entries.length <= DRAFT_MAX_PER_TITLE) return;
+  entries.sort((a, b) => (a.k === DRAFT_KEY ? -1 : b.k === DRAFT_KEY ? 1 : (a.t < b.t ? 1 : a.t > b.t ? -1 : 0)));
+  entries.slice(DRAFT_MAX_PER_TITLE).forEach(e => {
+    try { localStorage.removeItem(e.k); } catch (err) {}
+  });
+}
+
+function saveDraft(dirty) {
+  try {
+    const draft = {
+      v: 2, base: DRAFT_FP, dirty: !!dirty, savedAt: new Date().toISOString(),
+      notes: NOTES, groups: GROUPS, proposed: captureProposed()
+    };
+    setLS(DRAFT_KEY, JSON.stringify(draft));
+    gcDrafts();
+  } catch (e) {}
+}
+
+// Apply this page's own draft (same fingerprint). Returns its dirty flag.
 function restorePersistedConfigOnLoad() {
   try {
-    const raw = localStorage.getItem(LS('persisted_config'));
-    if (!raw) return;
-    const cfg = JSON.parse(raw);
-    if (cfg.notes && Array.isArray(cfg.notes)) {
-      const restoredNotes = cfg.notes.map(n => {
-        const item = { id: n.id, title: n.title, text: n.text, links: n.links };
-        if (n.target) {
-          item.scope = n.target.type || 'table';
-          item.table = n.target.table || n.target.source_table || '';
-          item.source_table = n.target.source_table || n.target.table || '';
-          item.target_table = n.target.target_table || n.target.target || '';
-          item.foreign_key = n.target.foreign_key;
-          item.through = n.target.through;
-        }
-        return item;
+    const d = readDraftRaw(DRAFT_KEY);
+    if (!d || d.v !== 2 || d.base !== DRAFT_FP) return false;
+    if (Array.isArray(d.notes)) { NOTES.length = 0; NOTES.push(...d.notes); }
+    if (Array.isArray(d.groups)) { GROUPS.length = 0; GROUPS.push(...d.groups); }
+    const p = d.proposed || {};
+    Object.keys(p.tables || {}).forEach(name => { DATA.tables[name] = p.tables[name]; });
+    Object.keys(p.columns || {}).forEach(name => {
+      const t = DATA.tables[name];
+      if (!t) return;
+      t.columns = t.columns || [];
+      (p.columns[name] || []).forEach(c => {
+        if (!t.columns.some(x => x.name === c.name)) t.columns.push(c);
       });
-      NOTES.length = 0;
-      NOTES.push(...restoredNotes);
-    }
-    if (cfg.groups && Array.isArray(cfg.groups)) {
-      GROUPS.length = 0;
-      GROUPS.push(...cfg.groups);
-    }
-    if (cfg.tables && typeof cfg.tables === 'object') {
-      Object.keys(cfg.tables).forEach(tblName => {
-        const tblCfg = cfg.tables[tblName];
-        if (!tblCfg) return;
-        let t = DATA.tables[tblName];
-        if (!t) {
-          t = {
-            name: tblName,
-            logical_name: tblCfg.logical_name || '',
-            comment: tblCfg.comment || '',
-            columns: [],
-            associations: [],
-            indexes: [],
-            isProposed: true
-          };
-          DATA.tables[tblName] = t;
-        }
-        if (tblCfg.columns && Array.isArray(tblCfg.columns)) {
-          tblCfg.columns.forEach(cCfg => {
-            let col = (t.columns || []).find(c => c.name === cCfg.name);
-            if (!col) {
-              col = {
-                name: cCfg.name,
-                logical_name: cCfg.logical_name || '',
-                type: cCfg.type || 'varchar(255)',
-                nullable: !!cCfg.nullable,
-                comment: cCfg.comment || '',
-                primary: !!cCfg.primary,
-                isProposed: true
-              };
-              t.columns.push(col);
-            }
-          });
-        }
-      });
-    }
-  } catch(e) {
-    console.warn('Could not restore persisted config:', e);
+    });
+    return !!d.dirty;
+  } catch (e) {
+    console.warn('Could not restore draft:', e);
+    return false;
   }
 }
 
@@ -11583,7 +11649,7 @@ function resetPersistedConfig() {
   try {
     isConfigDirty = false;
     updateConfigDirtyUI();
-    localStorage.removeItem(LS('persisted_config'));
+    localStorage.removeItem(DRAFT_KEY);
     localStorage.removeItem(LS('draft_config'));
     showToast('Reset to base schema — please reload the page to restore original state ✓');
     location.reload();
@@ -11593,14 +11659,194 @@ function resetPersistedConfig() {
 function markConfigDirty() {
   isConfigDirty = true;
   updateConfigDirtyUI();
-  savePersistedConfig();
+  saveDraft(true);
 }
 
 function markConfigClean() {
   isConfigDirty = false;
   updateConfigDirtyUI();
-  savePersistedConfig();
+  // an export never creates a draft; it only records that the draft is exported
+  const d = readDraftRaw(DRAFT_KEY);
+  if (d && d.v === 2 && d.dirty) {
+    d.dirty = false;
+    setLS(DRAFT_KEY, JSON.stringify(d));
+  }
 }
+
+// ── Drafts from another version of this diagram ───────────────────────────
+// Never auto-applied (it could overwrite newer notes of a regenerated
+// diagram). A banner offers: Merge additions only (v2), Save as Config JSON,
+// Discard (deletes that key), Ignore (hide for this session). Candidates that
+// would add nothing here (everything already present) are skipped silently.
+const draftIgnored = new Set();
+
+function draftSummary(d, legacy) {
+  if (legacy) {
+    return { notes: (d.notes || []).length, groups: (d.groups || []).length,
+             items: Object.keys(d.tables || {}).length };
+  }
+  const p = d.proposed || {};
+  const cols = Object.values(p.columns || {}).reduce((n, a) => n + a.length, 0);
+  return { notes: (d.notes || []).length, groups: (d.groups || []).length,
+           items: Object.keys(p.tables || {}).length + cols };
+}
+
+function noteIdentity(n) {
+  return [n.scope, n.table || n.source_table || '', n.target_table || n.target || '',
+          n.foreign_key === undefined ? '' : n.foreign_key, n.title || '', n.text || ''].join('\u0001');
+}
+
+// What merging draft `d` into the current page would add (without applying).
+function planDraftMerge(d) {
+  const tables = DATA.tables || {};
+  const addTables = {}, addCols = {};
+  const p = d.proposed || {};
+  Object.keys(p.tables || {}).forEach(name => {
+    if (!Object.hasOwn(tables, name)) addTables[name] = p.tables[name];
+  });
+  Object.keys(p.columns || {}).forEach(name => {
+    const t = tables[name];
+    if (!t) return;
+    const fresh = (p.columns[name] || []).filter(c => !(t.columns || []).some(x => x.name === c.name));
+    if (fresh.length) addCols[name] = fresh;
+  });
+  const exists = n => Object.hasOwn(tables, n) || Object.hasOwn(addTables, n);
+  const haveIds = new Set(NOTES.map(n => n.id).filter(Boolean));
+  const haveKeys = new Set(NOTES.map(noteIdentity));
+  const addNotes = (d.notes || []).filter(n => {
+    if (!n || (n.id && haveIds.has(n.id)) || haveKeys.has(noteIdentity(n))) return false;
+    if (n.scope === 'table') return exists(n.table);
+    if (n.scope === 'relation') return exists(n.source_table || n.table) && exists(n.target_table || n.target);
+    return n.scope === 'global';
+  });
+  const haveGroups = new Set(GROUPS.map(g => g.id));
+  const addGroups = [];
+  (d.groups || []).forEach(g => {
+    if (!g || haveGroups.has(g.id)) return;
+    const members = (g.tables || []).filter(exists);
+    if (members.length) addGroups.push(Object.assign({}, g, { tables: members }));
+  });
+  return { addTables, addCols, addNotes, addGroups };
+}
+
+function planSize(pl) {
+  return Object.keys(pl.addTables).length + Object.values(pl.addCols).reduce((n, a) => n + a.length, 0)
+    + pl.addNotes.length + pl.addGroups.length;
+}
+
+function findDraftCandidates() {
+  const out = [];
+  listDraftKeys().forEach(k => {
+    if (k === DRAFT_KEY || draftIgnored.has(k)) return;
+    const d = readDraftRaw(k);
+    if (!d || d.v !== 2 || d.base === DRAFT_FP) return;  // unknown v: ignore, never delete
+    if (planSize(planDraftMerge(d)) === 0) return;
+    out.push({ key: k, legacy: false, d, savedAt: d.savedAt || '' });
+  });
+  out.sort((a, b) => (a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0));
+  if (!draftIgnored.has(LEGACY_DRAFT_KEY)) {
+    const d = readDraftRaw(LEGACY_DRAFT_KEY);
+    if (d && typeof d === 'object') {
+      const s = draftSummary(d, true);
+      if (s.notes || s.groups || s.items) out.push({ key: LEGACY_DRAFT_KEY, legacy: true, d, savedAt: '' });
+    }
+  }
+  return out;
+}
+
+let activeDraftCandidate = null;
+
+function showDraftBanner() {
+  const modal = document.getElementById('draft-banner-modal');
+  if (!modal) return;
+  const cand = findDraftCandidates()[0] || null;
+  activeDraftCandidate = cand;
+  if (!cand) { modal.classList.add('hidden'); return; }
+  const s = draftSummary(cand.d, cand.legacy);
+  const when = cand.savedAt ? new Date(cand.savedAt).toLocaleString() : 'unknown date';
+  const msg = cand.legacy
+    ? `A draft saved by an older viewer exists (${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`
+    : `A draft based on an older version of this diagram exists (saved ${when}, ${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`;
+  document.getElementById('draft-banner-msg').textContent = msg;
+  const mergeBtn = document.getElementById('btn-draft-merge');
+  if (mergeBtn) mergeBtn.style.display = cand.legacy ? 'none' : '';
+  modal.classList.remove('hidden');
+}
+
+function closeDraftBanner() {
+  // Escape / backdrop click / Ignore: hide for this session, keep the draft
+  if (activeDraftCandidate) draftIgnored.add(activeDraftCandidate.key);
+  activeDraftCandidate = null;
+  document.getElementById('draft-banner-modal')?.classList.add('hidden');
+}
+
+function mergeDraftAdditions(d) {
+  const pl = planDraftMerge(d);
+  Object.assign(DATA.tables, pl.addTables);
+  Object.keys(pl.addCols).forEach(name => {
+    DATA.tables[name].columns = DATA.tables[name].columns || [];
+    DATA.tables[name].columns.push(...pl.addCols[name]);
+  });
+  pl.addNotes.forEach(n => NOTES.push(n));
+  pl.addGroups.forEach(g => GROUPS.push(g));
+  return pl;
+}
+
+function draftToConfigJSON(cand) {
+  if (cand.legacy) return JSON.stringify(cand.d, null, 2);
+  const tables = {};
+  const p = cand.d.proposed || {};
+  Object.keys(p.tables || {}).forEach(name => { tables[name] = p.tables[name]; });
+  Object.keys(p.columns || {}).forEach(name => {
+    const base = ((DATA.tables[name] && DATA.tables[name].columns) || []).filter(c => !c.isProposed);
+    tables[name] = { name, columns: base.concat(p.columns[name]) };
+  });
+  return buildConfigJSON(cand.d.notes || [], cand.d.groups || [], tables);
+}
+
+function downloadText(text, fileName, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('btn-draft-x')?.addEventListener('click', closeDraftBanner);
+document.getElementById('btn-draft-ignore')?.addEventListener('click', closeDraftBanner);
+document.getElementById('btn-draft-discard')?.addEventListener('click', () => {
+  const c = activeDraftCandidate;
+  if (!c) return;
+  try { localStorage.removeItem(c.key); } catch (e) {}
+  activeDraftCandidate = null;
+  showToast('Discarded the old draft ✓');
+  showDraftBanner();
+});
+document.getElementById('btn-draft-save')?.addEventListener('click', () => {
+  const c = activeDraftCandidate;
+  if (!c) return;
+  try {
+    downloadText(draftToConfigJSON(c), 'erdscope_draft_config.json', 'application/json');
+    showToast('Downloaded the old draft as Config JSON ✓');
+  } catch (e) { showToast('Could not convert the draft'); console.warn(e); }
+});
+document.getElementById('btn-draft-merge')?.addEventListener('click', () => {
+  const c = activeDraftCandidate;
+  if (!c || c.legacy) return;
+  const pl = mergeDraftAdditions(c.d);
+  draftIgnored.add(c.key);
+  activeDraftCandidate = null;
+  markConfigDirty();
+  renderTableList();
+  refreshView();
+  refreshAllNoteViews();
+  showToast(`Merged ${planSize(pl)} additions from the old draft ✓`);
+  showDraftBanner();
+});
 
 function updateConfigDirtyUI() {
   const badge = document.getElementById('config-dirty-badge');
@@ -11629,7 +11875,11 @@ window.addEventListener('beforeunload', e => {
 });
 
 function exportConfigJSON() {
-  const configNotes = NOTES.map((n, idx) => {
+  return buildConfigJSON(NOTES, GROUPS, DATA.tables);
+}
+
+function buildConfigJSON(notes, groups, tablesMap) {
+  const configNotes = notes.map((n, idx) => {
     const entry = { id: n.id || ('note_' + (idx + 1)) };
     if (n.scope === 'table') {
       entry.target = { type: 'table', table: n.table || n.source_table || '' };
@@ -11659,8 +11909,8 @@ function exportConfigJSON() {
   });
 
   const configTables = {};
-  Object.keys(DATA.tables || {}).forEach(tblName => {
-    const t = DATA.tables[tblName];
+  Object.keys(tablesMap || {}).forEach(tblName => {
+    const t = tablesMap[tblName];
     if (!t) return;
     const proposedCols = (t.columns || []).filter(c => c.isProposed);
     if (t.isProposed || proposedCols.length > 0) {
@@ -11683,7 +11933,7 @@ function exportConfigJSON() {
     version: '1',
     title: document.title,
     notes: configNotes,
-    groups: GROUPS
+    groups: groups
   };
   if (Object.keys(configTables).length > 0) {
     configObj.tables = configTables;
@@ -11725,19 +11975,24 @@ function safeJsonForScript(obj) {
 
 function generateUpdatedHTMLSource() {
   if (typeof closeUnsavedConfigModal === 'function') closeUnsavedConfigModal();
+  // Splice the current data into the empty erd-data slot of the pristine
+  // snapshot taken at startup (static markup only: no rendered SVG, popups or
+  // note text). The first occurrence of the slot is always the real one --
+  // only static template markup and the HTML-escaped <title> precede it.
+  const payload = Object.assign({}, DATA);
+  delete payload.notes;
+  delete payload.groups;
+  if (NOTES.length) payload.notes = NOTES;
+  if (GROUPS.length) payload.groups = GROUPS;
+  // (`<\/script>` below: a literal close tag inside this script would end it)
+  const slotOpen = '<script type="application/json" id="erd-data">';
+  const slot = slotOpen + '<\/script>';
+  const at = PRISTINE_HTML.indexOf(slot);
+  if (at < 0) throw new Error('erd-data slot not found in the pristine snapshot');
+  const htmlContent = PRISTINE_HTML.slice(0, at)
+    + slotOpen + safeJsonForScript(payload) + '<\/script>'
+    + PRISTINE_HTML.slice(at + slot.length);
   markConfigClean();
-  let htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-  try {
-    // `;\r?\n` (not just `;\n`) — document.documentElement.outerHTML can carry
-    // CRLF line endings if the page itself was served/saved with them, and a
-    // bare `;\n` never matches inside a CRLF run (every \n is preceded by \r),
-    // silently leaving the ORIGINAL DATA/NOTES/GROUPS in the exported file.
-    htmlContent = htmlContent.replace(/(?:const|let|var) DATA = [\s\S]*?;\r?\n/m, () => `const DATA = ${safeJsonForScript(DATA)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) NOTES = [\s\S]*?;\r?\n/m, () => `const NOTES = ${safeJsonForScript(NOTES)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) GROUPS = [\s\S]*?;\r?\n/m, () => `const GROUPS = ${safeJsonForScript(GROUPS)};\n`);
-  } catch(e) {
-    console.warn('Could not replace embedded variables during HTML export:', e);
-  }
   return htmlContent;
 }
 
@@ -12319,13 +12574,13 @@ if(location.hash.startsWith('#v=')){
     showToast('Applied the shared view');
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
-restorePersistedConfigOnLoad();
-isConfigDirty = false;
+isConfigDirty = restorePersistedConfigOnLoad();
 updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
 requestAnimationFrame(fitView);
+showDraftBanner();
 </script>
 </body>
 </html>
@@ -16627,9 +16882,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     tables = serialize_for_viewer(tables)
 
     if not no_html:
-        # Escape `</` in the JSON: a table/column comment containing
-        # "</script>" would otherwise close the script tag early and blank the
-        # whole page (comments are free text straight from the database).
+        # Escape `<` and `>` as \u003c/\u003e (still valid JSON, same rule as the
+        # viewer's safeJsonForScript): a comment containing "</script>" or
+        # "<!--<script" could otherwise end or hijack the script block
+        # (comments are free text straight from the database).
         # _render_html fills the placeholders in one pass, so a comment
         # containing "__TITLE__" is never rewritten either.
         payload = {'tables': tables}
@@ -16637,7 +16893,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
-        data_json = json.dumps(payload, ensure_ascii=False).replace('</', '<\\/')
+        data_json = (json.dumps(payload, ensure_ascii=False)
+                     .replace('<', '\\u003c').replace('>', '\\u003e'))
         html = _render_html(args.max_rows, title_name, data_json)
 
         out_path = getattr(args, 'output', 'erd.html')

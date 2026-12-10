@@ -667,7 +667,7 @@ class _NoDBDriver(unittest.TestCase):
         erd.main()
 
     def _data(self, path):
-        return json.loads(re.search(r'const DATA = (\{.*?\});\s*\n',
+        return json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>',
                                     Path(path).read_text(encoding='utf-8')).group(1))
 
 

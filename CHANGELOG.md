@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Viewer: "Download/Copy Updated HTML" is built from a pristine snapshot,
+  not by regex over the live page.** The diagram data now sits in an inert
+  `<script type="application/json" id="erd-data">` block; the export splices
+  fresh data into a snapshot of the static markup taken at startup. A note
+  containing `var NOTES = x;` could previously capture the replacement, so
+  notes added in the browser were silently lost; the export also baked in
+  open popups and the rendered SVG (+34 KB). It now marks the config clean
+  only after the export succeeded.
+- **Viewer: browser drafts are fingerprinted and no longer cross-contaminate.**
+  Drafts are stored per diagram version (`erd:<title>:draft2:<fingerprint>`)
+  instead of per title, so a regenerated diagram, or another diagram with the
+  same title (e.g. a different `--only`), never has its notes overwritten by
+  an old draft. Relation notes provided by the config now survive a reload;
+  an unexported draft reloads as "Unexported changes" (with the leave-page
+  warning) instead of looking exported; exporting with zero edits no longer
+  writes a snapshot; at most 5 drafts are kept per title. A draft from another
+  version, or a legacy one, is never applied silently: a dialog offers
+  Merge additions only / Save as Config JSON / Discard / Ignore.
+- **HTML output: `<` and `>` in the embedded data are escaped as `\u003c` /
+  `\u003e`** (was only `</`), so a database comment containing `<!--<script`
+  can no longer break the script block.
+
 - **Viewer: "Download/Copy Updated HTML" no longer corrupts data containing
   `$`.** `$'`, `$&` or `$$` in a comment or note (PostgreSQL `$$` defaults
   are common) were read as string-replacement patterns, so the exported page
