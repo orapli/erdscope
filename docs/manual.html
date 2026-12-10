@@ -1264,8 +1264,9 @@ bar) automatically, leaving just the diagram on a plain white background.</p>
 <section id="exports" class="prose">
 <h2>Exports <a class="anchor-link" href="#exports">#</a></h2>
 <p class="section-lead">The toolbar's <span class="btn-example">⬇ Export</span> button opens a panel with image options
-at the top and one row per format below, each with separate <strong>Copy</strong> and
-<strong>Download</strong> buttons — copying and downloading were deliberately split into distinct
+at the top and, below them, the <strong>Diagram</strong>, <strong>Schema markup</strong>, and
+<strong>Save proposed changes</strong> groups — one row per format, each with separate
+<strong>Copy</strong> and <strong>Download</strong> buttons. Copying and downloading were deliberately split into distinct
 actions so a browser that <em>can</em> write images to the clipboard doesn't stand between you and
 just saving a file.</p>
 <div class="chip-nav"><span class="chip-nav-label">In this section:</span>
@@ -1280,8 +1281,9 @@ just saving a file.</p>
 <a href="#emit-plantuml">PlantUML diagram export</a>
 </div>
 
-<img class="shot" loading="lazy" src="img/export.png" alt="Export panel open, showing Image options (Join-table labels checked, root badges unchecked, Names: Both) above five format rows — PNG, SVG, Mermaid, PlantUML, DBML — each with Copy and Download buttons">
-<p class="cap">The export panel: image options at the top, one Copy/Download row per format below.</p>
+<img class="shot" loading="lazy" src="img/export.png" alt="Export panel open, showing Image options (Join-table labels checked, root badges unchecked, Names: Both) above three grouped sections — Diagram (PNG, SVG), Schema markup (Mermaid, PlantUML, DBML), and Save proposed changes (Config JSON, Updated HTML) — every row with its own Copy and Download buttons">
+<p class="cap">The export panel: image options at the top, then the Diagram, Schema markup, and Save
+proposed changes groups, one Copy/Download row per format.</p>
 
 <h3>Image options <span class="chip">PNG / SVG only</span></h3>
 <p>These two checkboxes and one toggle apply only to the PNG and SVG exports — Mermaid, PlantUML,

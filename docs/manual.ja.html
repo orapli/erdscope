@@ -1243,8 +1243,9 @@ Config JSON のエクスポートはこれをさらに悪化させます: 提案
 
 <section id="exports" class="prose">
 <h2>エクスポート <a class="anchor-link" href="#exports">#</a></h2>
-<p class="section-lead">ツールバーの <span class="btn-example">⬇ Export</span> ボタンを押すと、上部に画像オプション、下部に
-フォーマットごとの行が並んだパネルが開きます。各行には <strong>Copy</strong> と
+<p class="section-lead">ツールバーの <span class="btn-example">⬇ Export</span> ボタンを押すと、上部に画像オプション、その下に
+<strong>Diagram</strong>・<strong>Schema markup</strong>・<strong>Save proposed changes</strong> の3グループが
+フォーマットごとの行として並んだパネルが開きます。各行には <strong>Copy</strong> と
 <strong>Download</strong> の別々のボタンがあります — 画像をクリップボードに書き込めるブラウザであっても、
 ファイル保存という選択肢を奪わないよう、コピーとダウンロードは意図的に別のアクションとして分離されています。</p>
 <div class="chip-nav"><span class="chip-nav-label">この章の内容:</span>
@@ -1259,8 +1260,9 @@ Config JSON のエクスポートはこれをさらに悪化させます: 提案
 <a href="#emit-plantuml">PlantUML 図エクスポート</a>
 </div>
 
-<img class="shot" loading="lazy" src="img/export.png" alt="エクスポートパネルが開いた状態。Join-table labels がチェック済み、root badges が未チェック、Names: Both の画像オプションの下に、PNG・SVG・Mermaid・PlantUML・DBML の5つのフォーマット行が Copy と Download ボタンとともに並んでいる">
-<p class="cap">エクスポートパネル: 上部に画像オプション、下部にフォーマットごとの Copy/Download 行。</p>
+<img class="shot" loading="lazy" src="img/export.png" alt="エクスポートパネルが開いた状態。Join-table labels がチェック済み、root badges が未チェック、Names: Both の画像オプションの下に、Diagram（PNG・SVG）、Schema markup（Mermaid・PlantUML・DBML）、Save proposed changes（Config JSON・Updated HTML）の3グループが並び、各行に Copy と Download ボタンが付いている">
+<p class="cap">エクスポートパネル: 上部に画像オプション、その下に Diagram・Schema markup・Save proposed changes の各グループと、
+フォーマットごとの Copy/Download 行。</p>
 
 <h3>画像オプション <span class="chip">PNG / SVG のみ</span></h3>
 <p>これら2つのチェックボックスと1つのトグルは、PNG と SVG のエクスポートにのみ適用されます —
