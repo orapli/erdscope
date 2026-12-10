@@ -127,7 +127,7 @@ class _NoDBDriver(unittest.TestCase):
         erd.main()
 
     def _data(self, path):
-        return json.loads(re.search(r'const DATA = (\{.*?\});\s*\n',
+        return json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>',
                                     Path(path).read_text(encoding='utf-8')).group(1))
 
 
@@ -274,7 +274,7 @@ class TestGroupsSerializeAndDemoParity(_NoDBDriver):
         self._run('--config', path, '-o', out)
         html = Path(out).read_text(encoding='utf-8')
         self.assertNotIn('</script><script>alert', html)
-        self.assertIn('<\\/script>', html)  # same existing DATA_JSON `</` -> `<\/` guard
+        self.assertIn('\\u003c', html)  # DATA_JSON escapes `<`/`>` as \u003c/\u003e
         self.assertEqual(self._data(out)['groups'][0]['title'],
                          'boom </script><script>alert(1)</script>')
 

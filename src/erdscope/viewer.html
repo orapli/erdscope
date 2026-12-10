@@ -1330,9 +1330,19 @@ body.dark .badge-proposed {
 
 <div id="toast"></div>
 
+<script type="application/json" id="erd-data">__DATA_JSON__</script>
 <script>
 'use strict';
-const DATA = __DATA_JSON__;
+// The diagram data lives in an inert JSON block (not in executable script
+// text), so "Updated HTML" can splice new data into a pristine snapshot of
+// the static markup with plain string slicing -- no regex over page text.
+// Nothing above this point has mutated the DOM yet. The block is emptied
+// right away so the snapshot is small and the raw JSON isn't held twice.
+const _erdDataEl = document.getElementById('erd-data');
+const ERD_DATA_RAW = _erdDataEl.textContent;
+const DATA = JSON.parse(ERD_DATA_RAW);
+_erdDataEl.textContent = '';
+const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
 // notes Phase 1: viewer-ready sidecar, already validated/resolved server-side
 // (resolve_and_validate_notes in providers.py) — DATA.notes is absent when no
 // notes were configured (demo byte-equality), so default to [] here.
@@ -7072,19 +7082,24 @@ function safeJsonForScript(obj) {
 
 function generateUpdatedHTMLSource() {
   if (typeof closeUnsavedConfigModal === 'function') closeUnsavedConfigModal();
+  // Splice the current data into the empty erd-data slot of the pristine
+  // snapshot taken at startup (static markup only: no rendered SVG, popups or
+  // note text). The first occurrence of the slot is always the real one --
+  // only static template markup and the HTML-escaped <title> precede it.
+  const payload = Object.assign({}, DATA);
+  delete payload.notes;
+  delete payload.groups;
+  if (NOTES.length) payload.notes = NOTES;
+  if (GROUPS.length) payload.groups = GROUPS;
+  // (`<\/script>` below: a literal close tag inside this script would end it)
+  const slotOpen = '<script type="application/json" id="erd-data">';
+  const slot = slotOpen + '<\/script>';
+  const at = PRISTINE_HTML.indexOf(slot);
+  if (at < 0) throw new Error('erd-data slot not found in the pristine snapshot');
+  const htmlContent = PRISTINE_HTML.slice(0, at)
+    + slotOpen + safeJsonForScript(payload) + '<\/script>'
+    + PRISTINE_HTML.slice(at + slot.length);
   markConfigClean();
-  let htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-  try {
-    // `;\r?\n` (not just `;\n`) — document.documentElement.outerHTML can carry
-    // CRLF line endings if the page itself was served/saved with them, and a
-    // bare `;\n` never matches inside a CRLF run (every \n is preceded by \r),
-    // silently leaving the ORIGINAL DATA/NOTES/GROUPS in the exported file.
-    htmlContent = htmlContent.replace(/(?:const|let|var) DATA = [\s\S]*?;\r?\n/m, () => `const DATA = ${safeJsonForScript(DATA)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) NOTES = [\s\S]*?;\r?\n/m, () => `const NOTES = ${safeJsonForScript(NOTES)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) GROUPS = [\s\S]*?;\r?\n/m, () => `const GROUPS = ${safeJsonForScript(GROUPS)};\n`);
-  } catch(e) {
-    console.warn('Could not replace embedded variables during HTML export:', e);
-  }
   return htmlContent;
 }
 

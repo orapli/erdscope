@@ -611,9 +611,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     tables = serialize_for_viewer(tables)
 
     if not no_html:
-        # Escape `</` in the JSON: a table/column comment containing
-        # "</script>" would otherwise close the script tag early and blank the
-        # whole page (comments are free text straight from the database).
+        # Escape `<` and `>` as \u003c/\u003e (still valid JSON, same rule as the
+        # viewer's safeJsonForScript): a comment containing "</script>" or
+        # "<!--<script" could otherwise end or hijack the script block
+        # (comments are free text straight from the database).
         # _render_html fills the placeholders in one pass, so a comment
         # containing "__TITLE__" is never rewritten either.
         payload = {'tables': tables}
@@ -621,7 +622,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
-        data_json = json.dumps(payload, ensure_ascii=False).replace('</', '<\\/')
+        data_json = (json.dumps(payload, ensure_ascii=False)
+                     .replace('<', '\\u003c').replace('>', '\\u003e'))
         html = _render_html(args.max_rows, title_name, data_json)
 
         out_path = getattr(args, 'output', 'erd.html')

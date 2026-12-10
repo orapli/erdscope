@@ -261,7 +261,7 @@ class _NoDBDriver(unittest.TestCase):
         erd.main()
 
     def _data(self, path):
-        return json.loads(re.search(r'const DATA = (\{.*?\});\s*\n',
+        return json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>',
                                     Path(path).read_text(encoding='utf-8')).group(1))
 
 
@@ -617,6 +617,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}) }};
         global.window = {{ addEventListener: () => {{}}, removeEventListener: () => {{}} }};
         global.location = {{ href: '', search: '', hash: '' }};
@@ -625,7 +626,8 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         global.document = {{
           title: 'Test Title',
           body: dummyElem,
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: '' }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -678,6 +680,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}) }};
         global.window = {{ addEventListener: () => {{}}, removeEventListener: () => {{}} }};
         global.location = {{ href: '', search: '', hash: '' }};
@@ -686,7 +689,8 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         global.document = {{
           title: 'Test Title',
           body: dummyElem,
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: '' }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -717,6 +721,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         const elemMap = {{}};
         const createFormInput = (val = '') => ({{ value: val, style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }} }});
         const modalElem = {{
@@ -751,7 +756,8 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         global.document = {{
           title: 'Test Title',
           body: dummyElem,
-          getElementById: id => elemMap[id] || dummyElem,
+          documentElement: {{ outerHTML: '' }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : (elemMap[id] || dummyElem),
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -855,6 +861,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}), getBBox: () => ({{ width: 100, height: 20, x: 0, y: 0 }}) }};
         global.window = {{ addEventListener: () => {{}}, removeEventListener: () => {{}} }};
         global.location = {{ href: '', search: '', hash: '' }};
@@ -865,7 +872,8 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
         global.document = {{
           title: 'Test Title',
           body: dummyElem,
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: '' }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,

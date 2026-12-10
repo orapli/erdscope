@@ -27,12 +27,13 @@ const fs = require('fs');
 const vm = require('vm');
 const html = fs.readFileSync(process.argv[2], 'utf-8');
 const scriptContent = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const erdDataEl = { textContent: html.match(/id="erd-data">([^]*?)<\/script>/)[1] };
 const dummy = { options: [], style: {}, addEventListener(){}, removeEventListener(){}, querySelectorAll: () => [], querySelector: () => null,
   classList: { add(){}, remove(){}, toggle(){}, contains: () => false }, setAttribute(){}, getAttribute: () => null,
   insertBefore(){}, appendChild: () => ({}), getBoundingClientRect: () => ({ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }),
   getBBox: () => ({ width: 100, height: 20, x: 0, y: 0 }) };
-const doc = { title: 'T', body: dummy, getElementById: () => dummy, querySelectorAll: () => [], addEventListener(){},
-  createElement: () => dummy, createElementNS: () => dummy, documentElement: { outerHTML: html } };
+const doc = { title: 'T', body: dummy, getElementById: id => id === 'erd-data' ? { textContent: erdDataEl.textContent } : dummy, querySelectorAll: () => [], addEventListener(){},
+  createElement: () => dummy, createElementNS: () => dummy, documentElement: { outerHTML: html.replace(/(id="erd-data">)[^]*?(<\/script>)/, '$1$2') } };
 const win = { addEventListener(){}, removeEventListener(){} };
 const ctx = vm.createContext({ document: doc, window: win, location: { href: '', search: '', hash: '' },
   localStorage: { getItem: () => null, setItem(){}, removeItem(){} }, requestAnimationFrame: cb => cb(),
@@ -57,10 +58,10 @@ class TestViewerFixes(unittest.TestCase):
     def test_export_data_survives_dollar_replacement_patterns(self):
         res = self.run_js(r"""(() => {
           const t = Object.keys(DATA.tables)[0];
-          DATA.tables[t].comment = "price uses $$ quoting; currency $'000 $& $`";
+          DATA.tables[t].comment = "price uses $$ quoting; currency $'000 $& $` __DATA_JSON__";
           const out = generateUpdatedHTMLSource();
-          const m = out.match(/const DATA = ([\s\S]*?);\r?\n/);
-          return { ok: JSON.stringify(eval('(' + m[1] + ')')) === JSON.stringify(DATA) };
+          const m = out.match(/id="erd-data">([\s\S]*?)<\/script>/);
+          return { ok: JSON.stringify(JSON.parse(m[1])) === JSON.stringify(DATA) };
         })()""")
         self.assertTrue(res['ok'])
 

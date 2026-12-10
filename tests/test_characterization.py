@@ -634,7 +634,7 @@ class TestHTMLOutputSnapshot(unittest.TestCase):
         self.assertIn('<h1>acme_corp — ERD</h1>', html)
         self.assertIn('let maxRows = 7;', html)
 
-        m = re.search(r'^const DATA = (.+);$', html, re.MULTILINE)
+        m = re.search(r'(?s)id="erd-data">(.*?)</script>', html, re.MULTILINE)
         data = json.loads(m.group(1))
         # _finish() adds fk_columns to each table as a side effect before
         # serializing — the DATA payload must be exactly {'tables': tables}
