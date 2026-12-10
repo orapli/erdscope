@@ -10620,8 +10620,9 @@ document.getElementById('word-search').addEventListener('keydown', e=>{
 
 // ── Schema Grid Component & Modal ─────────────────────────────────────────
 class SchemaGrid {
-  constructor(containerEl) {
+  constructor(containerEl, opts) {
     this.container = containerEl;
+    this.readOnly = !!(opts && opts.readOnly); // standalone tab: no edit controls (saveGridNote/openNoteModal don't exist there)
     this.activeTab = 'tables'; // 'tables' | 'columns'
     this.displayMode = 'detailed'; // 'compact' | 'detailed'
     this.filterQuery = '';
@@ -10889,7 +10890,13 @@ class SchemaGrid {
           const nid = existingNote ? ensureNoteId(existingNote) : '';
           const noteTextVal = r.noteDisplayText;
 
-          if (r.hasNotes) {
+          if (this.readOnly) {
+            notesHtml = r.hasNotes
+              ? (isDetailed
+                  ? `<div class="grid-note-text">${esc(noteTextVal)}</div>`
+                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ Note</span>`)
+              : '<span style="color:#94a3b8">-</span>';
+          } else if (r.hasNotes) {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="table" data-grid-table="${esc(r.name)}" data-grid-nid="${esc(nid)}">
                 <div class="grid-note-content">
@@ -10972,13 +10979,21 @@ class SchemaGrid {
 
           let notesHtml = '';
           const isFk = r.badges.includes('FK');
-          const scope = isFk ? 'relation' : 'table';
-          const colNotesList = notesForColumn(r.tableName, r.name);
-          const existingNote = colNotesList[0] || notesForTable(r.tableName).find(n => n.scope === 'table');
+          const scope = 'relation';
+          // Column notes are not a supported scope: only FK columns (relation notes) are editable.
+          const existingNote = isFk ? notesForColumn(r.tableName, r.name)[0] : null;
           const nid = existingNote ? ensureNoteId(existingNote) : '';
           const noteTextVal = r.noteDisplayText;
 
-          if (r.hasNotes) {
+          if (this.readOnly) {
+            notesHtml = r.hasNotes
+              ? (isDetailed
+                  ? `<div class="grid-note-text">${esc(noteTextVal)}</div>`
+                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ Note</span>`)
+              : '<span style="color:#94a3b8">-</span>';
+          } else if (!isFk && !r.hasNotes) {
+            notesHtml = '<span style="color:#94a3b8">-</span>';
+          } else if (r.hasNotes) {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="${scope}" data-grid-table="${esc(r.tableName)}" data-grid-column="${esc(r.name)}" data-grid-nid="${esc(nid)}">
                 <div class="grid-note-content">
@@ -11043,7 +11058,7 @@ class SchemaGrid {
   }
 
   bindNoteEvents() {
-    if (!this.container) return;
+    if (!this.container || this.readOnly) return;
     this.container.querySelectorAll('[data-grid-act]').forEach(el => {
       el.addEventListener('click', e => {
         e.stopPropagation();
@@ -11116,6 +11131,7 @@ class SchemaGrid {
               doSave();
             } else if (ev.key === 'Escape') {
               ev.preventDefault();
+              ev.stopPropagation(); // cancel only the inline edit, not the whole Data Dictionary modal
               doCancel();
             }
           });
@@ -11568,10 +11584,9 @@ function generateUpdatedHTMLSource() {
     // CRLF line endings if the page itself was served/saved with them, and a
     // bare `;\n` never matches inside a CRLF run (every \n is preceded by \r),
     // silently leaving the ORIGINAL DATA/NOTES/GROUPS in the exported file.
-    htmlContent = htmlContent.replace(/(?:const|let|var) DATA = [\s\S]*?;\r?\n/m, `const DATA = ${safeJsonForScript(DATA)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) NOTES = [\s\S]*?;\r?\n/m, `const NOTES = ${safeJsonForScript(NOTES)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) GROUPS = [\s\S]*?;\r?\n/m, `const GROUPS = ${safeJsonForScript(GROUPS)};\n`);
-    htmlContent = htmlContent.replace(/let isConfigDirty = true;/g, 'let isConfigDirty = false;');
+    htmlContent = htmlContent.replace(/(?:const|let|var) DATA = [\s\S]*?;\r?\n/m, () => `const DATA = ${safeJsonForScript(DATA)};\n`);
+    htmlContent = htmlContent.replace(/(?:const|let|var) NOTES = [\s\S]*?;\r?\n/m, () => `const NOTES = ${safeJsonForScript(NOTES)};\n`);
+    htmlContent = htmlContent.replace(/(?:const|let|var) GROUPS = [\s\S]*?;\r?\n/m, () => `const GROUPS = ${safeJsonForScript(GROUPS)};\n`);
   } catch(e) {
     console.warn('Could not replace embedded variables during HTML export:', e);
   }
@@ -11739,9 +11754,11 @@ function saveNoteFromModal() {
 
 function saveGridNote(scope, table, column, text, nid = null) {
   text = (text || '').trim();
+  // Column notes are not a supported scope; never let a column row touch (or duplicate) a table note.
+  if (scope !== 'relation' && column) return;
   let note = nid ? NOTES.find(n => ensureNoteId(n) === nid) : null;
   if (!note) {
-    if (scope === 'table') {
+    if (scope === 'table' && !column) {
       note = NOTES.find(n => n.scope === 'table' && n.table === table);
     } else if (scope === 'relation') {
       note = NOTES.find(n => n.scope === 'relation' && n.source_table === table && n.foreign_key === column);
@@ -11959,13 +11976,6 @@ document.getElementById('btn-note-cancel')?.addEventListener('click', closeNoteM
 document.getElementById('btn-note-save')?.addEventListener('click', saveNoteFromModal);
 
 
-function safeJsonForScript(obj) {
-  return JSON.stringify(obj || {})
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/\//g, '\\u002f');
-}
-
 function openSchemaGridInNewTab() {
   closeSchemaGridModal();
   const win = window.open('', '_blank');
@@ -12063,7 +12073,7 @@ function openSchemaGridInNewTab() {
     function notesForColumn(t,c){return NOTES.filter(n=>n.scope==='relation'&&n.source_table===t&&n.foreign_key===c);}
     function isFkCol(t,c){const tbl=DATA.tables[t];if(!tbl)return false;if((tbl.fk_columns||[]).includes(c))return true;return (tbl.associations||[]).some(a=>a.foreign_key===c);}
     ${SchemaGrid.toString()}
-    const grid = new SchemaGrid(document.getElementById('newtab-grid-container'));
+    const grid = new SchemaGrid(document.getElementById('newtab-grid-container'), { readOnly: true });
     grid.render();
     document.querySelectorAll('#grid-tab-buttons .modal-tab-btn').forEach(btn => {
       btn.addEventListener('click', e => {
