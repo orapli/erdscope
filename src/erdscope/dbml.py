@@ -16,28 +16,29 @@
 #
 # THE LOSSY CONTRACT — read this before touching Ref generation:
 #
-#   Only `belongs_to` associations with a truthy `foreign_key` ever produce a
-#   `Ref:` line. This is narrower than it looks, and deliberately so. Across
-#   every provider in this codebase (db/base.py, frameworks/rails.py,
-#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s
-#   `foreign_key` ALWAYS names a column on that association's own/declaring
-#   table — every provider agrees on this, so it's always safe to render
-#   `Ref: <this table>.<fk> > <target>.<target pk>`.
+#   `belongs_to` associations with a truthy `foreign_key` produce
+#   `Ref: <this table>.<fk> > <target>.<target pk>` (many-to-one). Across every
+#   provider in this codebase (db/base.py, frameworks/rails.py,
+#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s `foreign_key`
+#   ALWAYS names a column on that association's own/declaring table, so this
+#   is always safe.
 #
-#   `has_one`'s `foreign_key` is NOT safe the same way: it is AMBIGUOUS across
-#   providers. db/base.py and frameworks/prisma.py both auto-label a
-#   same-table unique FK column as `has_one` (for them, `foreign_key` is
-#   still a column on the DECLARING table, exactly like belongs_to) — but
-#   frameworks/rails.py's hand-written `has_one :profile, foreign_key: :xyz`
-#   scan means the OPPOSITE: `xyz` names a column on the OTHER (target)
-#   table, not this one. Once an association reaches canonical_schema there
-#   is no remaining signal for which provider produced a given `has_one`, so
-#   a `has_one`'s `foreign_key` cannot be safely resolved to a `Ref:` without
-#   risking a Ref that points at a column that doesn't exist on the source
-#   table (silently WRONG DBML, not just incomplete). So `has_one`/
-#   `has_many`/`has_and_belongs_to_many` are excluded from Ref generation
-#   ENTIRELY — only ever `belongs_to`. Do not "fix" this by adding `has_one`
-#   back in; it would ship a wrong Ref for Rails schemas.
+#   `has_one`'s `foreign_key` is AMBIGUOUS across providers. db/base.py,
+#   frameworks/prisma.py and frameworks/django.py label a same-table unique FK
+#   column as `has_one` (the column is on the DECLARING table, exactly like
+#   belongs_to) — but frameworks/rails.py's hand-written `has_one :profile,
+#   foreign_key: :xyz` means the OPPOSITE: `xyz` names a column on the OTHER
+#   (target) table. Once an association reaches canonical_schema there is no
+#   signal for which provider produced it, so the column itself is the
+#   discriminator: a `has_one` is emitted as the one-to-one
+#   `Ref: <this table>.<fk> - <target>.<target pk>` ONLY when its
+#   `foreign_key` column exists on the source table AND NOT on the target
+#   table (then the FK is unambiguously owned by the source — our own DBML
+#   parser's `Ref: a.b - c.d`, DB/Prisma/Django unique FKs). Every other
+#   `has_one` (Rails-style FK on the target, no foreign_key, a column present
+#   on both sides) stays omitted — a wrong Ref would be silently WRONG DBML —
+#   and one stderr warning reports how many were omitted. `has_many`/
+#   `has_and_belongs_to_many` never produce a Ref.
 #
 #   A polymorphic `belongs_to` is skipped silently (no warning) — its
 #   `target` is a synthetic, tableless placeholder (canonical_schema keeps it
@@ -76,14 +77,29 @@ def _ident(name):
     simple identifier, else double-quoted with internal `"` escaped."""
     if _IDENT_RE.fullmatch(name):
         return name
-    return '"' + name.replace('"', '\\"') + '"'
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 def _sq(s):
-    """Single-quote a string for DBML, escaping internal `'` as `\\'`. Used
-    for everything EXCEPT the table Note's triple-quote path, which needs no
+    """Single-quote a string for DBML, escaping `\\` as `\\\\`, internal `'`
+    as `\\'` and newlines as `\\n` (reversed by _dbml_unescape). Used for
+    everything EXCEPT the table Note's triple-quote path, which needs no
     escaping at all (see _render_table_note)."""
-    return "'" + s.replace("'", "\\'") + "'"
+    return "'" + s.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n') + "'"
+
+
+def _dbml_type_token(ctype):
+    """A column type -> its DBML token: types with whitespace outside any
+    `(...)` (`int unsigned`) must be double-quoted per the DBML spec."""
+    depth = 0
+    for ch in ctype:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif ch.isspace() and depth == 0:
+            return '"' + ctype.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return ctype
 
 
 def _dbml_default(val):
@@ -131,15 +147,14 @@ def _column_attrs(c, is_sole_pk, unique_single_cols):
 def _render_dbml_column(c, sole_pk_name, unique_single_cols):
     """One canonical column -> its DBML line: `  <ident> <type>[ [attrs]]`.
     `type` prefers `sql_type` (raw DB type, fidelity) and falls back to the
-    coarse `type` shorthand — printed bare/unquoted even when it contains an
-    internal space (e.g. `int unsigned`), since DBML column types are bare
-    tokens, not string literals. Named _render_dbml_column (not
+    coarse `type` shorthand — double-quoted when it contains whitespace
+    outside `(...)` (e.g. `"int unsigned"`, per the DBML spec), else bare. Named _render_dbml_column (not
     _render_column) to avoid colliding with digest.py's own _render_column —
     both files are concatenated into one flat module by build_single_file.py,
     so a same-named function here would silently shadow digest.py's."""
     ctype = c.get('sql_type') or c.get('type', '')
     attrs = _column_attrs(c, c['name'] == sole_pk_name, unique_single_cols)
-    line = f"  {_ident(c['name'])} {ctype}"
+    line = f"  {_ident(c['name'])} {_dbml_type_token(ctype)}"
     if attrs:
         line += ' [' + ', '.join(attrs) + ']'
     return line
@@ -191,7 +206,7 @@ def _render_table_note(comment):
     "don't mangle a paragraph of free text" reason."""
     if not comment:
         return None
-    if '\n' in comment:
+    if '\n' in comment and "'''" not in comment:
         return f"  Note: '''{comment}'''"
     return f'  Note: {_sq(comment)}'
 
@@ -227,29 +242,40 @@ def _render_table(name, t):
 
 def _collect_refs(tables):
     """Every `Ref:` tuple `(source_table, foreign_key, target_table,
-    target_pk_column)` this schema resolves to, sorted by that same tuple for
-    deterministic output. See the module docstring for the full lossy-
-    contract reasoning; in short: only `belongs_to` + truthy `foreign_key`,
-    never `has_one`/`has_many`/`has_and_belongs_to_many`; a polymorphic
-    belongs_to is skipped silently; a target with no single-column PK is
-    skipped with a stderr warning. Dedups defensively on
-    (source_table, foreign_key, target_table), keeping only the first
-    occurrence, should a duplicate somehow occur."""
-    seen = set()
-    kept = []
+    target_pk_column, op)` this schema resolves to, sorted for deterministic
+    output; `op` is `>` (many-to-one, from a `belongs_to`) or `-` (one-to-one,
+    from a `has_one` whose FK column lives on the source table and not on the
+    target). See the module docstring for the full lossy-contract reasoning:
+    other `has_one`s (and has_many/habtm) are omitted, with ONE stderr warning
+    carrying their count; a polymorphic `belongs_to` is skipped silently; a
+    target with no single-column PK is skipped with a stderr warning. Dedups
+    defensively on (source_table, foreign_key, target_table); a one-to-one
+    wins over a many-to-one on the same key."""
+    kept = {}
+    omitted_has_one = 0
     for name in sorted(tables):
         t = tables[name]
         for a in t.get('associations', []):
-            if a.get('type') != 'belongs_to' or not a.get('foreign_key'):
+            typ = a.get('type')
+            if typ not in ('belongs_to', 'has_one'):
                 continue
             if a.get('polymorphic'):
                 continue  # synthetic tableless target — nothing real to reference
+            fk = a.get('foreign_key')
             target = a['target']
-            fk = a['foreign_key']
-            key = (name, fk, target)
-            if key in seen:
+            if typ == 'has_one':
+                src_cols = {c['name'] for c in t.get('columns', [])}
+                tgt_cols = {c['name'] for c in tables[target].get('columns', [])}
+                if not fk or fk not in src_cols or fk in tgt_cols:
+                    omitted_has_one += 1
+                    continue
+            elif not fk:
                 continue
-            seen.add(key)
+            key = (name, fk, target)
+            if key in kept:
+                if typ == 'has_one':
+                    kept[key] = (kept[key][0], '-')
+                continue
             target_table = tables[target]  # guaranteed present: canonical_schema
                                             # already pruned any dangling non-poly target
             target_primary = _composite_pk_columns(target_table.get('columns', []))
@@ -257,9 +283,12 @@ def _collect_refs(tables):
                 print(f'Warning: --emit-dbml: skipping Ref {name}.{fk} -> {target} '
                       '(target has no single-column primary key)', file=sys.stderr)
                 continue
-            kept.append((name, fk, target, target_primary[0]))
-    kept.sort()
-    return kept
+            kept[key] = (target_primary[0], '-' if typ == 'has_one' else '>')
+    if omitted_has_one:
+        print(f'Warning: --emit-dbml: {omitted_has_one} has_one association(s) not emitted '
+              '(foreign key is on the target table or not named; DBML Refs are written '
+              'from the FK-owning side only)', file=sys.stderr)
+    return sorted((n, fk, tg, pk, op) for (n, fk, tg), (pk, op) in kept.items())
 
 
 def render_dbml(schema):
@@ -283,8 +312,8 @@ def render_dbml(schema):
     refs = _collect_refs(tables)
     if refs:
         lines.append('')
-        for source, fk, target, target_pk in refs:
-            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} > {_ident(target)}.{_ident(target_pk)}')
+        for source, fk, target, target_pk, op in refs:
+            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} {op} {_ident(target)}.{_ident(target_pk)}')
 
     return '\n'.join(lines) + '\n'
 
@@ -433,7 +462,6 @@ _DBML_REF_BODY_RE = re.compile(
     r'\s*(?P<sym><>|>|<|-)\s*'
     r'(?P<rt>"[^"]+"|[A-Za-z_][\w.]*)\.(?P<rc>\([^)]*\)|"[^"]+"|[A-Za-z_]\w*)$')
 _DBML_INDEXES_HEADER_RE = re.compile(r'^[Ii]ndexes\s*\{$')
-_DBML_DEFAULT_NUM_RE = re.compile(r'-?\d+(\.\d+)?')
 
 
 def _dbml_strip_line_comment(line):
@@ -463,13 +491,70 @@ def _dbml_strip_line_comment(line):
     return line
 
 
+def _dbml_unescape(s):
+    """Single-pass reverse of the emitter's escaping: `\\\\`, `\\'`, `\\"`
+    and `\\n`; any other backslash sequence is kept verbatim."""
+    def one(m):
+        c = m.group(1)
+        if c == 'n':
+            return '\n'
+        return c if c in '\\\'"' else m.group(0)
+    return re.sub(r'\\(.)', one, s, flags=re.S)
+
+
+def _dbml_split_settings(s):
+    """`s` -> `(head, attrs_or_None)`: split off a trailing `[...]` settings
+    group. Quote-aware (`'`, `"`, backtick; backslash escapes), scanning
+    left to right for the first `[` outside quotes whose matching `]` is the
+    last character. A `[]`/`[N]` attached directly to a type token
+    (`text[]`, `int[3]`) is an array suffix and part of the type, not
+    settings."""
+    s = s.rstrip()
+    if not s.endswith(']'):
+        return s, None
+    quote, i, n = None, 0, len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            if c == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in '\'"`':
+            quote = c
+        elif c == '[':
+            depth, j, q2 = 1, i + 1, None
+            while j < n and depth:
+                d = s[j]
+                if q2:
+                    if d == '\\' and j + 1 < n:
+                        j += 1
+                    elif d == q2:
+                        q2 = None
+                elif d in '\'"`':
+                    q2 = d
+                elif d == '[':
+                    depth += 1
+                elif d == ']':
+                    depth -= 1
+                j += 1
+            if depth == 0 and j == n:
+                inner = s[i + 1:n - 1]
+                attached = i > 0 and not s[i - 1].isspace()
+                if not (attached and re.fullmatch(r'\s*\d*\s*', inner)):
+                    return s[:i].rstrip(), inner
+        i += 1
+    return s, None
+
+
 def _dbml_ident(tok):
     """A column/index-column/Ref-side identifier token -> its bare string:
     double-quoted forms are unwrapped and unescaped, everything else is
     returned as-is (already bare)."""
     tok = tok.strip()
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1].replace('\\"', '"')
+        return _dbml_unescape(tok[1:-1])
     return tok
 
 
@@ -484,7 +569,7 @@ def _dbml_table_name(tok):
     have, since none of them are schema-qualified either)."""
     tok = tok.strip()
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1].replace('\\"', '"')
+        return _dbml_unescape(tok[1:-1])
     return tok.rsplit('.', 1)[-1]
 
 
@@ -494,12 +579,7 @@ def _dbml_strip_trailing_settings(s):
     `{` itself already sliced off by the caller) — used for Table/Ref/Enum/
     Project/TableGroup/Note headers alike, all of which allow an optional
     trailing settings bracket DBML doesn't require this parser to model."""
-    s = s.rstrip()
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx != -1:
-            return s[:idx].rstrip()
-    return s
+    return _dbml_split_settings(s)[0]
 
 
 def _dbml_parse_table_header(rest):
@@ -575,7 +655,7 @@ def _dbml_read_note_value(lines, i, rest):
             j += 1
         return '\n'.join(chunks), j - 1
     if len(rest) >= 2 and rest[0] == "'" and rest[-1] == "'":
-        return rest[1:-1].replace("\\'", "'"), i
+        return _dbml_unescape(rest[1:-1]), i
     return None, i
 
 
@@ -606,14 +686,28 @@ def _dbml_parse_default_literal(tok):
     if not tok or tok.lower() == 'null':
         return None
     if len(tok) >= 2 and tok[0] == "'" and tok[-1] == "'":
-        return tok[1:-1].replace("\\'", "'")
+        return _dbml_unescape(tok[1:-1])
     if len(tok) >= 2 and tok[0] == '`' and tok[-1] == '`':
         return tok[1:-1]
-    if _DBML_DEFAULT_NUM_RE.fullmatch(tok):
+    if _NUMERIC_DEFAULT_RE.fullmatch(tok):
         return tok
     if tok.lower() in ('true', 'false'):
         return tok.lower()
     return _DYNAMIC
+
+
+def _dbml_closing_quote(s):
+    """Index of the unescaped `"` closing the double-quoted token that starts
+    at `s[0]`, or -1."""
+    i, n = 1, len(s)
+    while i < n:
+        if s[i] == '\\':
+            i += 2
+            continue
+        if s[i] == '"':
+            return i
+        i += 1
+    return -1
 
 
 def _dbml_parse_column_line(line):
@@ -621,21 +715,15 @@ def _dbml_parse_column_line(line):
     line -> `(name, type_token, attrs_str_or_None)`, or `None` if it doesn't
     even have the shape `name type[ [attrs]]` — the caller then warns and
     skips the whole line rather than guessing further."""
-    s = line.strip()
-    attrs = None
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx == -1:
-            return None
-        attrs = s[idx + 1:-1]
-        s = s[:idx].strip()
+    s, attrs = _dbml_split_settings(line.strip())
+    s = s.strip()
     if not s:
         return None
     if s.startswith('"'):
-        end = s.find('"', 1)
+        end = _dbml_closing_quote(s)
         if end == -1:
             return None
-        name = s[1:end].replace('\\"', '"')
+        name = _dbml_unescape(s[1:end])
         rest = s[end + 1:].strip()
     else:
         m = re.match(r'^([A-Za-z_]\w*)\s+(.+)$', s)
@@ -645,7 +733,7 @@ def _dbml_parse_column_line(line):
     if not rest:
         return None
     if len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"':
-        type_tok = rest[1:-1].replace('\\"', '"')
+        type_tok = _dbml_unescape(rest[1:-1])
     else:
         type_tok = rest
     return name, type_tok, attrs
@@ -689,7 +777,7 @@ def _dbml_apply_column_attrs(col, attrs_str, table_name, line_no, warn, pending_
         elif low.startswith('note') and ':' in t:
             note_tok = t.split(':', 1)[1].strip()
             if len(note_tok) >= 2 and note_tok[0] == "'" and note_tok[-1] == "'":
-                col['comment'] = note_tok[1:-1].replace("\\'", "'")
+                col['comment'] = _dbml_unescape(note_tok[1:-1])
         elif low.startswith('ref') and ':' in t:
             m = re.match(r"^(?P<sym><>|>|<|-)\s*"
                         r'(?P<rt>"[^"]+"|[A-Za-z_][\w.]*)\.(?P<rc>"[^"]+"|[A-Za-z_]\w*)$',
@@ -710,14 +798,8 @@ def _dbml_parse_index_line(line):
     `None` if unparseable. Accepts both the composite `(a, b)` form and a
     bare single-column form (`col_name`), each with an optional trailing
     `[attrs]`."""
-    s = line.strip()
-    attrs = None
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx == -1:
-            return None
-        attrs = s[idx + 1:-1]
-        s = s[:idx].strip()
+    s, attrs = _dbml_split_settings(line.strip())
+    s = s.strip()
     if not s:
         return None
     if s.startswith('(') and s.endswith(')'):
@@ -748,7 +830,7 @@ def _dbml_index_attrs(attrs_str, line_no, warn, label):
         elif low.startswith('name') and ':' in t:
             val = t.split(':', 1)[1].strip()
             if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
-                name = val[1:-1].replace("\\'", "'")
+                name = _dbml_unescape(val[1:-1])
         elif low.startswith('type') or low.startswith('note'):
             pass
         else:
@@ -956,10 +1038,7 @@ def dbml_provider(path, given=None):
                     inner = _dbml_strip_line_comment(lines[j]).strip()
                     if not inner:
                         continue
-                    if inner.endswith(']'):
-                        idx = inner.rfind('[')
-                        if idx != -1:
-                            inner = inner[:idx].strip()
+                    inner = _dbml_split_settings(inner)[0].strip()
                     parsed = _dbml_parse_ref_body(inner)
                     if parsed is None:
                         warn(j + 1, f'unparseable Ref entry {inner!r} — skipped')
@@ -991,7 +1070,7 @@ def dbml_provider(path, given=None):
             continue
         m = _DBML_REF_LINE_RE.match(stripped)
         if m:
-            parsed = _dbml_parse_ref_body(m.group('body'))
+            parsed = _dbml_parse_ref_body(_dbml_split_settings(m.group('body'))[0])
             if parsed is None:
                 warn(i + 1, f'unparseable Ref statement {stripped!r} — skipped')
             else:

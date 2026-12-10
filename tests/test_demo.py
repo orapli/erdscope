@@ -44,7 +44,7 @@ class TestDemoCommand(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertTrue(out.exists())
             html = out.read_text(encoding='utf-8')
-            data = json.loads(re.search(r'^const DATA = (.+);$', html,
+            data = json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>', html,
                                         re.MULTILINE).group(1))
             table_names = set(data['tables'])
             self.assertIn('users', table_names)
@@ -66,7 +66,7 @@ class TestDemoCommand(unittest.TestCase):
             res = _run('--only', 'order*', '--no-open', '-o', str(out))
             self.assertEqual(res.returncode, 0, res.stderr)
             html = out.read_text(encoding='utf-8')
-            data = json.loads(re.search(r'^const DATA = (.+);$', html,
+            data = json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>', html,
                                         re.MULTILINE).group(1))
             self.assertEqual(set(data['tables']), {'orders', 'order_items', 'order_coupons'})
 

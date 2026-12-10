@@ -39,21 +39,47 @@ _DYNAMIC = object()  # sentinel: this token couldn't be parsed as a Ruby literal
 _IRREGULAR_SINGULAR = {plural: singular for singular, plural in IRREGULAR.items()}
 
 
+def _singularize_candidates(word):
+    """Plausible singular forms of `word`, best guess first. Plural endings are
+    ambiguous (purchases -> purchase, statuses -> status, boxes -> box), so
+    callers that can check a candidate against real data (add_foreign_key's
+    default column) try them in order; _singularize() takes the first."""
+    if not word:
+        return [word]
+    if word in _IRREGULAR_SINGULAR:
+        return [_IRREGULAR_SINGULAR[word]]
+    if word.endswith('movies'):
+        return [word[:-1]]
+    if word.endswith(('series', 'species')):
+        return [word]
+    cands = []
+    if word.endswith('ies'):
+        cands += [word[:-3] + 'y', word[:-1]]
+    elif word.endswith('zzes'):
+        cands += [word[:-3], word[:-2], word[:-1]]
+    elif re.search(r'(ss|x|ch|sh|us|is)es$', word):
+        cands += [word[:-2], word[:-1]]
+    elif word.endswith('es'):
+        # -ses/-zes/-oes/-ees...: the 'e' usually belongs to the stem
+        # (purchases, courses, sizes, releases); -oes/-ses stems without it
+        # (heroes, buses) come second
+        cands += [word[:-1], word[:-2]]
+    elif word.endswith('s') and not word.endswith('ss'):
+        cands += [word[:-1]]
+    else:
+        cands += [word]
+    out = []
+    for c in cands:
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
 def _singularize(word):
     """Minimal singularizer, used ONLY to compute add_foreign_key's default
     column name (`<to_table singular>_id` — there is no general singularize
     helper elsewhere in the codebase, pluralize() only goes one way)."""
-    if not word:
-        return word
-    if word in _IRREGULAR_SINGULAR:
-        return _IRREGULAR_SINGULAR[word]
-    if word.endswith('ies'):
-        return word[:-3] + 'y'
-    if re.search(r'(s|x|z|ch|sh)es$', word):
-        return word[:-2]
-    if word.endswith('s'):
-        return word[:-1]
-    return word
+    return _singularize_candidates(word)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -82,50 +108,6 @@ def _strip_comment(line):
             return line[:i]
         i += 1
     return line
-
-
-def _split_top_level(s):
-    """Split `s` on commas at bracket/paren/brace depth 0 and outside quotes —
-    shared by call-argument lists, `[...]` arrays, and `{...}` hashes."""
-    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
-    while i < n:
-        c = s[i]
-        if quote:
-            cur.append(c)
-            if c == '\\' and i + 1 < n:
-                cur.append(s[i + 1])
-                i += 2
-                continue
-            if c == quote:
-                quote = None
-            i += 1
-            continue
-        if c in '\'"':
-            quote = c
-            cur.append(c)
-            i += 1
-            continue
-        if c in '([{':
-            depth += 1
-            cur.append(c)
-            i += 1
-            continue
-        if c in ')]}':
-            depth -= 1
-            cur.append(c)
-            i += 1
-            continue
-        if c == ',' and depth == 0:
-            parts.append(''.join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
-    tail = ''.join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
 
 
 def _unescape_ruby_string(inner, quote):
@@ -446,8 +428,10 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
                               f'{target!r}) — ignored')
         column = opts.get('column') if isinstance(opts.get('column'), str) \
             else f'{_singularize(target)}_id'
+        alts = [] if isinstance(opts.get('column'), str) else \
+            [f'{c}_id' for c in _singularize_candidates(target)[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
-                            'line': line_no})
+                            'line': line_no, 'alts': alts})
         return
     warn(line_no, f"unknown statement {line!r} — skipped")
 
@@ -469,6 +453,11 @@ def _resolve_pending_fks(tables, pending_fks, warn):
                           '— skipped')
             continue
         table = tables[tname]
+        if not any(c['name'] == col for c in table['columns']):
+            # the default (`<singular>_id`) column was a guess — try the other
+            # plausible singularizations before giving up
+            col = next((a for a in fk.get('alts', ())
+                        if any(c['name'] == a for c in table['columns'])), col)
         if not any(c['name'] == col for c in table['columns']):
             warn(line_no, f'foreign key on {tname!r} names column {col!r} which does not '
                           'exist — skipped')

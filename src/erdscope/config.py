@@ -34,6 +34,26 @@ _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
 
+_CONFIG_RELATION_KEYS = {'table', 'column', 'references', 'name', 'one_to_one'}
+
+def _check_config_relations(relations, path):
+    """Syntax of `relations:` entries — the same typo guard `tables:` gets: an
+    unknown key (`nmae:`) or a mistyped value (`one_to_one: "false"`, which is
+    truthy) would otherwise be accepted silently. Required keys and table/
+    column existence are checked later, against the merged schema."""
+    for i, r in enumerate(relations):
+        where = f'relations[{i}]'
+        if not isinstance(r, dict):
+            sys.exit(f'Error: {path} `relations` must be a list of objects '
+                     '({table, column, references, ...})')
+        _reject_unknown_keys(r, _CONFIG_RELATION_KEYS, path, where)
+        for key in ('table', 'column', 'references', 'name'):
+            if key in r and r[key] is not None and not isinstance(r[key], str):
+                sys.exit(f'Error: {path} `{where}.{key}` must be a string, got {r[key]!r}')
+        if 'one_to_one' in r and not isinstance(r['one_to_one'], bool):
+            sys.exit(f'Error: {path} `{where}.one_to_one` must be true or false, '
+                     f'got {r["one_to_one"]!r}')
+
 def _reject_unknown_keys(obj, allowed, path, where):
     unknown = set(obj) - allowed
     if unknown:
@@ -161,9 +181,8 @@ def _check_config_types(config, path):
                      f'got {a!r}')
     if 'table_map' in config and any(not isinstance(v, str) for v in config['table_map'].values()):
         sys.exit(f'Error: {path} `table_map` values must all be strings')
-    if 'relations' in config and any(not isinstance(r, dict) for r in config['relations']):
-        sys.exit(f'Error: {path} `relations` must be a list of objects '
-                 '({table, column, references, ...})')
+    if 'relations' in config:
+        _check_config_relations(config['relations'], path)
     if 'tables' in config:
         _check_config_tables(config['tables'], path)
     if 'sources' in config:
@@ -506,29 +525,14 @@ def _check_config_indexes(indexes, path, where):
         seen.add(identity)
 
 def _config_assoc_identity(a):
-    """Stable identity for an association fragment/drop, used only for
-    Config-internal duplicate detection. Mirrors the runtime association_key
-    (§8.1) so the two never disagree about what counts as "the same" edge:
-    role (owner_fk / collection / inverse_one / named) + target + FK column +
-    name, PLUS `through` and `polymorphic` when present. Including the last two
-    is what lets two associations that share type/name/target but differ only in
-    `through` (e.g. `through: orders` vs `through: archived_orders`) coexist —
-    the runtime treats them as distinct, so the syntactic check must too. `name`
-    is part of the identity for every role, so the Rails alias pattern (`user`
-    AND `author`, both on `user_id` -> `users`) is not a duplicate; an exact
-    duplicate is still caught. Uses .get() throughout so a DropOperation (which
-    may omit name/type) is handled by the same rule."""
-    role = ('owner_fk' if a.get('foreign_key')
-            else 'collection' if a.get('type') in ('has_many', 'has_and_belongs_to_many')
-            else 'inverse_one' if a.get('type') == 'has_one'
-            else 'named')
-    fk = frozenset([a['foreign_key']]) if a.get('foreign_key') else frozenset()
-    ident = [role, a.get('target'), fk, a.get('name')]
-    if a.get('through'):
-        ident.append(('through', a['through']))
-    if a.get('polymorphic'):
-        ident.append(('polymorphic', True))
-    return tuple(ident)
+    """Identity for an association fragment/drop, used only for Config-internal
+    duplicate detection. It IS the runtime association_key (§8.1) — not a copy
+    of its rule — so the two can never disagree about what counts as "the
+    same" edge (e.g. `through: orders` vs `through: archived_orders` stay
+    distinct; the Rails alias pattern `user` + `author` on one FK is not a
+    duplicate). The owning table is the same for every association compared
+    here, so it is left out."""
+    return association_key(None, a)
 
 def _check_config_associations(assocs, path, where):
     if not isinstance(assocs, list):

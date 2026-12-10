@@ -59,7 +59,9 @@ jobs:
   # that doesn't catch a runtime-only incompatibility, hence actually running
   # the suite here.
   test-oldest-python:
-    runs-on: ubuntu-latest
+    # Pinned: actions/setup-python publishes no Python 3.9 build for
+    # ubuntu-latest (26.04); 24.04 is the newest image that still has one.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

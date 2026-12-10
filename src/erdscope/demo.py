@@ -174,7 +174,9 @@ def run_demo(args):
         _run_pipeline(args)  # builds, filters, and writes args.output — all
                              # while the temp db file above still exists
 
-    if not getattr(args, 'no_open', False):
+    # --no-html writes no page, so there is nothing to open (opening the
+    # unwritten path only produces a "file not found" browser tab).
+    if not getattr(args, 'no_open', False) and not getattr(args, 'no_html', False):
         try:
             webbrowser.open(Path(args.output).resolve().as_uri())
         except Exception:

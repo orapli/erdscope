@@ -7,6 +7,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Viewer: "Download/Copy Updated HTML" is built from a pristine snapshot,
+  not by regex over the live page.** The diagram data now sits in an inert
+  `<script type="application/json" id="erd-data">` block; the export splices
+  fresh data into a snapshot of the static markup taken at startup. A note
+  containing `var NOTES = x;` could previously capture the replacement, so
+  notes added in the browser were silently lost; the export also baked in
+  open popups and the rendered SVG (+34 KB). It now marks the config clean
+  only after the export succeeded.
+- **Viewer: browser drafts are fingerprinted and no longer cross-contaminate.**
+  Drafts are stored per diagram version (`erd:<title>:draft2:<fingerprint>`)
+  instead of per title, so a regenerated diagram, or another diagram with the
+  same title (e.g. a different `--only`), never has its notes overwritten by
+  an old draft. Relation notes provided by the config now survive a reload;
+  an unexported draft reloads as "Unexported changes" (with the leave-page
+  warning) instead of looking exported; exporting with zero edits no longer
+  writes a snapshot; at most 5 drafts are kept per title. A draft from another
+  version, or a legacy one, is never applied silently: a dialog offers
+  Merge additions only / Save as Config JSON / Discard / Ignore.
+- **HTML output: `<` and `>` in the embedded data are escaped as `\u003c` /
+  `\u003e`** (was only `</`), so a database comment containing `<!--<script`
+  can no longer break the script block.
+
+- **Viewer: "Download/Copy Updated HTML" no longer corrupts data containing
+  `$`.** `$'`, `$&` or `$$` in a comment or note (PostgreSQL `$$` defaults
+  are common) were read as string-replacement patterns, so the exported page
+  could fail to load at all.
+- **Viewer: a note on a non-FK column in the Data Dictionary no longer
+  overwrites the table's note.** Non-FK column rows offer no note control
+  (column notes are not a scope); FK columns and table rows are unchanged.
+- **Viewer: the read-only Data Dictionary tab shows no edit controls** (Save
+  used to raise a `ReferenceError` there), and Escape inside the inline note
+  editor cancels only the edit instead of closing the whole dialog.
+- **DBML input:** a standalone `Ref: a.b > c.d [delete: cascade]` is parsed
+  instead of being dropped; settings brackets are found quote-aware, so
+  `[pk, note: 'see [docs]']` keeps its `pk` and `text[]` keeps its `[]`;
+  escaped quotes in identifiers round-trip.
+- **DBML output:** types with spaces (`int unsigned`) are quoted, backslashes
+  are escaped, and a multi-line note containing `'''` no longer truncates on
+  re-import.
+- **Excel:** an index without a name (DBML `[unique]`, Mermaid `UK`) no longer
+  crashes `--excel`; a table named `notes`/`groups` no longer collides with
+  the Notes/Groups sheet; XML-invalid control characters in comments are
+  removed instead of producing a workbook Excel must repair.
+- **PlantUML output:** entity aliases are unique, so non-ASCII table names
+  (`顧客`, `注文`) and `user-roles`/`user_roles` no longer collapse into one
+  entity; multi-line comments stay on one line.
+- **Rails `db/schema.rb`:** `add_foreign_key` to tables like `purchases`,
+  `courses` or `sizes` resolves the default `<singular>_id` column instead of
+  dropping the FK.
+- **Rails models:** `foreign_key: :author_id`, `class_name: :User` and the
+  `:class_name => "Topic"` hashrocket form are understood.
+- **Prisma:** `@default("{}")` no longer truncates the model, and `//` inside
+  a string (`"https://…"`) is no longer treated as a comment.
+- **SQLAlchemy:** `ForeignKey("schema.table.col")` targets the table, not the
+  schema; 2.0-style annotation-only columns (`name: Mapped[str]`) are kept.
+- **Django:** table order no longer depends on `PYTHONHASHSEED`, so the
+  generated HTML is byte-stable across runs.
+- **Laravel:** `abstract class` models are skipped, `#` comments are stripped,
+  and `hasManyThrough`/`hasOneThrough`/`morphedByMany` are reported as
+  unsupported instead of being dropped silently.
+- **MySQL:** a functional (expression) index no longer aborts the run.
+  **PostgreSQL:** `INCLUDE` columns are no longer counted as index keys.
+  Percent-encoded user names, passwords and database names in URLs are
+  decoded; CLI-client output is read as UTF-8 and split on newlines only.
+- **CLI:** the title is HTML-escaped; at most one `--emit-*` output may write
+  to stdout; a merge conflict warning is printed once instead of once per
+  merge pass; `relations:` entries reject unknown keys and non-boolean
+  `one_to_one`; `erdscope demo --no-html` no longer opens a browser tab for a
+  page it never wrote.
+- **Config association drops only remove lower-layer associations.** A config
+  `drop: true` entry used to also erase an association the same config layer
+  re-added on that column (`[{drop}, {name: author, ...}]` silently produced no
+  edge); the re-add is now kept.
+- **A column-less explicit association no longer swallows every FK of a table
+  pair.** `users has_many :posts` with no `foreign_key` covered both
+  `posts.author_id` and `posts.editor_id`; it now covers the pair's only FK, or
+  (with several) just the conventional `<singular>_id` one, and the rest stay.
+- **`--only`/`--exclude` patterns are case-sensitive on every platform**
+  (previously case-insensitive on Windows only).
+- **Composite primary keys are reported consistently.** `primary_key` is a
+  string for one column and an ordered list for a composite key (previously the
+  DB adapters and SQLAlchemy kept only one column); every PK column carries
+  `primary: true`.
+- **Composite foreign keys are no longer truncated silently.** Prisma
+  `fields: [a, b]` (only the first column is shown), SQLAlchemy
+  `ForeignKeyConstraint` in `__table_args__` (ignored) and SQLite multi-column
+  FKs (shown per column) now print a warning; full support is planned.
+- **`--emit-dbml` emits one-to-one Refs.** A `has_one` whose FK column lives on
+  the source table (and not on the target) is written as
+  `Ref: profiles.user_id - users.id`; other `has_one` associations are still
+  omitted, with one warning stating how many.
+- **A partial unique index no longer makes an FK look one-to-one** (PostgreSQL
+  `WHERE` indexes, SQLite partial indexes; also `--infer-fk` and `relations:`).
+  The index is still listed as unique; the marker is internal and never written.
+
+### Changed
+
+- The build refuses a source fragment that lacks a trailing newline or that
+  redefines a top-level function or class already defined in another
+  fragment (the flat namespace made the later definition win silently).
+  Duplicated helpers were merged accordingly (`_split_top_level`, the
+  Mermaid/PlantUML edge helpers, config association identity), and the
+  `--emit-*` outputs are driven by a single table in `cli.py`.
+
 ## [0.12.2] - 2026-07-26
 
 ### Added

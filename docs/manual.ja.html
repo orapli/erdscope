@@ -954,7 +954,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>--exclude '*_logs'</code></td><td>指定した glob パターンに一致するテーブルを除外。<code>--only</code> と同じ構文</td></tr>
 <tr><td><code>--infer-fk</code></td><td>実際の association/FK による裏付けがない場合に、<code>*_id</code> というカラム名から関連を推測する。デフォルトはオフ — <a href="#faq-infer-fk">トラブルシューティング</a>参照</td></tr>
 <tr><td><code>--table-map 'Widget=crm_widgets'</code></td><td>Rails / Laravel 専用: 静的解析でテーブルを特定できないモデルのテーブルを上書き。繰り返し指定可、カンマ区切りリストも可 — <a href="#faq-table-map">トラブルシューティング</a>参照</td></tr>
-<tr><td><code>--config PATH</code></td><td>設定ファイルからデフォルト値を読み込む。指定がない場合はカレントディレクトリの <code>.erdscope.json</code>/<code>.yml</code>/<code>.yaml</code> が自動検出されます</td></tr>
+<tr><td><code>--config PATH</code></td><td>設定ファイルからデフォルト値を読み込む。指定がない場合はカレントディレクトリの <code>.erdscope.json</code>/<code>.yml</code>/<code>.yaml</code> が自動検出されます。設定ファイル内の相対パス（<code>sources[].path</code>、SQLite の <code>database</code>、<code>output</code>、<code>excel</code>、<code>adapters</code>）は、設定ファイルの場所ではなく、コマンドを実行したディレクトリを基準に解決されます</td></tr>
 <tr><td><code>--no-config</code></td><td>カレントディレクトリに <code>.erdscope.*</code> があっても自動検出をスキップする</td></tr>
 <tr><td><code>--no-open</code></td><td>生成後にブラウザを自動で開くのをスキップする。<code>demo</code>（デフォルトでブラウザを開く）にのみ関係します。それ以外の通常実行では受理はされますが何もしません</td></tr>
 <tr><td><code>--version, -V</code></td><td>バージョン文字列を表示して終了する</td></tr>

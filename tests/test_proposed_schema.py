@@ -38,6 +38,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         const elemMap = {{}};
         const createFormInput = (val = '') => ({{ value: val, style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }} }});
         
@@ -53,7 +54,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.document = {{
           title: 'Test Title',
           body: dummyElem,
-          getElementById: id => elemMap[id] || dummyElem,
+          documentElement: {{ outerHTML: '' }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : (elemMap[id] || dummyElem),
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -116,6 +118,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         
         const storageMap = {{}};
         global.localStorage = {{
@@ -134,7 +137,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
           body: dummyElem,
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: '' }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -174,6 +178,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         
         let downloadedHtml = '';
         global.Blob = class {{ constructor(parts) {{ this.content = parts.join(''); }} }};
@@ -190,8 +195,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
           body: dummyElem,
-          documentElement: {{ outerHTML: html }},
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: html.replace(/(id="erd-data">)[^]*?(<\\/script>)/, '$1$2') }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -209,7 +214,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         // Load the exported HTML script content in a fresh VM context to verify execution & GROUPS reload
         const newScriptMatch = downloadedHtml.match(/<script>([\\s\\S]*?)<\\/script>/);
         const newScript = newScriptMatch ? newScriptMatch[1] : '';
-        const newCtx = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const newDoc = Object.assign({{}}, global.document, {{ getElementById: id => id === 'erd-data' ? {{ textContent: downloadedHtml.match(/id="erd-data">([^]*?)<\\/script>/)[1] }} : dummyElem }});
+        const newCtx = vm.createContext({{ document: newDoc, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(newScript, newCtx);
         
         const restoredGroups = vm.runInContext("GROUPS", newCtx);
@@ -255,6 +261,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(crlf_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
 
         let downloadedHtml = '';
         global.Blob = class {{ constructor(parts) {{ this.content = parts.join(''); }} }};
@@ -271,8 +278,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
           body: dummyElem,
-          documentElement: {{ outerHTML: html }},
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: html.replace(/(id="erd-data">)[^]*?(<\\/script>)/, '$1$2') }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,
@@ -290,7 +297,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         // Load the exported HTML script content in a fresh VM context to verify execution & GROUPS reload
         const newScriptMatch = downloadedHtml.match(/<script>([\\s\\S]*?)<\\/script>/);
         const newScript = newScriptMatch ? newScriptMatch[1] : '';
-        const newCtx = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const newDoc = Object.assign({{}}, global.document, {{ getElementById: id => id === 'erd-data' ? {{ textContent: downloadedHtml.match(/id="erd-data">([^]*?)<\\/script>/)[1] }} : dummyElem }});
+        const newCtx = vm.createContext({{ document: newDoc, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(newScript, newCtx);
 
         const restoredGroups = vm.runInContext("GROUPS", newCtx);
@@ -316,6 +324,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
         const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
         const scriptContent = scriptMatch[1];
+        const erdDataEl = {{ textContent: html.match(/id="erd-data">([^]*?)<\\/script>/)[1] }};
         
         const storageMap = {{}};
         global.localStorage = {{
@@ -334,8 +343,8 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
           body: dummyElem,
-          documentElement: {{ outerHTML: html }},
-          getElementById: () => dummyElem,
+          documentElement: {{ outerHTML: html.replace(/(id="erd-data">)[^]*?(<\\/script>)/, '$1$2') }},
+          getElementById: id => id === 'erd-data' ? {{ textContent: erdDataEl.textContent }} : dummyElem,
           querySelectorAll: () => [],
           addEventListener: () => {{}},
           createElement: () => dummyElem,

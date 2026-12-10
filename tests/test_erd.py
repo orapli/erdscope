@@ -1138,7 +1138,7 @@ class TestGeneration(unittest.TestCase):
         for ph in ('__DATA_JSON__', '__MAX_ROWS__', '__TITLE__'):
             self.assertNotIn(ph, html)
         self.assertIn('<title>testdb — ERD</title>', html)
-        m = re.search(r'^const DATA = (.+);$', html, re.MULTILINE)
+        m = re.search(r'(?s)id="erd-data">(.*?)</script>', html, re.MULTILINE)
         data = json.loads(m.group(1))
         self.assertIn('users', data['tables'])
         self.assertEqual(data['tables']['users']['comment'], 'User accounts')
@@ -1155,11 +1155,11 @@ class TestGeneration(unittest.TestCase):
             erd._finish(tables, self._args(output=str(out)), 'testdb')
             html = out.read_text(encoding='utf-8')
         # the literal closing sequence must never appear unescaped in the
-        # output — only the escaped <\/script> form is safe to embed
+        # output — only the escaped \u003c\u002fscript form is safe to embed
         self.assertNotIn('</script><script>alert', html)
-        # exactly one real </script> (the template's own, closing the block)
-        self.assertEqual(html.count('</script>'), 1)
-        m = re.search(r'^const DATA = (.+);$', html, re.MULTILINE)
+        # exactly two real </script> (the data block's and the main script's own)
+        self.assertEqual(html.count('</script>'), 2)
+        m = re.search(r'(?s)id="erd-data">(.*?)</script>', html, re.MULTILINE)
         data = json.loads(m.group(1))
         self.assertIn('</script>', data['tables']['users']['comment'])  # round-trips intact
 
@@ -1173,7 +1173,7 @@ class TestGeneration(unittest.TestCase):
             out = Path(tmp) / 'out.html'
             erd._finish(tables, self._args(output=str(out)), 'testdb')
             html = out.read_text(encoding='utf-8')
-        data = json.loads(re.search(r'^const DATA = (.+);$', html, re.MULTILINE).group(1))
+        data = json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>', html, re.MULTILINE).group(1))
         self.assertEqual(data['tables']['users']['comment'],
                          'contains the literal text __TITLE__ and __MAX_ROWS__')
 
@@ -1184,7 +1184,7 @@ class TestGeneration(unittest.TestCase):
             erd._finish(tables, self._args(output=str(out), only=['post*,tags'],
                                            exclude=['posts_tags']), 'testdb')
             html = out.read_text(encoding='utf-8')
-        data = json.loads(re.search(r'^const DATA = (.+);$', html,
+        data = json.loads(re.search(r'(?s)id="erd-data">(.*?)</script>', html,
                                     re.MULTILINE).group(1))
         self.assertEqual(set(data['tables']), {'posts', 'tags'})
 
@@ -1606,7 +1606,7 @@ class TestMainConfigIntegration(unittest.TestCase):
 
     def _load_output(self, filename='erd.html'):
         html = (Path(self.tmp.name) / filename).read_text(encoding='utf-8')
-        m = re.search(r'const DATA = (\{.*?\});\s*\n', html)
+        m = re.search(r'(?s)id="erd-data">(.*?)</script>', html)
         return json.loads(m.group(1))
 
     def test_config_only_relation_and_filter_applied(self):

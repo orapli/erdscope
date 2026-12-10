@@ -73,8 +73,9 @@ serialization time, so the DATA_JSON output stays byte-identical.
     #   config relations/associations -> manual ; --infer-fk post-pass -> inferred
     #   legacy flag mapping: db_fk/inferred/manual -> {<flag>: True}; declared -> {}
 """
-import abc, ast, copy, getpass, hashlib, os, subprocess, sys, json, re, argparse
-from fnmatch import fnmatch
+import abc, ast, contextlib, copy, getpass, hashlib, io, os, subprocess, sys, json, re, argparse
+from html import escape as _html_escape
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -450,6 +451,22 @@ def _unescape_mysql_field(s):
 def _unescape_copy_field(s):
     return _unescape_tsv_field(s, _COPY_TSV_ESCAPES)
 
+def _url_unquote(s):
+    """Percent-decode a URL component (user / password / database name) —
+    urlparse leaves `p%40ss` encoded, but the server wants `p@ss`."""
+    from urllib.parse import unquote
+    return unquote(s) if s else s
+
+def _cli_lines(stdout):
+    """Records of a client CLI's stdout: bytes decoded as UTF-8 and split on
+    newline ONLY (str.splitlines also breaks on \x1c-\x1e, \x85, U+2028/2029
+    and \f, all of which can legitimately occur inside a free-text comment)."""
+    text = stdout.decode('utf-8', errors='replace') if isinstance(stdout, bytes) else stdout
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    return [ln[:-1] if ln.endswith('\r') else ln for ln in lines]
+
 def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     """Build the IR from information_schema rows (pure; unit-testable).
 
@@ -457,7 +474,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
-    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME)
+    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
+                 [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
+                 partial (`WHERE ...`) index; it is kept as the private
+                 `_partial` marker (never output) and excluded from 1:1 detection
     """
     tables = {}
     for tname, tcomment in table_rows:
@@ -478,19 +498,43 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['extra'] = extra
         if comment:
             c['comment'] = comment
-        if key == 'PRI' and t['primary_key'] is None:
-            t['primary_key'] = col
+        if key == 'PRI':
+            # contract: str for a single-column PK, an ordered list for a
+            # composite one (column order — COLUMN_KEY carries no key position)
+            pk = t['primary_key']
+            if pk is None:
+                t['primary_key'] = col
+            elif isinstance(pk, str):
+                t['primary_key'] = [pk, col]
+            else:
+                pk.append(col)
         t['columns'].append(c)
     idx = {}
-    for tname, iname, non_unique, seq, col in index_rows:
+    for row in index_rows:
+        tname, iname, non_unique, seq, col = row[:5]
+        partial = len(row) > 5 and str(row[5]) in ('1', 'True', 't', 'true')
         if tname not in tables:
             continue
         key = (tname, iname)
         e = idx.setdefault(key, {'name': iname, 'columns': [],
                                  'unique': str(non_unique) in ('0', 'False')})
+        if partial and e['unique']:
+            # a partial unique index is unique only over the rows its predicate
+            # selects, so it must not make an FK look 1:1. Private marker:
+            # serialize_for_viewer strips it, every other output whitelists keys.
+            e['_partial'] = True
+        if not col:
+            # functional/expression index component (MySQL 8 reports
+            # COLUMN_NAME NULL): no column to show. The index no longer covers
+            # exactly its listed columns, so it can't count as unique for 1:1
+            # detection.
+            e['unique'] = False
+            continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):
         e['columns'] = [c for _, c in sorted(e['columns'])]
+        if not e['columns']:
+            continue
         tables[tname]['indexes'].append(e)
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can
@@ -510,7 +554,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 def _unique_single_col(table, col):
     """True if `col` is, by itself, the entire column list of some unique
     index on `table` — the DB-level signal for "this FK is really 1:1"."""
-    return any(ix['unique'] and ix['columns'] == [col] for ix in table['indexes'])
+    return any(ix['unique'] and not ix.get('_partial') and ix['columns'] == [col]
+               for ix in table['indexes'])
 # ---------------------------------------------------------------------------
 # MySQL adapter (information_schema via PyMySQL or the mysql CLI)
 # ---------------------------------------------------------------------------
@@ -519,15 +564,16 @@ def mysql_query_rows(url, sql):
     Prefers PyMySQL when installed; otherwise shells out to the mysql CLI,
     so the tool itself stays dependency-free."""
     u = urlparse(url)
-    host, port, db = u.hostname or '127.0.0.1', u.port or 3306, u.path.lstrip('/')
+    host, port, db = u.hostname or '127.0.0.1', u.port or 3306, _url_unquote(u.path.lstrip('/'))
+    user, upass = _url_unquote(u.username), _url_unquote(u.password)
     try:
         import pymysql
     except ImportError:
         pymysql = None
     if pymysql:
         try:
-            conn = pymysql.connect(host=host, port=port, user=u.username,
-                                   password=u.password or os.environ.get('MYSQL_PWD', ''),
+            conn = pymysql.connect(host=host, port=port, user=user,
+                                   password=upass or os.environ.get('MYSQL_PWD', ''),
                                    database=db, charset='utf8mb4')
         except pymysql.err.MySQLError as e:
             # wrong host/password/db is the single most common daily failure
@@ -551,24 +597,25 @@ def mysql_query_rows(url, sql):
     # the literal two-char marker \N, all unescaped below.
     cmd = ['mysql', '--batch', '--skip-column-names',
            '--default-character-set=utf8mb4', '-h', host, '-P', str(port)]
-    if u.username:
-        cmd += ['-u', u.username]
+    if user:
+        cmd += ['-u', user]
     cmd += [db, '-e', sql]
     env = dict(os.environ)
-    if u.password:
-        env['MYSQL_PWD'] = u.password  # keep the password off the argv
+    if upass:
+        env['MYSQL_PWD'] = upass  # keep the password off the argv
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, env=env)
     except FileNotFoundError:
         sys.exit('Error: neither PyMySQL nor the mysql CLI is available '
                  '(pip install pymysql, or install a MySQL client)')
     if r.returncode != 0:
-        sys.exit(f'Error: mysql query failed: {r.stderr.strip()}')
+        sys.exit(f'Error: mysql query failed: '
+                 f"{r.stderr.decode('utf-8', errors='replace').strip()}")
     return [tuple(_unescape_mysql_field(v) for v in line.split('\t'))
-            for line in r.stdout.splitlines()]
+            for line in _cli_lines(r.stdout)]
 
 def parse_mysql(url):
-    db = urlparse(url).path.lstrip('/')
+    db = _url_unquote(urlparse(url).path.lstrip('/'))
     if not re.fullmatch(r'\w+', db or ''):
         sys.exit('Error: the mysql URL must include a database name, '
                  'e.g. mysql://readonly@127.0.0.1:3307/myapp_production')
@@ -620,8 +667,9 @@ def postgres_query_rows(url, sql):
     framing contract mysql --batch provides, so free-text comments can't
     corrupt the field/record structure."""
     u = urlparse(url)
-    host, port, db = u.hostname or '127.0.0.1', u.port or 5432, u.path.lstrip('/')
-    password = u.password or os.environ.get('PGPASSWORD', '')
+    host, port, db = u.hostname or '127.0.0.1', u.port or 5432, _url_unquote(u.path.lstrip('/'))
+    user = _url_unquote(u.username)
+    password = _url_unquote(u.password) or os.environ.get('PGPASSWORD', '')
     driver = None
     try:
         import psycopg as driver  # psycopg 3
@@ -632,7 +680,7 @@ def postgres_query_rows(url, sql):
             pass
     if driver:
         try:
-            conn = driver.connect(host=host, port=port, user=u.username,
+            conn = driver.connect(host=host, port=port, user=user,
                                   password=password, dbname=db)
         except driver.Error as e:
             sys.exit(f'Error: could not connect to PostgreSQL at {host}:{port}: {e}')
@@ -646,21 +694,44 @@ def postgres_query_rows(url, sql):
         finally:
             conn.close()
     cmd = ['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', host, '-p', str(port)]
-    if u.username:
-        cmd += ['-U', u.username]
+    if user:
+        cmd += ['-U', user]
     cmd += ['-d', db, '-c', f'COPY ({sql}) TO STDOUT']
     env = dict(os.environ)
     if password:
         env['PGPASSWORD'] = password  # keep the password off the argv
+    env['PGCLIENTENCODING'] = 'UTF8'
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, env=env)
     except FileNotFoundError:
         sys.exit('Error: neither psycopg/psycopg2 nor the psql CLI is available '
                  '(pip install "psycopg[binary]", or install a PostgreSQL client)')
     if r.returncode != 0:
-        sys.exit(f'Error: postgres query failed: {r.stderr.strip()}')
+        sys.exit(f'Error: postgres query failed: '
+                 f"{r.stderr.decode('utf-8', errors='replace').strip()}")
     return [tuple(_unescape_copy_field(v) for v in line.split('\t'))
-            for line in r.stdout.splitlines()]
+            for line in _cli_lines(r.stdout)]
+
+def postgres_index_sql(schema):
+    """Index query. The 6th column flags a PARTIAL index (`WHERE ...`,
+    pg_index.indpred set): mysql_ir keeps it as the private `_partial` marker
+    so a conditional unique index never promotes an FK to 1:1."""
+    return (
+        f"SELECT c.relname, i.relname, "
+        f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
+        f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)), "
+        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END "
+        f"FROM pg_index ix "
+        f"JOIN pg_class c ON c.oid = ix.indrelid "
+        f"JOIN pg_class i ON i.oid = ix.indexrelid "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
+        f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
+        f"AND k.attnum > 0 "
+        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
+        f"AND NOT c.relispartition "
+        f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
+        f"ORDER BY c.relname, i.relname, k.ord")
 
 def parse_postgres(url):
     """Read the schema from a live PostgreSQL database and build the IR.
@@ -676,7 +747,7 @@ def parse_postgres(url):
       serial's noisy nextval(...) default is blanked for display parity
     """
     u = urlparse(url)
-    db = u.path.lstrip('/')
+    db = _url_unquote(u.path.lstrip('/'))
     if not re.fullmatch(r'\w+', db or ''):
         sys.exit('Error: the postgres URL must include a database name, '
                  'e.g. postgres://readonly@127.0.0.1:5432/myapp_production')
@@ -729,20 +800,7 @@ def parse_postgres(url):
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
         f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
         f"ORDER BY conrel.relname, a.attname")
-    index_rows = postgres_query_rows(url,
-        f"SELECT c.relname, i.relname, "
-        f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
-        f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)) "
-        f"FROM pg_index ix "
-        f"JOIN pg_class c ON c.oid = ix.indrelid "
-        f"JOIN pg_class i ON i.oid = ix.indexrelid "
-        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
-        f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
-        f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
-        f"AND k.attnum > 0 "
-        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
-        f"AND NOT c.relispartition "
-        f"ORDER BY c.relname, i.relname, k.ord")
+    index_rows = postgres_query_rows(url, postgres_index_sql(schema))
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
 @register_adapter
@@ -815,17 +873,26 @@ def parse_sqlite(url):
                 col_rows.append((tname, cname, base, ctype or '',
                                  'NO' if (notnull or pk) else 'YES',
                                  'PRI' if pk else '', default, extra, ''))
+            composite = {}
             for row in cur.execute(f'PRAGMA foreign_key_list("{q}")'):
                 # (id, seq, referenced_table, from_col, to_col, on_update, ...)
                 fk_rows.append((tname, row[3], row[2]))
+                composite.setdefault(row[0], []).append(row[3])
+            for cols_ in composite.values():
+                if len(cols_) > 1:  # same id, seq > 0: one multi-column FK
+                    print(f"Warning: table {tname!r} has a composite foreign key "
+                          f"({', '.join(cols_)}); it is shown as one edge per column; "
+                          f"composite FKs are not yet supported", file=sys.stderr)
             for irow in cur.execute(f'PRAGMA index_list("{q}")'):
                 iname, unique = irow[1], irow[2]
+                partial = len(irow) > 4 and bool(irow[4])  # `partial` column (SQLite >= 3.8.9)
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
                     if colname is None:
                         continue  # expression index component — no column name
-                    index_rows.append((tname, iname, 0 if unique else 1, seqno, colname))
+                    index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
+                                       1 if partial else 0))
     finally:
         conn.close()
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
@@ -909,9 +976,9 @@ def _assoc_role(a):
     so it's never wrongly merged with a real owner_fk."""
     if a.get('foreign_key'):
         return 'owner_fk'
-    if a['type'] in ('has_many', 'has_and_belongs_to_many'):
+    if a.get('type') in ('has_many', 'has_and_belongs_to_many'):
         return 'collection'
-    if a['type'] == 'has_one':
+    if a.get('type') == 'has_one':
         return 'inverse_one'
     return 'named'
 
@@ -925,9 +992,11 @@ def association_key(source_table, a):
     `belongs_to :user` matches and merges in Phase A, while a renamed
     `belongs_to :author` stays separate and Phase B reconcile_db_fks drops the
     now-covered DB FK — no double edge either way. A single-column FK is
-    normalized to a frozenset, leaving room for future composite FKs (§4.2)."""
+    normalized to a frozenset, leaving room for future composite FKs (§4.2).
+    Reads with .get() so a config DropOperation (which may omit name/type)
+    gets an identity by the same rule — see _config_assoc_identity."""
     fk = frozenset([a['foreign_key']]) if a.get('foreign_key') else frozenset()
-    key = [source_table, a['target'], fk, _assoc_role(a), a['name']]
+    key = [source_table, a.get('target'), fk, _assoc_role(a), a.get('name')]
     if a.get('through'):
         key.append(('through', a['through']))
     if a.get('polymorphic'):
@@ -1079,10 +1148,10 @@ def _merge_table(tname, contribs, layer_sources):
       - per-item `drop: true`: remove the matching column (by name) / index (by
         name) / association (by identity, see _config_assoc_drop_matches).
     Within a config fragment, a field's list is processed in document order;
-    drop entries remove matching lower-layer items, non-drop entries add/override
-    (Step-3 load validation forbids a duplicate name/identity within one config
-    fragment, so a drop and a re-add of the SAME item can't coexist there). All
-    op markers are stripped from the output — the final IR carries data only.
+    drop entries remove matching lower-layer items, non-drop entries add/override.
+    A drop never removes a member contributed by the config layer itself, so a
+    config fragment may drop a lower-layer association and re-add its own on the
+    same column/target (even under the same name). All op markers are stripped from the output — the final IR carries data only.
     A drop that matches nothing is a silent no-op here; the hard error for an
     absent drop target is semantic validation, added in Step 7b (§6.4②)."""
     def replace(mode_key):
@@ -1144,22 +1213,28 @@ def _merge_table(tname, contribs, layer_sources):
             merged['comment'] = val
     # ── associations: Phase A identity merge (§7.6/§8) ──
     a_replace = replace('associations_mode')
-    a_order, a_groups, a_drops = [], {}, []
+    # Drops apply only to members from LOWER (non-config) layers: a config
+    # fragment that drops an identity and re-adds a (differently named, or same
+    # named) association on the same column keeps its own re-add. Collect every
+    # config drop first, then skip matching non-config members while grouping.
+    a_drops = [a for kind, _, frag in contribs if kind == 'config'
+               for a in frag.get('associations', []) if a.get('drop') is True]
+    a_order, a_groups = [], {}
     for kind, order, frag in contribs:
         for a in frag.get('associations', []):
             if kind == 'config' and a.get('drop') is True:
-                a_drops.append(a)   # collected separately (may omit `name`)
                 continue
             if a_replace and kind != 'config':
                 continue
             ident = association_key(tname, a)
+            if kind != 'config' and any(_config_assoc_drop_matches(d, ident) for d in a_drops):
+                continue
             if ident not in a_groups:
                 a_groups[ident] = []
                 a_order.append(ident)
             a_groups[ident].append((order, kind, a))
-    merged['associations'] = [
-        _merge_association_group(a_groups[i], layer_sources) for i in a_order
-        if not any(_config_assoc_drop_matches(d, i) for d in a_drops)]
+    merged['associations'] = [_merge_association_group(a_groups[i], layer_sources)
+                              for i in a_order]
     return merged
 
 def _normalize_primary_key(tname, t, warn=True, authoritative=False):
@@ -1191,8 +1266,22 @@ def _normalize_primary_key(tname, t, warn=True, authoritative=False):
     if missing and warn:
         print(f"Warning: table {tname!r} primary_key names column(s) not present: "
               f"{', '.join(missing)}", file=sys.stderr)
+    # Single normalization point for the contract "every PK column has
+    # primary: true; primary_key is a str for one column, an ordered list for a
+    # composite key, None for none": re-derive primary_key from the (now
+    # corrected) column flags. Names already in pk_names keep their declared
+    # order; flagged columns it didn't list follow in column order. With no
+    # flagged column at all (a sparse table, or a PK naming only absent
+    # columns) the declared value is left alone so the warning above stays true.
+    flagged = [c['name'] for c in t['columns'] if c.get('primary')]
+    if flagged:
+        ordered = [n for n in pk_names if n in flagged]
+        ordered += [n for n in flagged if n not in ordered]
+        t['primary_key'] = ordered[0] if len(ordered) == 1 else ordered
+    elif not pk_names:
+        t['primary_key'] = None
 
-def merge_ir(layers):
+def merge_ir(layers, quiet=False):
     """Merge an ordered list of ProviderResults (low→high spec priority — the
     usual order is [db?, framework_1?, ..., config?]) into one IR dict per §7-§9.
     Pure: inputs are deep-copied, never mutated.
@@ -1207,7 +1296,15 @@ def merge_ir(layers):
     data). They are only produced on config-kind layers; the current pipeline's
     config layer (relations → associations) carries none, so this is inert for
     it. `config.tables` is wired into main in Step 7b; semantic validation of
-    drop targets etc. (§6.4②) also lands there."""
+    drop targets etc. (§6.4②) also lands there.
+
+    quiet=True discards the merge's stderr warnings. The pipeline merges the
+    SAME lower layers up to three times (a base for config-drop validation, a
+    base for relations, then the final result); only the final merge should
+    report conflicts, or each warning is printed once per pass."""
+    if quiet:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return merge_ir(layers)
     prepared = [(pr['source']['kind'], copy.deepcopy(pr['tables'])) for pr in layers]
     # per-layer source ({kind, provider}), indexed by spec order — threaded into
     # the association merge so each merged association can record the union of
@@ -1265,33 +1362,61 @@ def merge_ir(layers):
             t['schema_missing'] = True
     return result
 
+def _conventional_fk_for(col, target):
+    """Is `col` the conventional FK column pointing at table `target`
+    (`<singular(target)>_id`)? Same stem->table resolution as
+    infer_fk_associations: the pluralized stem, or the stem as-is."""
+    if not col or not col.endswith('_id'):
+        return False
+    stem = col[:-3]
+    return pluralize(stem) == target or stem == target
+
 def reconcile_db_fks(tables):
     """Phase B (§8.5) — edge-level DB/schema-FK reconciliation: an explicit
     (non-db_fk, non-schema_fk, non-inferred) association covering an
-    undirected {source, target} pair drops the DB/schema FK for that pair when
-    the explicit side names no column or the same column; a dropped has_one
-    DB/schema FK upgrades a lone covering belongs_to to has_one in place.
-    belongs_to alone doesn't assert cardinality in Rails, so dropping a 1:1
-    DB/schema FK outright would silently discard its 1:1 signal. A
-    'schema_fk' association (rails.schema's static parse of a foreign-key
+    undirected {source, target} pair drops the matching DB/schema FK for that
+    pair; a dropped has_one DB/schema FK upgrades a lone covering belongs_to to
+    has_one in place. belongs_to alone doesn't assert cardinality in Rails, so
+    dropping a 1:1 DB/schema FK outright would silently discard its 1:1 signal.
+
+    What "covering" means depends on whether the explicit side names a column:
+      * WITH a foreign_key, it covers only the machine FK on that same column.
+      * WITHOUT a foreign_key (a bare `has_many :posts`), the explicit side
+        cannot say which FK it describes, so it covers (1) the pair's only
+        machine FK if there is exactly one; (2) when the pair has two or more,
+        only the one whose column is the conventional `<singular(referenced
+        table)>_id` (posts.user_id for users<->posts); (3) otherwise nothing —
+        guessing would silently discard a real edge (e.g. posts.editor_id).
+    A 'schema_fk' association (rails.schema's static parse of a foreign-key
     definition) is treated exactly like 'db_fk' here — same covered-by-
     explicit drop, same has_one upgrade — since it is the same kind of
     machine-derived, un-named edge; only its representative-provenance rank
     (§9.1, below db_fk) tells them apart at the field-authority level. Mutates
     `tables` in place and returns the number of DB/schema FKs removed."""
     explicit_by_pair = {}
+    machine_count = {}
     for name, t in tables.items():
         for a in t['associations']:
+            pair = frozenset((name, a['target']))
             if _assoc_provenance(a) in ('declared', 'manual'):
-                explicit_by_pair.setdefault(frozenset((name, a['target'])), []).append((name, a))
+                explicit_by_pair.setdefault(pair, []).append((name, a))
+            elif _assoc_provenance(a) in ('db_fk', 'schema_fk'):
+                machine_count[pair] = machine_count.get(pair, 0) + 1
+
+    def covers(ea, name, a):
+        if ea.get('foreign_key'):
+            return ea['foreign_key'] == a.get('foreign_key')
+        pair = frozenset((name, a['target']))
+        return (machine_count.get(pair, 0) == 1
+                or _conventional_fk_for(a.get('foreign_key'), a['target']))
+
     removed = 0
     for name, t in tables.items():
         kept = []
         for a in t['associations']:
             if _assoc_provenance(a) in ('db_fk', 'schema_fk'):
                 candidates = explicit_by_pair.get(frozenset((name, a['target'])), [])
-                covering = [(n, ea) for n, ea in candidates
-                            if not ea.get('foreign_key') or ea['foreign_key'] == a.get('foreign_key')]
+                covering = [(n, ea) for n, ea in candidates if covers(ea, name, a)]
                 if covering:
                     has_cardinality = any(ea['type'] in ('has_one', 'has_many') for _, ea in covering)
                     if a['type'] == 'has_one' and not has_cardinality:
@@ -1522,6 +1647,50 @@ def infer_fk_associations(tables):
             outgoing.add(target)
             added += 1
     return added
+
+
+def _split_top_level(s):
+    """Split `s` on commas at bracket/paren/brace depth 0 and outside quotes —
+    shared by call-argument lists, `[...]` arrays, and `{...}` hashes."""
+    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            cur.append(c)
+            if c == '\\' and i + 1 < n:
+                cur.append(s[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in '\'"':
+            quote = c
+            cur.append(c)
+            i += 1
+            continue
+        if c in '([{':
+            depth += 1
+            cur.append(c)
+            i += 1
+            continue
+        if c in ')]}':
+            depth -= 1
+            cur.append(c)
+            i += 1
+            continue
+        if c == ',' and depth == 0:
+            parts.append(''.join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    tail = ''.join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
 # ---------------------------------------------------------------------------
 # Django models parser (**/models.py, AST based)
 # ---------------------------------------------------------------------------
@@ -1633,7 +1802,7 @@ def parse_django(root):
         out.extend(classes[key]['fields'])
         return out
 
-    concrete = [k for k in model_keys
+    concrete = [k for k in classes if k in model_keys
                 if not classes[k]['meta'].get('abstract')
                 and not classes[k]['meta'].get('proxy')]
     table_of = {k: classes[k]['meta'].get('db_table')
@@ -1759,13 +1928,15 @@ class DjangoOverlay(FrameworkOverlay):
 _LARAVEL_MODEL_BASE_RE = re.compile(r'^(?:\w*Model|Authenticatable|Pivot)$')
 _LARAVEL_DETECT_CLASS_RE = re.compile(r'class \w+ extends (\w*Model|Authenticatable|Pivot)')
 _LARAVEL_DETECT_ELOQUENT_USE = 'use Illuminate\\Database\\Eloquent\\'
-_LARAVEL_CLASS_DEF_RE = re.compile(r'class\s+(\w+)\s+extends\s+([\w\\]+)')
+_LARAVEL_CLASS_DEF_RE = re.compile(r'(\babstract\s+)?(?:final\s+)?\bclass\s+(\w+)\s+extends\s+([\w\\]+)')
 _LARAVEL_TABLE_OVERRIDE_RE = re.compile(r"protected\s+\$table\s*=\s*['\"]([^'\"]+)['\"]")
 _LARAVEL_METHOD_DEF_RE = re.compile(r'function\s+(\w+)\s*\([^)]*\)')
 _LARAVEL_ASSOC_CALL_RE = re.compile(
     r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|morphTo|morphMany|morphOne|morphToMany)'
     r'\s*\(([^)]*)\)'
 )
+_LARAVEL_UNSUPPORTED_CALL_RE = re.compile(
+    r'\$this->(hasManyThrough|hasOneThrough|morphedByMany)\s*\(')
 _LARAVEL_CLASS_CONST_RE = re.compile(r'^\\?([\w\\]+)::class$')
 
 # Eloquent method -> IR association type. morphMany/morphOne/morphToMany share
@@ -1816,28 +1987,19 @@ def _looks_like_laravel_models(root):
 
 
 def _strip_php_comments(content):
-    """Blank out `//` line comments and `/* ... */` block comments before any
-    regex scan — the same comment-stripped-source tactic rails.py uses for
-    Ruby's `#` comments, so a relation call or `$table` assignment mentioned
-    only in a comment is never mistaken for real code. Newlines inside a block
-    comment are preserved (replaced 1:1) so absolute line numbers computed
-    later for warnings stay correct."""
-    content = re.sub(r'//[^\n]*', '', content)
-    return re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group(0).count('\n'), content, flags=re.S)
-
-
-def _split_top_level(s):
-    """Split a PHP call's argument list on commas at bracket/paren/quote depth
-    0 — the same shared-tactic call-argument splitter rails_schema.py uses for
-    Ruby, reimplemented here for PHP (single/double-quote strings with
-    backslash escaping, same shape as Ruby's for this purpose)."""
-    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
+    """Blank out `//` and `#` line comments and `/* ... */` block comments
+    before any regex scan, so a relation call or `$table` assignment mentioned
+    only in a comment is never mistaken for real code. Quote-aware (a `//` in
+    'http://x' is not a comment), and `#[` (a PHP 8 attribute) is NOT a
+    comment. Newlines inside comments are preserved so absolute line numbers
+    computed later for warnings stay correct."""
+    out, i, n, quote = [], 0, len(content), None
     while i < n:
-        c = s[i]
+        c = content[i]
         if quote:
-            cur.append(c)
+            out.append(c)
             if c == '\\' and i + 1 < n:
-                cur.append(s[i + 1])
+                out.append(content[i + 1])
                 i += 2
                 continue
             if c == quote:
@@ -1846,30 +2008,21 @@ def _split_top_level(s):
             continue
         if c in '\'"':
             quote = c
-            cur.append(c)
+            out.append(c)
             i += 1
-            continue
-        if c in '([{':
-            depth += 1
-            cur.append(c)
+        elif c == '/' and content.startswith('//', i) or (
+                c == '#' and not content.startswith('#[', i)):
+            j = content.find('\n', i)
+            i = n if j < 0 else j
+        elif c == '/' and content.startswith('/*', i):
+            j = content.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append('\n' * content.count('\n', i, j))
+            i = j
+        else:
+            out.append(c)
             i += 1
-            continue
-        if c in ')]}':
-            depth -= 1
-            cur.append(c)
-            i += 1
-            continue
-        if c == ',' and depth == 0:
-            parts.append(''.join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
-    tail = ''.join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
+    return ''.join(out)
 
 
 def _string_literal(tok):
@@ -1967,6 +2120,10 @@ def _parse_class_relations(info, frag, target_override, warn):
         mend = method_matches[i + 1].start() if i + 1 < len(method_matches) else len(body)
         method_body = body[mstart:mend]
         method_abs_start = body_offset + mstart
+        for call in _LARAVEL_UNSUPPORTED_CALL_RE.finditer(method_body):
+            line_no = clean.count('\n', 0, method_abs_start + call.start()) + 1
+            warn(path, line_no, f'{call.group(1)}() call for {method_name!r} is not '
+                 'supported — relation skipped')
         for call in _LARAVEL_ASSOC_CALL_RE.finditer(method_body):
             eloquent_method, args_str = call.group(1), call.group(2)
             line_no = clean.count('\n', 0, method_abs_start + call.start()) + 1
@@ -1998,8 +2155,9 @@ def _parse_laravel_models(models_dir, fragment, table_map, warn):
         for i, cm in enumerate(matches):
             start = cm.end()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(clean)
-            class_info[cm.group(1)] = {
-                'base': cm.group(2), 'body': clean[start:end],
+            class_info[cm.group(2)] = {
+                'abstract': bool(cm.group(1)),
+                'base': cm.group(3), 'body': clean[start:end],
                 'body_offset': start, 'clean': clean, 'path': path,
             }
 
@@ -2010,7 +2168,8 @@ def _parse_laravel_models(models_dir, fragment, table_map, warn):
     # here (unlike the fast directory-level detect() scan) we've already
     # committed to parsing this project as Laravel.
     model_names = [name for name, c in class_info.items()
-                   if _LARAVEL_MODEL_BASE_RE.match(c['base'].rsplit('\\', 1)[-1])]
+                   if not c['abstract']
+                   and _LARAVEL_MODEL_BASE_RE.match(c['base'].rsplit('\\', 1)[-1])]
 
     # protected $table = '...' overrides the naming convention for this
     # model's own table, same escape hatch Rails' self.table_name is.
@@ -2113,12 +2272,67 @@ PRISMA_TYPES = {
     'Float': 'float', 'Decimal': 'decimal', 'Bytes': 'binary',
 }
 
+def _prisma_strip_comments(text):
+    """Cut every `//` comment that is outside a double-quoted string, so
+    `@default("https://x") @unique` keeps its @unique."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"' or c == '\n':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+        elif text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def _prisma_model_blocks(text):
+    """{model name: body} using brace-depth matching that ignores braces inside
+    double-quoted strings (`@default("{}")`)."""
+    blocks, pos = {}, 0
+    head = re.compile(r'\bmodel\s+(\w+)\s*\{')
+    while True:
+        m = head.search(text, pos)
+        if not m:
+            return blocks
+        depth, i, n, in_str = 1, m.end(), len(text), False
+        while i < n and depth:
+            c = text[i]
+            if in_str:
+                if c == '\\':
+                    i += 1
+                elif c == '"' or c == '\n':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+            i += 1
+        blocks[m.group(1)] = text[m.end():i - 1 if depth == 0 else i]
+        pos = i
+
+
 def parse_prisma(schema_path):
     text = schema_path.read_text(encoding='utf-8', errors='replace')
-    text = re.sub(r'//[^\n]*', '', text)  # strip comments
+    text = _prisma_strip_comments(text)
 
-    blocks = {m.group(1): m.group(2)
-              for m in re.finditer(r'model\s+(\w+)\s*\{([^}]*)\}', text)}
+    blocks = _prisma_model_blocks(text)
     enums = set(re.findall(r'enum\s+(\w+)\s*\{', text))
 
     def table_of(model):
@@ -2220,6 +2434,15 @@ def parse_prisma(schema_path):
                 continue
             target = table_of(ftype)
             fields = re.search(r'fields:\s*\[\s*(\w+)', rest)
+            if fields:
+                all_fields = re.search(r'fields:\s*\[([^\]]*)\]', rest)
+                names = [f.strip() for f in all_fields.group(1).split(',') if f.strip()] \
+                    if all_fields else []
+                if len(names) > 1:
+                    print(f"Warning: prisma model {model!r} relation {fname!r} has a composite "
+                          f"foreign key ({', '.join(names)}); only the first column "
+                          f"({names[0]}) is shown; composite FKs are not yet supported",
+                          file=sys.stderr)
             if is_list:
                 # the SAME relation has a list field on the other side too ->
                 # implicit many-to-many (see paired_list_field for why the
@@ -2331,7 +2554,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
     # model of their own) can be resolved transitively below, the same way
     # parse_django resolves models.Model through abstract base classes.
     class_info = {}
-    for path in models_dir.rglob('*.rb'):
+    for path in sorted(models_dir.rglob('*.rb')):
         try:
             content = path.read_text(encoding='utf-8', errors='replace')
         except Exception:
@@ -2448,11 +2671,11 @@ def _parse_rails_models(models_dir, fragment, table_map):
         ):
             assoc_type, sym, opts = m2.group(1), m2.group(2), m2.group(3)
             through_m = re.search(r'through:\s*:(\w+)', opts)
-            class_m   = re.search(r"class_name:\s*['\"]([^'\"]+)['\"]", opts)
-            fk_m      = re.search(r"foreign_key:\s*['\"]([^'\"]+)['\"]", opts)
+            class_m   = re.search(r"(?::class_name\s*=>|\bclass_name:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
+            fk_m      = re.search(r"(?::foreign_key\s*=>|\bforeign_key:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
             poly      = re.search(r'polymorphic:\s*true', opts) is not None
             if class_m:
-                target_table = class_to_table(class_m.group(1))
+                target_table = class_to_table(class_m.group(1) or class_m.group(2))
             elif assoc_type in ('belongs_to', 'has_one'):
                 target_table = pluralize(to_snake(sym))
             else:
@@ -2460,7 +2683,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
             target_table = target_override.get(target_table, target_table)
             assoc = {'type': assoc_type, 'name': sym, 'target': target_table}
             if through_m: assoc['through'] = through_m.group(1)
-            if fk_m:      assoc['foreign_key'] = fk_m.group(1)
+            if fk_m:      assoc['foreign_key'] = fk_m.group(1) or fk_m.group(2)
             # belongs_to holds the FK on *this* table; without an explicit
             # foreign_key: option Rails defaults to the convention column —
             # backfill it so FK badges/inference have a real column to point
@@ -2686,15 +2909,37 @@ def parse_sqlalchemy(root):
                 continue
             bases = [b.attr if isinstance(b, ast.Attribute) else
                      b.id if isinstance(b, ast.Name) else '' for b in node.bases]
-            tablename, abstract, fields = None, False, []
+            tablename, abstract, fields, table_args_fks = None, False, [], []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
+                if (fname_ is None and isinstance(stmt, ast.AnnAssign)
+                        and stmt.value is None and isinstance(stmt.target, ast.Name)
+                        and isinstance(stmt.annotation, ast.Subscript)
+                        and _annotation_name(stmt.annotation.value) == 'Mapped'):
+                    # annotation-only `name: Mapped[str]` (2.0 style, no
+                    # mapped_column()): a column unless its type turns out to
+                    # be a mapped class/collection — decided in pass 2, once
+                    # every class name is known
+                    fields.append({'kind': 'column', 'name': stmt.target.id, 'call': None,
+                                   'annotation': stmt.annotation, 'lineno': stmt.lineno})
+                    continue
                 if fname_ is None:
                     continue
                 if fname_ == '__tablename__' and isinstance(value, ast.Constant) and isinstance(value.value, str):
                     tablename = value.value
                 elif fname_ == '__abstract__' and isinstance(value, ast.Constant):
                     abstract = bool(value.value)
+                elif fname_ == '__table_args__':
+                    # ForeignKeyConstraint([...], [...]) here is not read: note
+                    # it (pass 2 knows the table name) rather than drop it silently
+                    for el in ast.walk(value):
+                        if (isinstance(el, ast.Call)
+                                and _sqlalchemy_call_name(el) == 'ForeignKeyConstraint'):
+                            cols_node = el.args[0] if el.args else None
+                            names = ([e.value for e in cols_node.elts
+                                      if isinstance(e, ast.Constant)]
+                                     if isinstance(cols_node, (ast.List, ast.Tuple)) else [])
+                            table_args_fks.append((names, el.lineno))
                 elif isinstance(value, ast.Call):
                     call_name = _sqlalchemy_call_name(value)
                     if call_name in _SQLALCHEMY_COLUMN_CALLS:
@@ -2708,7 +2953,8 @@ def parse_sqlalchemy(root):
             # equivalent app boundary) silently keeps the last one parsed;
             # narrow enough not to special-case for a single-project overlay.
             classes[node.name] = {'bases': bases, 'tablename': tablename, 'abstract': abstract,
-                                  'fields': fields, 'file': str(path), 'lineno': node.lineno}
+                                  'fields': fields, 'file': str(path), 'lineno': node.lineno,
+                                  'table_args_fks': table_args_fks}
 
     # `class Base(DeclarativeBase): pass` (the 2.0-style app-defined base) is
     # a declarative BASE, not a model: no __tablename__, no columns or
@@ -2774,6 +3020,15 @@ def parse_sqlalchemy(root):
             warnings.append(f"{c['file']}:{c['lineno']}: model class {name!r} has no "
                             f"__tablename__ — using {table_of[name]!r}")
 
+    for name in concrete:
+        for names, lineno in classes[name]['table_args_fks']:
+            what = (f"composite foreign key ({', '.join(names)})" if len(names) > 1
+                    else f"ForeignKeyConstraint ({', '.join(names) or '?'})")
+            warnings.append(
+                f"{classes[name]['file']}:{lineno}: table {table_of[name]!r} {what} in "
+                f"__table_args__ is ignored; composite FKs are not yet supported "
+                f"(declare single-column ForeignKey(...) on the column to show an edge)")
+
     def call_type_name(node):
         if isinstance(node, ast.Call):
             return _sqlalchemy_call_name(node)
@@ -2807,11 +3062,13 @@ def parse_sqlalchemy(root):
     def fk_target_table(fk_call):
         # ForeignKey('table.col') / ForeignKey('schema.table.col') — always a
         # dotted string in statically-analysable code; the target table is
-        # the FIRST segment (no class->table resolution needed, unlike
-        # Rails/Django: this already names the physical table)
+        # the second-to-last segment (no class->table resolution needed,
+        # unlike Rails/Django: this already names the physical table)
         if fk_call.args and isinstance(fk_call.args[0], ast.Constant) and isinstance(fk_call.args[0].value, str):
             parts = fk_call.args[0].value.split('.')
-            return parts[0] if parts and parts[0] else None
+            if len(parts) >= 2:
+                return parts[-2] or None
+            return parts[0] or None
         return None
 
     def resolve_rel_target(node):
@@ -2838,11 +3095,19 @@ def parse_sqlalchemy(root):
         for f in fields:
             if f['kind'] != 'column':
                 continue
-            physical, type_node, fk_call, kw = parse_col_call(f['call'])
+            if f['call'] is None:
+                a_name, a_coll, _ = _unwrap_mapped_annotation(f.get('annotation'))
+                if a_name is None or a_coll or a_name in classes:
+                    continue  # a relationship-style annotation, not a column
+                physical, type_node, fk_call, kw = None, None, None, {}
+            else:
+                physical, type_node, fk_call, kw = parse_col_call(f['call'])
             col_name = physical or f['name']
             primary = bool(const(kw.get('primary_key')))
             if primary:
-                pk = col_name
+                # composite PK: every primary column, in declaration order
+                pk = col_name if pk is None else (
+                    [pk, col_name] if isinstance(pk, str) else pk + [col_name])
             ann_name, ann_collection, ann_optional = _unwrap_mapped_annotation(f.get('annotation'))
             # In the 2.0 style the annotation, not a keyword, is what declares
             # nullability: `Mapped[str]` is NOT NULL, `Mapped[Optional[str]]`
@@ -3017,21 +3282,47 @@ _DYNAMIC = object()  # sentinel: this token couldn't be parsed as a Ruby literal
 _IRREGULAR_SINGULAR = {plural: singular for singular, plural in IRREGULAR.items()}
 
 
+def _singularize_candidates(word):
+    """Plausible singular forms of `word`, best guess first. Plural endings are
+    ambiguous (purchases -> purchase, statuses -> status, boxes -> box), so
+    callers that can check a candidate against real data (add_foreign_key's
+    default column) try them in order; _singularize() takes the first."""
+    if not word:
+        return [word]
+    if word in _IRREGULAR_SINGULAR:
+        return [_IRREGULAR_SINGULAR[word]]
+    if word.endswith('movies'):
+        return [word[:-1]]
+    if word.endswith(('series', 'species')):
+        return [word]
+    cands = []
+    if word.endswith('ies'):
+        cands += [word[:-3] + 'y', word[:-1]]
+    elif word.endswith('zzes'):
+        cands += [word[:-3], word[:-2], word[:-1]]
+    elif re.search(r'(ss|x|ch|sh|us|is)es$', word):
+        cands += [word[:-2], word[:-1]]
+    elif word.endswith('es'):
+        # -ses/-zes/-oes/-ees...: the 'e' usually belongs to the stem
+        # (purchases, courses, sizes, releases); -oes/-ses stems without it
+        # (heroes, buses) come second
+        cands += [word[:-1], word[:-2]]
+    elif word.endswith('s') and not word.endswith('ss'):
+        cands += [word[:-1]]
+    else:
+        cands += [word]
+    out = []
+    for c in cands:
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
 def _singularize(word):
     """Minimal singularizer, used ONLY to compute add_foreign_key's default
     column name (`<to_table singular>_id` — there is no general singularize
     helper elsewhere in the codebase, pluralize() only goes one way)."""
-    if not word:
-        return word
-    if word in _IRREGULAR_SINGULAR:
-        return _IRREGULAR_SINGULAR[word]
-    if word.endswith('ies'):
-        return word[:-3] + 'y'
-    if re.search(r'(s|x|z|ch|sh)es$', word):
-        return word[:-2]
-    if word.endswith('s'):
-        return word[:-1]
-    return word
+    return _singularize_candidates(word)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -3060,50 +3351,6 @@ def _strip_comment(line):
             return line[:i]
         i += 1
     return line
-
-
-def _split_top_level(s):
-    """Split `s` on commas at bracket/paren/brace depth 0 and outside quotes —
-    shared by call-argument lists, `[...]` arrays, and `{...}` hashes."""
-    parts, depth, cur, quote, i, n = [], 0, [], None, 0, len(s)
-    while i < n:
-        c = s[i]
-        if quote:
-            cur.append(c)
-            if c == '\\' and i + 1 < n:
-                cur.append(s[i + 1])
-                i += 2
-                continue
-            if c == quote:
-                quote = None
-            i += 1
-            continue
-        if c in '\'"':
-            quote = c
-            cur.append(c)
-            i += 1
-            continue
-        if c in '([{':
-            depth += 1
-            cur.append(c)
-            i += 1
-            continue
-        if c in ')]}':
-            depth -= 1
-            cur.append(c)
-            i += 1
-            continue
-        if c == ',' and depth == 0:
-            parts.append(''.join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
-    tail = ''.join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
 
 
 def _unescape_ruby_string(inner, quote):
@@ -3424,8 +3671,10 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
                               f'{target!r}) — ignored')
         column = opts.get('column') if isinstance(opts.get('column'), str) \
             else f'{_singularize(target)}_id'
+        alts = [] if isinstance(opts.get('column'), str) else \
+            [f'{c}_id' for c in _singularize_candidates(target)[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
-                            'line': line_no})
+                            'line': line_no, 'alts': alts})
         return
     warn(line_no, f"unknown statement {line!r} — skipped")
 
@@ -3447,6 +3696,11 @@ def _resolve_pending_fks(tables, pending_fks, warn):
                           '— skipped')
             continue
         table = tables[tname]
+        if not any(c['name'] == col for c in table['columns']):
+            # the default (`<singular>_id`) column was a guess — try the other
+            # plausible singularizations before giving up
+            col = next((a for a in fk.get('alts', ())
+                        if any(c['name'] == a for c in table['columns'])), col)
         if not any(c['name'] == col for c in table['columns']):
             warn(line_no, f'foreign key on {tname!r} names column {col!r} which does not '
                           'exist — skipped')
@@ -4107,8 +4361,12 @@ def resolve_and_validate_groups(groups, tables, label):
 # ---------------------------------------------------------------------------
 # Excel export (.xlsx via zipfile — no third-party dependency)
 # ---------------------------------------------------------------------------
+_XML_BAD_CHARS_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
+
+
 def _xml(s):
-    return (str(s).replace('&', '&amp;').replace('<', '&lt;')
+    s = _XML_BAD_CHARS_RE.sub('', str(s))
+    return (s.replace('&', '&amp;').replace('<', '&lt;')
             .replace('>', '&gt;').replace('"', '&quot;'))
 
 def _sheet_xml(rows, widths=None, links=None):
@@ -4331,6 +4589,10 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
 
     # ── overview sheet ──
     used.add('tables')
+    if notes:
+        used.add('notes')   # reserve the fixed Notes/Groups sheet names so a
+    if groups:
+        used.add('groups')  # table named `notes`/`groups` gets a ~2 suffix
     names = sorted(tables)
     sheet_of = {n: _sheet_name(n, used) for n in names}
     # table -> its group's display label (title if set, else the group id).
@@ -4384,8 +4646,8 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
                      [('Name', S_HEADER), ('Columns', S_HEADER), ('Unique', S_HEADER)]]
             for i, ix in enumerate(t['indexes']):
                 s = alt(i)
-                rows.append([(ix['name'], s), (', '.join(ix['columns']), s),
-                             ('UNIQUE' if ix['unique'] else '', s)])
+                rows.append([(ix.get('name') or '', s), (', '.join(ix.get('columns') or []), s),
+                             ('UNIQUE' if ix.get('unique') else '', s)])
         if t['associations']:
             rows += [[], [('Associations', S_SECTION)],
                      [('Type', S_HEADER), ('Name', S_HEADER), ('Target', S_HEADER), ('Via', S_HEADER)]]
@@ -5711,6 +5973,24 @@ body.dark .badge-proposed {
   </div>
 </div>
 
+<div id="draft-banner-modal" class="modal-backdrop hidden">
+  <div class="modal-dialog" style="max-width:520px;height:auto">
+    <div class="modal-hdr">
+      <span class="modal-title-text">Older draft found</span>
+      <button class="modal-close" id="btn-draft-x" title="Ignore (keeps the draft)">✕</button>
+    </div>
+    <div class="modal-bdy" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+      <p id="draft-banner-msg" style="font-size:13px;line-height:1.5;margin:0;color:#334155"></p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button class="diag-btn" id="btn-draft-merge" style="background:#2563eb;color:#fff;border:none;padding:6px 12px;font-weight:600" title="Add notes, groups and proposed items that do not exist here yet; nothing is overwritten">Merge additions only</button>
+        <button class="diag-btn" id="btn-draft-save" style="padding:6px 12px">Save as Config JSON</button>
+        <button class="diag-btn" id="btn-draft-discard" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;padding:6px 12px">Discard</button>
+        <button class="diag-btn" id="btn-draft-ignore" style="padding:6px 12px">Ignore</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="proposed-table-modal" class="modal-backdrop hidden">
   <div class="modal-dialog" style="max-width:500px;height:auto">
     <div class="modal-hdr">
@@ -5836,9 +6116,19 @@ body.dark .badge-proposed {
 
 <div id="toast"></div>
 
+<script type="application/json" id="erd-data">__DATA_JSON__</script>
 <script>
 'use strict';
-const DATA = __DATA_JSON__;
+// The diagram data lives in an inert JSON block (not in executable script
+// text), so "Updated HTML" can splice new data into a pristine snapshot of
+// the static markup with plain string slicing -- no regex over page text.
+// Nothing above this point has mutated the DOM yet. The block is emptied
+// right away so the snapshot is small and the raw JSON isn't held twice.
+const _erdDataEl = document.getElementById('erd-data');
+const ERD_DATA_RAW = _erdDataEl.textContent;
+const DATA = JSON.parse(ERD_DATA_RAW);
+_erdDataEl.textContent = '';
+const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
 // notes Phase 1: viewer-ready sidecar, already validated/resolved server-side
 // (resolve_and_validate_notes in providers.py) — DATA.notes is absent when no
 // notes were configured (demo byte-equality), so default to [] here.
@@ -10620,8 +10910,9 @@ document.getElementById('word-search').addEventListener('keydown', e=>{
 
 // ── Schema Grid Component & Modal ─────────────────────────────────────────
 class SchemaGrid {
-  constructor(containerEl) {
+  constructor(containerEl, opts) {
     this.container = containerEl;
+    this.readOnly = !!(opts && opts.readOnly); // standalone tab: no edit controls (saveGridNote/openNoteModal don't exist there)
     this.activeTab = 'tables'; // 'tables' | 'columns'
     this.displayMode = 'detailed'; // 'compact' | 'detailed'
     this.filterQuery = '';
@@ -10889,7 +11180,13 @@ class SchemaGrid {
           const nid = existingNote ? ensureNoteId(existingNote) : '';
           const noteTextVal = r.noteDisplayText;
 
-          if (r.hasNotes) {
+          if (this.readOnly) {
+            notesHtml = r.hasNotes
+              ? (isDetailed
+                  ? `<div class="grid-note-text">${esc(noteTextVal)}</div>`
+                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ Note</span>`)
+              : '<span style="color:#94a3b8">-</span>';
+          } else if (r.hasNotes) {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="table" data-grid-table="${esc(r.name)}" data-grid-nid="${esc(nid)}">
                 <div class="grid-note-content">
@@ -10972,13 +11269,22 @@ class SchemaGrid {
 
           let notesHtml = '';
           const isFk = r.badges.includes('FK');
-          const scope = isFk ? 'relation' : 'table';
-          const colNotesList = notesForColumn(r.tableName, r.name);
-          const existingNote = colNotesList[0] || notesForTable(r.tableName).find(n => n.scope === 'table');
+          const scope = 'relation';
+          // Column notes are not a supported scope: only FK columns (relation notes) are editable.
+          // A column row only ever edits its own relation note — never the table's note.
+          const existingNote = notesForColumn(r.tableName, r.name)[0] || null;
           const nid = existingNote ? ensureNoteId(existingNote) : '';
           const noteTextVal = r.noteDisplayText;
 
-          if (r.hasNotes) {
+          if (this.readOnly) {
+            notesHtml = r.hasNotes
+              ? (isDetailed
+                  ? `<div class="grid-note-text">${esc(noteTextVal)}</div>`
+                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ Note</span>`)
+              : '<span style="color:#94a3b8">-</span>';
+          } else if (!isFk && !r.hasNotes) {
+            notesHtml = '<span style="color:#94a3b8">-</span>';
+          } else if (r.hasNotes) {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="${scope}" data-grid-table="${esc(r.tableName)}" data-grid-column="${esc(r.name)}" data-grid-nid="${esc(nid)}">
                 <div class="grid-note-content">
@@ -11043,7 +11349,7 @@ class SchemaGrid {
   }
 
   bindNoteEvents() {
-    if (!this.container) return;
+    if (!this.container || this.readOnly) return;
     this.container.querySelectorAll('[data-grid-act]').forEach(el => {
       el.addEventListener('click', e => {
         e.stopPropagation();
@@ -11116,6 +11422,7 @@ class SchemaGrid {
               doSave();
             } else if (ev.key === 'Escape') {
               ev.preventDefault();
+              ev.stopPropagation(); // cancel only the inline edit, not the whole Data Dictionary modal
               doCancel();
             }
           });
@@ -11217,6 +11524,7 @@ function closeModalElement(modal) {
   else if (id === 'proposed-table-modal') closeProposedTableModal();
   else if (id === 'proposed-column-modal') closeProposedColumnModal();
   else if (id === 'note-edit-modal') closeNoteModal();
+  else if (id === 'draft-banner-modal') closeDraftBanner();
   else modal.classList.add('hidden');
 }
 
@@ -11340,78 +11648,115 @@ document.getElementById('btn-grid-csv-dl')?.addEventListener('click', downloadGr
 document.getElementById('btn-grid-copy')?.addEventListener('click', copyGridTSV);
 document.getElementById('btn-grid-csv')?.addEventListener('click', downloadGridCSV);
 
+// ── Drafts (localStorage, v2) ─────────────────────────────────────────────
+// Unexported edits are auto-saved per diagram *version*: the key carries a
+// fingerprint of the embedded data, so a regenerated diagram (or another one
+// with the same title, e.g. a different --only) never inherits a stale draft.
+// The envelope is stored in the viewer's own shape (NOTES/GROUPS as held in
+// memory), independent of exportConfigJSON:
+//   {v:2, base:<fp>, dirty:bool, savedAt:ISO, notes, groups,
+//    proposed:{tables:{name: table}, columns:{table: [column, ...]}}}
+// Rules: only a user edit (markConfigDirty) creates a draft; exporting only
+// flips an existing draft to dirty=false; startup never writes. A draft with
+// another fingerprint (or a legacy v1 `persisted_config`) is never applied
+// automatically -- see the draft banner below. Unknown `v` is ignored
+// silently and never deleted.
+const DRAFT_MAX_PER_TITLE = 5;
+function cyrb53(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return n.toString(16).padStart(14, '0');
+}
+const DRAFT_FP = cyrb53(ERD_DATA_RAW);
+const DRAFT_PREFIX = LS('draft2:');
+const DRAFT_KEY = DRAFT_PREFIX + DRAFT_FP;
+const LEGACY_DRAFT_KEY = LS('persisted_config');
+
 let isConfigDirty = false;
 
-function savePersistedConfig() {
-  try {
-    const configStr = exportConfigJSON();
-    setLS(LS('persisted_config'), configStr);
-  } catch(e) {}
+function captureProposed() {
+  const proposed = { tables: {}, columns: {} };
+  Object.keys(DATA.tables || {}).forEach(name => {
+    const t = DATA.tables[name];
+    if (!t) return;
+    if (t.isProposed) proposed.tables[name] = t;
+    else {
+      const cols = (t.columns || []).filter(c => c.isProposed);
+      if (cols.length) proposed.columns[name] = cols;
+    }
+  });
+  return proposed;
 }
 
+function readDraftRaw(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function listDraftKeys() {
+  const keys = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(DRAFT_PREFIX)) keys.push(k);
+    }
+  } catch (e) {}
+  return keys;
+}
+
+function gcDrafts() {
+  const entries = listDraftKeys().map(k => {
+    const d = readDraftRaw(k);
+    return { k, t: d && typeof d.savedAt === 'string' ? d.savedAt : '' };
+  });
+  if (entries.length <= DRAFT_MAX_PER_TITLE) return;
+  entries.sort((a, b) => (a.k === DRAFT_KEY ? -1 : b.k === DRAFT_KEY ? 1 : (a.t < b.t ? 1 : a.t > b.t ? -1 : 0)));
+  entries.slice(DRAFT_MAX_PER_TITLE).forEach(e => {
+    try { localStorage.removeItem(e.k); } catch (err) {}
+  });
+}
+
+function saveDraft(dirty) {
+  try {
+    const draft = {
+      v: 2, base: DRAFT_FP, dirty: !!dirty, savedAt: new Date().toISOString(),
+      notes: NOTES, groups: GROUPS, proposed: captureProposed()
+    };
+    setLS(DRAFT_KEY, JSON.stringify(draft));
+    gcDrafts();
+  } catch (e) {}
+}
+
+// Apply this page's own draft (same fingerprint). Returns its dirty flag.
 function restorePersistedConfigOnLoad() {
   try {
-    const raw = localStorage.getItem(LS('persisted_config'));
-    if (!raw) return;
-    const cfg = JSON.parse(raw);
-    if (cfg.notes && Array.isArray(cfg.notes)) {
-      const restoredNotes = cfg.notes.map(n => {
-        const item = { id: n.id, title: n.title, text: n.text, links: n.links };
-        if (n.target) {
-          item.scope = n.target.type || 'table';
-          item.table = n.target.table || n.target.source_table || '';
-          item.source_table = n.target.source_table || n.target.table || '';
-          item.target_table = n.target.target_table || n.target.target || '';
-          item.foreign_key = n.target.foreign_key;
-          item.through = n.target.through;
-        }
-        return item;
+    const d = readDraftRaw(DRAFT_KEY);
+    if (!d || d.v !== 2 || d.base !== DRAFT_FP) return false;
+    if (Array.isArray(d.notes)) { NOTES.length = 0; NOTES.push(...d.notes); }
+    if (Array.isArray(d.groups)) { GROUPS.length = 0; GROUPS.push(...d.groups); }
+    const p = d.proposed || {};
+    Object.keys(p.tables || {}).forEach(name => { DATA.tables[name] = p.tables[name]; });
+    Object.keys(p.columns || {}).forEach(name => {
+      const t = DATA.tables[name];
+      if (!t) return;
+      t.columns = t.columns || [];
+      (p.columns[name] || []).forEach(c => {
+        if (!t.columns.some(x => x.name === c.name)) t.columns.push(c);
       });
-      NOTES.length = 0;
-      NOTES.push(...restoredNotes);
-    }
-    if (cfg.groups && Array.isArray(cfg.groups)) {
-      GROUPS.length = 0;
-      GROUPS.push(...cfg.groups);
-    }
-    if (cfg.tables && typeof cfg.tables === 'object') {
-      Object.keys(cfg.tables).forEach(tblName => {
-        const tblCfg = cfg.tables[tblName];
-        if (!tblCfg) return;
-        let t = DATA.tables[tblName];
-        if (!t) {
-          t = {
-            name: tblName,
-            logical_name: tblCfg.logical_name || '',
-            comment: tblCfg.comment || '',
-            columns: [],
-            associations: [],
-            indexes: [],
-            isProposed: true
-          };
-          DATA.tables[tblName] = t;
-        }
-        if (tblCfg.columns && Array.isArray(tblCfg.columns)) {
-          tblCfg.columns.forEach(cCfg => {
-            let col = (t.columns || []).find(c => c.name === cCfg.name);
-            if (!col) {
-              col = {
-                name: cCfg.name,
-                logical_name: cCfg.logical_name || '',
-                type: cCfg.type || 'varchar(255)',
-                nullable: !!cCfg.nullable,
-                comment: cCfg.comment || '',
-                primary: !!cCfg.primary,
-                isProposed: true
-              };
-              t.columns.push(col);
-            }
-          });
-        }
-      });
-    }
-  } catch(e) {
-    console.warn('Could not restore persisted config:', e);
+    });
+    return !!d.dirty;
+  } catch (e) {
+    console.warn('Could not restore draft:', e);
+    return false;
   }
 }
 
@@ -11419,7 +11764,7 @@ function resetPersistedConfig() {
   try {
     isConfigDirty = false;
     updateConfigDirtyUI();
-    localStorage.removeItem(LS('persisted_config'));
+    localStorage.removeItem(DRAFT_KEY);
     localStorage.removeItem(LS('draft_config'));
     showToast('Reset to base schema — please reload the page to restore original state ✓');
     location.reload();
@@ -11429,14 +11774,194 @@ function resetPersistedConfig() {
 function markConfigDirty() {
   isConfigDirty = true;
   updateConfigDirtyUI();
-  savePersistedConfig();
+  saveDraft(true);
 }
 
 function markConfigClean() {
   isConfigDirty = false;
   updateConfigDirtyUI();
-  savePersistedConfig();
+  // an export never creates a draft; it only records that the draft is exported
+  const d = readDraftRaw(DRAFT_KEY);
+  if (d && d.v === 2 && d.dirty) {
+    d.dirty = false;
+    setLS(DRAFT_KEY, JSON.stringify(d));
+  }
 }
+
+// ── Drafts from another version of this diagram ───────────────────────────
+// Never auto-applied (it could overwrite newer notes of a regenerated
+// diagram). A banner offers: Merge additions only (v2), Save as Config JSON,
+// Discard (deletes that key), Ignore (hide for this session). Candidates that
+// would add nothing here (everything already present) are skipped silently.
+const draftIgnored = new Set();
+
+function draftSummary(d, legacy) {
+  if (legacy) {
+    return { notes: (d.notes || []).length, groups: (d.groups || []).length,
+             items: Object.keys(d.tables || {}).length };
+  }
+  const p = d.proposed || {};
+  const cols = Object.values(p.columns || {}).reduce((n, a) => n + a.length, 0);
+  return { notes: (d.notes || []).length, groups: (d.groups || []).length,
+           items: Object.keys(p.tables || {}).length + cols };
+}
+
+function noteIdentity(n) {
+  return [n.scope, n.table || n.source_table || '', n.target_table || n.target || '',
+          n.foreign_key === undefined ? '' : n.foreign_key, n.title || '', n.text || ''].join('\u0001');
+}
+
+// What merging draft `d` into the current page would add (without applying).
+function planDraftMerge(d) {
+  const tables = DATA.tables || {};
+  const addTables = {}, addCols = {};
+  const p = d.proposed || {};
+  Object.keys(p.tables || {}).forEach(name => {
+    if (!Object.hasOwn(tables, name)) addTables[name] = p.tables[name];
+  });
+  Object.keys(p.columns || {}).forEach(name => {
+    const t = tables[name];
+    if (!t) return;
+    const fresh = (p.columns[name] || []).filter(c => !(t.columns || []).some(x => x.name === c.name));
+    if (fresh.length) addCols[name] = fresh;
+  });
+  const exists = n => Object.hasOwn(tables, n) || Object.hasOwn(addTables, n);
+  const haveIds = new Set(NOTES.map(n => n.id).filter(Boolean));
+  const haveKeys = new Set(NOTES.map(noteIdentity));
+  const addNotes = (d.notes || []).filter(n => {
+    if (!n || (n.id && haveIds.has(n.id)) || haveKeys.has(noteIdentity(n))) return false;
+    if (n.scope === 'table') return exists(n.table);
+    if (n.scope === 'relation') return exists(n.source_table || n.table) && exists(n.target_table || n.target);
+    return n.scope === 'global';
+  });
+  const haveGroups = new Set(GROUPS.map(g => g.id));
+  const addGroups = [];
+  (d.groups || []).forEach(g => {
+    if (!g || haveGroups.has(g.id)) return;
+    const members = (g.tables || []).filter(exists);
+    if (members.length) addGroups.push(Object.assign({}, g, { tables: members }));
+  });
+  return { addTables, addCols, addNotes, addGroups };
+}
+
+function planSize(pl) {
+  return Object.keys(pl.addTables).length + Object.values(pl.addCols).reduce((n, a) => n + a.length, 0)
+    + pl.addNotes.length + pl.addGroups.length;
+}
+
+function findDraftCandidates() {
+  const out = [];
+  listDraftKeys().forEach(k => {
+    if (k === DRAFT_KEY || draftIgnored.has(k)) return;
+    const d = readDraftRaw(k);
+    if (!d || d.v !== 2 || d.base === DRAFT_FP) return;  // unknown v: ignore, never delete
+    if (planSize(planDraftMerge(d)) === 0) return;
+    out.push({ key: k, legacy: false, d, savedAt: d.savedAt || '' });
+  });
+  out.sort((a, b) => (a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0));
+  if (!draftIgnored.has(LEGACY_DRAFT_KEY)) {
+    const d = readDraftRaw(LEGACY_DRAFT_KEY);
+    if (d && typeof d === 'object') {
+      const s = draftSummary(d, true);
+      if (s.notes || s.groups || s.items) out.push({ key: LEGACY_DRAFT_KEY, legacy: true, d, savedAt: '' });
+    }
+  }
+  return out;
+}
+
+let activeDraftCandidate = null;
+
+function showDraftBanner() {
+  const modal = document.getElementById('draft-banner-modal');
+  if (!modal) return;
+  const cand = findDraftCandidates()[0] || null;
+  activeDraftCandidate = cand;
+  if (!cand) { modal.classList.add('hidden'); return; }
+  const s = draftSummary(cand.d, cand.legacy);
+  const when = cand.savedAt ? new Date(cand.savedAt).toLocaleString() : 'unknown date';
+  const msg = cand.legacy
+    ? `A draft saved by an older viewer exists (${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`
+    : `A draft based on an older version of this diagram exists (saved ${when}, ${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`;
+  document.getElementById('draft-banner-msg').textContent = msg;
+  const mergeBtn = document.getElementById('btn-draft-merge');
+  if (mergeBtn) mergeBtn.style.display = cand.legacy ? 'none' : '';
+  modal.classList.remove('hidden');
+}
+
+function closeDraftBanner() {
+  // Escape / backdrop click / Ignore: hide for this session, keep the draft
+  if (activeDraftCandidate) draftIgnored.add(activeDraftCandidate.key);
+  activeDraftCandidate = null;
+  document.getElementById('draft-banner-modal')?.classList.add('hidden');
+}
+
+function mergeDraftAdditions(d) {
+  const pl = planDraftMerge(d);
+  Object.assign(DATA.tables, pl.addTables);
+  Object.keys(pl.addCols).forEach(name => {
+    DATA.tables[name].columns = DATA.tables[name].columns || [];
+    DATA.tables[name].columns.push(...pl.addCols[name]);
+  });
+  pl.addNotes.forEach(n => NOTES.push(n));
+  pl.addGroups.forEach(g => GROUPS.push(g));
+  return pl;
+}
+
+function draftToConfigJSON(cand) {
+  if (cand.legacy) return JSON.stringify(cand.d, null, 2);
+  const tables = {};
+  const p = cand.d.proposed || {};
+  Object.keys(p.tables || {}).forEach(name => { tables[name] = p.tables[name]; });
+  Object.keys(p.columns || {}).forEach(name => {
+    const base = ((DATA.tables[name] && DATA.tables[name].columns) || []).filter(c => !c.isProposed);
+    tables[name] = { name, columns: base.concat(p.columns[name]) };
+  });
+  return buildConfigJSON(cand.d.notes || [], cand.d.groups || [], tables);
+}
+
+function downloadText(text, fileName, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('btn-draft-x')?.addEventListener('click', closeDraftBanner);
+document.getElementById('btn-draft-ignore')?.addEventListener('click', closeDraftBanner);
+document.getElementById('btn-draft-discard')?.addEventListener('click', () => {
+  const c = activeDraftCandidate;
+  if (!c) return;
+  try { localStorage.removeItem(c.key); } catch (e) {}
+  activeDraftCandidate = null;
+  showToast('Discarded the old draft ✓');
+  showDraftBanner();
+});
+document.getElementById('btn-draft-save')?.addEventListener('click', () => {
+  const c = activeDraftCandidate;
+  if (!c) return;
+  try {
+    downloadText(draftToConfigJSON(c), 'erdscope_draft_config.json', 'application/json');
+    showToast('Downloaded the old draft as Config JSON ✓');
+  } catch (e) { showToast('Could not convert the draft'); console.warn(e); }
+});
+document.getElementById('btn-draft-merge')?.addEventListener('click', () => {
+  const c = activeDraftCandidate;
+  if (!c || c.legacy) return;
+  const pl = mergeDraftAdditions(c.d);
+  draftIgnored.add(c.key);
+  activeDraftCandidate = null;
+  markConfigDirty();
+  renderTableList();
+  refreshView();
+  refreshAllNoteViews();
+  showToast(`Merged ${planSize(pl)} additions from the old draft ✓`);
+  showDraftBanner();
+});
 
 function updateConfigDirtyUI() {
   const badge = document.getElementById('config-dirty-badge');
@@ -11465,7 +11990,11 @@ window.addEventListener('beforeunload', e => {
 });
 
 function exportConfigJSON() {
-  const configNotes = NOTES.map((n, idx) => {
+  return buildConfigJSON(NOTES, GROUPS, DATA.tables);
+}
+
+function buildConfigJSON(notes, groups, tablesMap) {
+  const configNotes = notes.map((n, idx) => {
     const entry = { id: n.id || ('note_' + (idx + 1)) };
     if (n.scope === 'table') {
       entry.target = { type: 'table', table: n.table || n.source_table || '' };
@@ -11495,8 +12024,8 @@ function exportConfigJSON() {
   });
 
   const configTables = {};
-  Object.keys(DATA.tables || {}).forEach(tblName => {
-    const t = DATA.tables[tblName];
+  Object.keys(tablesMap || {}).forEach(tblName => {
+    const t = tablesMap[tblName];
     if (!t) return;
     const proposedCols = (t.columns || []).filter(c => c.isProposed);
     if (t.isProposed || proposedCols.length > 0) {
@@ -11519,7 +12048,7 @@ function exportConfigJSON() {
     version: '1',
     title: document.title,
     notes: configNotes,
-    groups: GROUPS
+    groups: groups
   };
   if (Object.keys(configTables).length > 0) {
     configObj.tables = configTables;
@@ -11561,20 +12090,24 @@ function safeJsonForScript(obj) {
 
 function generateUpdatedHTMLSource() {
   if (typeof closeUnsavedConfigModal === 'function') closeUnsavedConfigModal();
+  // Splice the current data into the empty erd-data slot of the pristine
+  // snapshot taken at startup (static markup only: no rendered SVG, popups or
+  // note text). The first occurrence of the slot is always the real one --
+  // only static template markup and the HTML-escaped <title> precede it.
+  const payload = Object.assign({}, DATA);
+  delete payload.notes;
+  delete payload.groups;
+  if (NOTES.length) payload.notes = NOTES;
+  if (GROUPS.length) payload.groups = GROUPS;
+  // (`<\/script>` below: a literal close tag inside this script would end it)
+  const slotOpen = '<script type="application/json" id="erd-data">';
+  const slot = slotOpen + '<\/script>';
+  const at = PRISTINE_HTML.indexOf(slot);
+  if (at < 0) throw new Error('erd-data slot not found in the pristine snapshot');
+  const htmlContent = PRISTINE_HTML.slice(0, at)
+    + slotOpen + safeJsonForScript(payload) + '<\/script>'
+    + PRISTINE_HTML.slice(at + slot.length);
   markConfigClean();
-  let htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-  try {
-    // `;\r?\n` (not just `;\n`) — document.documentElement.outerHTML can carry
-    // CRLF line endings if the page itself was served/saved with them, and a
-    // bare `;\n` never matches inside a CRLF run (every \n is preceded by \r),
-    // silently leaving the ORIGINAL DATA/NOTES/GROUPS in the exported file.
-    htmlContent = htmlContent.replace(/(?:const|let|var) DATA = [\s\S]*?;\r?\n/m, `const DATA = ${safeJsonForScript(DATA)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) NOTES = [\s\S]*?;\r?\n/m, `const NOTES = ${safeJsonForScript(NOTES)};\n`);
-    htmlContent = htmlContent.replace(/(?:const|let|var) GROUPS = [\s\S]*?;\r?\n/m, `const GROUPS = ${safeJsonForScript(GROUPS)};\n`);
-    htmlContent = htmlContent.replace(/let isConfigDirty = true;/g, 'let isConfigDirty = false;');
-  } catch(e) {
-    console.warn('Could not replace embedded variables during HTML export:', e);
-  }
   return htmlContent;
 }
 
@@ -11739,9 +12272,11 @@ function saveNoteFromModal() {
 
 function saveGridNote(scope, table, column, text, nid = null) {
   text = (text || '').trim();
+  // Column notes are not a supported scope; never let a column row touch (or duplicate) a table note.
+  if (scope !== 'relation' && column) return;
   let note = nid ? NOTES.find(n => ensureNoteId(n) === nid) : null;
   if (!note) {
-    if (scope === 'table') {
+    if (scope === 'table' && !column) {
       note = NOTES.find(n => n.scope === 'table' && n.table === table);
     } else if (scope === 'relation') {
       note = NOTES.find(n => n.scope === 'relation' && n.source_table === table && n.foreign_key === column);
@@ -11959,13 +12494,6 @@ document.getElementById('btn-note-cancel')?.addEventListener('click', closeNoteM
 document.getElementById('btn-note-save')?.addEventListener('click', saveNoteFromModal);
 
 
-function safeJsonForScript(obj) {
-  return JSON.stringify(obj || {})
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/\//g, '\\u002f');
-}
-
 function openSchemaGridInNewTab() {
   closeSchemaGridModal();
   const win = window.open('', '_blank');
@@ -12063,7 +12591,7 @@ function openSchemaGridInNewTab() {
     function notesForColumn(t,c){return NOTES.filter(n=>n.scope==='relation'&&n.source_table===t&&n.foreign_key===c);}
     function isFkCol(t,c){const tbl=DATA.tables[t];if(!tbl)return false;if((tbl.fk_columns||[]).includes(c))return true;return (tbl.associations||[]).some(a=>a.foreign_key===c);}
     ${SchemaGrid.toString()}
-    const grid = new SchemaGrid(document.getElementById('newtab-grid-container'));
+    const grid = new SchemaGrid(document.getElementById('newtab-grid-container'), { readOnly: true });
     grid.render();
     document.querySelectorAll('#grid-tab-buttons .modal-tab-btn').forEach(btn => {
       btn.addEventListener('click', e => {
@@ -12161,13 +12689,13 @@ if(location.hash.startsWith('#v=')){
     showToast('Applied the shared view');
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
-restorePersistedConfigOnLoad();
-isConfigDirty = false;
+isConfigDirty = restorePersistedConfigOnLoad();
 updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
 requestAnimationFrame(fitView);
+showDraftBanner();
 </script>
 </body>
 </html>
@@ -12214,6 +12742,26 @@ _CONFIG_COLUMN_KEYS = {'name', 'type', 'sql_type', 'nullable', 'primary',
 _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
+
+_CONFIG_RELATION_KEYS = {'table', 'column', 'references', 'name', 'one_to_one'}
+
+def _check_config_relations(relations, path):
+    """Syntax of `relations:` entries — the same typo guard `tables:` gets: an
+    unknown key (`nmae:`) or a mistyped value (`one_to_one: "false"`, which is
+    truthy) would otherwise be accepted silently. Required keys and table/
+    column existence are checked later, against the merged schema."""
+    for i, r in enumerate(relations):
+        where = f'relations[{i}]'
+        if not isinstance(r, dict):
+            sys.exit(f'Error: {path} `relations` must be a list of objects '
+                     '({table, column, references, ...})')
+        _reject_unknown_keys(r, _CONFIG_RELATION_KEYS, path, where)
+        for key in ('table', 'column', 'references', 'name'):
+            if key in r and r[key] is not None and not isinstance(r[key], str):
+                sys.exit(f'Error: {path} `{where}.{key}` must be a string, got {r[key]!r}')
+        if 'one_to_one' in r and not isinstance(r['one_to_one'], bool):
+            sys.exit(f'Error: {path} `{where}.one_to_one` must be true or false, '
+                     f'got {r["one_to_one"]!r}')
 
 def _reject_unknown_keys(obj, allowed, path, where):
     unknown = set(obj) - allowed
@@ -12342,9 +12890,8 @@ def _check_config_types(config, path):
                      f'got {a!r}')
     if 'table_map' in config and any(not isinstance(v, str) for v in config['table_map'].values()):
         sys.exit(f'Error: {path} `table_map` values must all be strings')
-    if 'relations' in config and any(not isinstance(r, dict) for r in config['relations']):
-        sys.exit(f'Error: {path} `relations` must be a list of objects '
-                 '({table, column, references, ...})')
+    if 'relations' in config:
+        _check_config_relations(config['relations'], path)
     if 'tables' in config:
         _check_config_tables(config['tables'], path)
     if 'sources' in config:
@@ -12687,29 +13234,14 @@ def _check_config_indexes(indexes, path, where):
         seen.add(identity)
 
 def _config_assoc_identity(a):
-    """Stable identity for an association fragment/drop, used only for
-    Config-internal duplicate detection. Mirrors the runtime association_key
-    (§8.1) so the two never disagree about what counts as "the same" edge:
-    role (owner_fk / collection / inverse_one / named) + target + FK column +
-    name, PLUS `through` and `polymorphic` when present. Including the last two
-    is what lets two associations that share type/name/target but differ only in
-    `through` (e.g. `through: orders` vs `through: archived_orders`) coexist —
-    the runtime treats them as distinct, so the syntactic check must too. `name`
-    is part of the identity for every role, so the Rails alias pattern (`user`
-    AND `author`, both on `user_id` -> `users`) is not a duplicate; an exact
-    duplicate is still caught. Uses .get() throughout so a DropOperation (which
-    may omit name/type) is handled by the same rule."""
-    role = ('owner_fk' if a.get('foreign_key')
-            else 'collection' if a.get('type') in ('has_many', 'has_and_belongs_to_many')
-            else 'inverse_one' if a.get('type') == 'has_one'
-            else 'named')
-    fk = frozenset([a['foreign_key']]) if a.get('foreign_key') else frozenset()
-    ident = [role, a.get('target'), fk, a.get('name')]
-    if a.get('through'):
-        ident.append(('through', a['through']))
-    if a.get('polymorphic'):
-        ident.append(('polymorphic', True))
-    return tuple(ident)
+    """Identity for an association fragment/drop, used only for Config-internal
+    duplicate detection. It IS the runtime association_key (§8.1) — not a copy
+    of its rule — so the two can never disagree about what counts as "the
+    same" edge (e.g. `through: orders` vs `through: archived_orders` stay
+    distinct; the Rails alias pattern `user` + `author` on one FK is not a
+    duplicate). The owning table is the same for every association compared
+    here, so it is left out."""
+    return association_key(None, a)
 
 def _check_config_associations(assocs, path, where):
     if not isinstance(assocs, list):
@@ -13064,7 +13596,9 @@ def run_demo(args):
         _run_pipeline(args)  # builds, filters, and writes args.output — all
                              # while the temp db file above still exists
 
-    if not getattr(args, 'no_open', False):
+    # --no-html writes no page, so there is nothing to open (opening the
+    # unwritten path only produces a "file not found" browser tab).
+    if not getattr(args, 'no_open', False) and not getattr(args, 'no_html', False):
         try:
             webbrowser.open(Path(args.output).resolve().as_uri())
         except Exception:
@@ -14055,28 +14589,29 @@ def emit_digest_document(tables, notes_data, groups_data, title=None, verbose=Fa
 #
 # THE LOSSY CONTRACT — read this before touching Ref generation:
 #
-#   Only `belongs_to` associations with a truthy `foreign_key` ever produce a
-#   `Ref:` line. This is narrower than it looks, and deliberately so. Across
-#   every provider in this codebase (db/base.py, frameworks/rails.py,
-#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s
-#   `foreign_key` ALWAYS names a column on that association's own/declaring
-#   table — every provider agrees on this, so it's always safe to render
-#   `Ref: <this table>.<fk> > <target>.<target pk>`.
+#   `belongs_to` associations with a truthy `foreign_key` produce
+#   `Ref: <this table>.<fk> > <target>.<target pk>` (many-to-one). Across every
+#   provider in this codebase (db/base.py, frameworks/rails.py,
+#   frameworks/prisma.py, frameworks/django.py), a `belongs_to`'s `foreign_key`
+#   ALWAYS names a column on that association's own/declaring table, so this
+#   is always safe.
 #
-#   `has_one`'s `foreign_key` is NOT safe the same way: it is AMBIGUOUS across
-#   providers. db/base.py and frameworks/prisma.py both auto-label a
-#   same-table unique FK column as `has_one` (for them, `foreign_key` is
-#   still a column on the DECLARING table, exactly like belongs_to) — but
-#   frameworks/rails.py's hand-written `has_one :profile, foreign_key: :xyz`
-#   scan means the OPPOSITE: `xyz` names a column on the OTHER (target)
-#   table, not this one. Once an association reaches canonical_schema there
-#   is no remaining signal for which provider produced a given `has_one`, so
-#   a `has_one`'s `foreign_key` cannot be safely resolved to a `Ref:` without
-#   risking a Ref that points at a column that doesn't exist on the source
-#   table (silently WRONG DBML, not just incomplete). So `has_one`/
-#   `has_many`/`has_and_belongs_to_many` are excluded from Ref generation
-#   ENTIRELY — only ever `belongs_to`. Do not "fix" this by adding `has_one`
-#   back in; it would ship a wrong Ref for Rails schemas.
+#   `has_one`'s `foreign_key` is AMBIGUOUS across providers. db/base.py,
+#   frameworks/prisma.py and frameworks/django.py label a same-table unique FK
+#   column as `has_one` (the column is on the DECLARING table, exactly like
+#   belongs_to) — but frameworks/rails.py's hand-written `has_one :profile,
+#   foreign_key: :xyz` means the OPPOSITE: `xyz` names a column on the OTHER
+#   (target) table. Once an association reaches canonical_schema there is no
+#   signal for which provider produced it, so the column itself is the
+#   discriminator: a `has_one` is emitted as the one-to-one
+#   `Ref: <this table>.<fk> - <target>.<target pk>` ONLY when its
+#   `foreign_key` column exists on the source table AND NOT on the target
+#   table (then the FK is unambiguously owned by the source — our own DBML
+#   parser's `Ref: a.b - c.d`, DB/Prisma/Django unique FKs). Every other
+#   `has_one` (Rails-style FK on the target, no foreign_key, a column present
+#   on both sides) stays omitted — a wrong Ref would be silently WRONG DBML —
+#   and one stderr warning reports how many were omitted. `has_many`/
+#   `has_and_belongs_to_many` never produce a Ref.
 #
 #   A polymorphic `belongs_to` is skipped silently (no warning) — its
 #   `target` is a synthetic, tableless placeholder (canonical_schema keeps it
@@ -14115,14 +14650,29 @@ def _ident(name):
     simple identifier, else double-quoted with internal `"` escaped."""
     if _IDENT_RE.fullmatch(name):
         return name
-    return '"' + name.replace('"', '\\"') + '"'
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 def _sq(s):
-    """Single-quote a string for DBML, escaping internal `'` as `\\'`. Used
-    for everything EXCEPT the table Note's triple-quote path, which needs no
+    """Single-quote a string for DBML, escaping `\\` as `\\\\`, internal `'`
+    as `\\'` and newlines as `\\n` (reversed by _dbml_unescape). Used for
+    everything EXCEPT the table Note's triple-quote path, which needs no
     escaping at all (see _render_table_note)."""
-    return "'" + s.replace("'", "\\'") + "'"
+    return "'" + s.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n') + "'"
+
+
+def _dbml_type_token(ctype):
+    """A column type -> its DBML token: types with whitespace outside any
+    `(...)` (`int unsigned`) must be double-quoted per the DBML spec."""
+    depth = 0
+    for ch in ctype:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif ch.isspace() and depth == 0:
+            return '"' + ctype.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return ctype
 
 
 def _dbml_default(val):
@@ -14170,15 +14720,14 @@ def _column_attrs(c, is_sole_pk, unique_single_cols):
 def _render_dbml_column(c, sole_pk_name, unique_single_cols):
     """One canonical column -> its DBML line: `  <ident> <type>[ [attrs]]`.
     `type` prefers `sql_type` (raw DB type, fidelity) and falls back to the
-    coarse `type` shorthand — printed bare/unquoted even when it contains an
-    internal space (e.g. `int unsigned`), since DBML column types are bare
-    tokens, not string literals. Named _render_dbml_column (not
+    coarse `type` shorthand — double-quoted when it contains whitespace
+    outside `(...)` (e.g. `"int unsigned"`, per the DBML spec), else bare. Named _render_dbml_column (not
     _render_column) to avoid colliding with digest.py's own _render_column —
     both files are concatenated into one flat module by build_single_file.py,
     so a same-named function here would silently shadow digest.py's."""
     ctype = c.get('sql_type') or c.get('type', '')
     attrs = _column_attrs(c, c['name'] == sole_pk_name, unique_single_cols)
-    line = f"  {_ident(c['name'])} {ctype}"
+    line = f"  {_ident(c['name'])} {_dbml_type_token(ctype)}"
     if attrs:
         line += ' [' + ', '.join(attrs) + ']'
     return line
@@ -14230,7 +14779,7 @@ def _render_table_note(comment):
     "don't mangle a paragraph of free text" reason."""
     if not comment:
         return None
-    if '\n' in comment:
+    if '\n' in comment and "'''" not in comment:
         return f"  Note: '''{comment}'''"
     return f'  Note: {_sq(comment)}'
 
@@ -14266,29 +14815,40 @@ def _render_table(name, t):
 
 def _collect_refs(tables):
     """Every `Ref:` tuple `(source_table, foreign_key, target_table,
-    target_pk_column)` this schema resolves to, sorted by that same tuple for
-    deterministic output. See the module docstring for the full lossy-
-    contract reasoning; in short: only `belongs_to` + truthy `foreign_key`,
-    never `has_one`/`has_many`/`has_and_belongs_to_many`; a polymorphic
-    belongs_to is skipped silently; a target with no single-column PK is
-    skipped with a stderr warning. Dedups defensively on
-    (source_table, foreign_key, target_table), keeping only the first
-    occurrence, should a duplicate somehow occur."""
-    seen = set()
-    kept = []
+    target_pk_column, op)` this schema resolves to, sorted for deterministic
+    output; `op` is `>` (many-to-one, from a `belongs_to`) or `-` (one-to-one,
+    from a `has_one` whose FK column lives on the source table and not on the
+    target). See the module docstring for the full lossy-contract reasoning:
+    other `has_one`s (and has_many/habtm) are omitted, with ONE stderr warning
+    carrying their count; a polymorphic `belongs_to` is skipped silently; a
+    target with no single-column PK is skipped with a stderr warning. Dedups
+    defensively on (source_table, foreign_key, target_table); a one-to-one
+    wins over a many-to-one on the same key."""
+    kept = {}
+    omitted_has_one = 0
     for name in sorted(tables):
         t = tables[name]
         for a in t.get('associations', []):
-            if a.get('type') != 'belongs_to' or not a.get('foreign_key'):
+            typ = a.get('type')
+            if typ not in ('belongs_to', 'has_one'):
                 continue
             if a.get('polymorphic'):
                 continue  # synthetic tableless target — nothing real to reference
+            fk = a.get('foreign_key')
             target = a['target']
-            fk = a['foreign_key']
-            key = (name, fk, target)
-            if key in seen:
+            if typ == 'has_one':
+                src_cols = {c['name'] for c in t.get('columns', [])}
+                tgt_cols = {c['name'] for c in tables[target].get('columns', [])}
+                if not fk or fk not in src_cols or fk in tgt_cols:
+                    omitted_has_one += 1
+                    continue
+            elif not fk:
                 continue
-            seen.add(key)
+            key = (name, fk, target)
+            if key in kept:
+                if typ == 'has_one':
+                    kept[key] = (kept[key][0], '-')
+                continue
             target_table = tables[target]  # guaranteed present: canonical_schema
                                             # already pruned any dangling non-poly target
             target_primary = _composite_pk_columns(target_table.get('columns', []))
@@ -14296,9 +14856,12 @@ def _collect_refs(tables):
                 print(f'Warning: --emit-dbml: skipping Ref {name}.{fk} -> {target} '
                       '(target has no single-column primary key)', file=sys.stderr)
                 continue
-            kept.append((name, fk, target, target_primary[0]))
-    kept.sort()
-    return kept
+            kept[key] = (target_primary[0], '-' if typ == 'has_one' else '>')
+    if omitted_has_one:
+        print(f'Warning: --emit-dbml: {omitted_has_one} has_one association(s) not emitted '
+              '(foreign key is on the target table or not named; DBML Refs are written '
+              'from the FK-owning side only)', file=sys.stderr)
+    return sorted((n, fk, tg, pk, op) for (n, fk, tg), (pk, op) in kept.items())
 
 
 def render_dbml(schema):
@@ -14322,8 +14885,8 @@ def render_dbml(schema):
     refs = _collect_refs(tables)
     if refs:
         lines.append('')
-        for source, fk, target, target_pk in refs:
-            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} > {_ident(target)}.{_ident(target_pk)}')
+        for source, fk, target, target_pk, op in refs:
+            lines.append(f'Ref: {_ident(source)}.{_ident(fk)} {op} {_ident(target)}.{_ident(target_pk)}')
 
     return '\n'.join(lines) + '\n'
 
@@ -14472,7 +15035,6 @@ _DBML_REF_BODY_RE = re.compile(
     r'\s*(?P<sym><>|>|<|-)\s*'
     r'(?P<rt>"[^"]+"|[A-Za-z_][\w.]*)\.(?P<rc>\([^)]*\)|"[^"]+"|[A-Za-z_]\w*)$')
 _DBML_INDEXES_HEADER_RE = re.compile(r'^[Ii]ndexes\s*\{$')
-_DBML_DEFAULT_NUM_RE = re.compile(r'-?\d+(\.\d+)?')
 
 
 def _dbml_strip_line_comment(line):
@@ -14502,13 +15064,70 @@ def _dbml_strip_line_comment(line):
     return line
 
 
+def _dbml_unescape(s):
+    """Single-pass reverse of the emitter's escaping: `\\\\`, `\\'`, `\\"`
+    and `\\n`; any other backslash sequence is kept verbatim."""
+    def one(m):
+        c = m.group(1)
+        if c == 'n':
+            return '\n'
+        return c if c in '\\\'"' else m.group(0)
+    return re.sub(r'\\(.)', one, s, flags=re.S)
+
+
+def _dbml_split_settings(s):
+    """`s` -> `(head, attrs_or_None)`: split off a trailing `[...]` settings
+    group. Quote-aware (`'`, `"`, backtick; backslash escapes), scanning
+    left to right for the first `[` outside quotes whose matching `]` is the
+    last character. A `[]`/`[N]` attached directly to a type token
+    (`text[]`, `int[3]`) is an array suffix and part of the type, not
+    settings."""
+    s = s.rstrip()
+    if not s.endswith(']'):
+        return s, None
+    quote, i, n = None, 0, len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            if c == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in '\'"`':
+            quote = c
+        elif c == '[':
+            depth, j, q2 = 1, i + 1, None
+            while j < n and depth:
+                d = s[j]
+                if q2:
+                    if d == '\\' and j + 1 < n:
+                        j += 1
+                    elif d == q2:
+                        q2 = None
+                elif d in '\'"`':
+                    q2 = d
+                elif d == '[':
+                    depth += 1
+                elif d == ']':
+                    depth -= 1
+                j += 1
+            if depth == 0 and j == n:
+                inner = s[i + 1:n - 1]
+                attached = i > 0 and not s[i - 1].isspace()
+                if not (attached and re.fullmatch(r'\s*\d*\s*', inner)):
+                    return s[:i].rstrip(), inner
+        i += 1
+    return s, None
+
+
 def _dbml_ident(tok):
     """A column/index-column/Ref-side identifier token -> its bare string:
     double-quoted forms are unwrapped and unescaped, everything else is
     returned as-is (already bare)."""
     tok = tok.strip()
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1].replace('\\"', '"')
+        return _dbml_unescape(tok[1:-1])
     return tok
 
 
@@ -14523,7 +15142,7 @@ def _dbml_table_name(tok):
     have, since none of them are schema-qualified either)."""
     tok = tok.strip()
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1].replace('\\"', '"')
+        return _dbml_unescape(tok[1:-1])
     return tok.rsplit('.', 1)[-1]
 
 
@@ -14533,12 +15152,7 @@ def _dbml_strip_trailing_settings(s):
     `{` itself already sliced off by the caller) — used for Table/Ref/Enum/
     Project/TableGroup/Note headers alike, all of which allow an optional
     trailing settings bracket DBML doesn't require this parser to model."""
-    s = s.rstrip()
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx != -1:
-            return s[:idx].rstrip()
-    return s
+    return _dbml_split_settings(s)[0]
 
 
 def _dbml_parse_table_header(rest):
@@ -14614,7 +15228,7 @@ def _dbml_read_note_value(lines, i, rest):
             j += 1
         return '\n'.join(chunks), j - 1
     if len(rest) >= 2 and rest[0] == "'" and rest[-1] == "'":
-        return rest[1:-1].replace("\\'", "'"), i
+        return _dbml_unescape(rest[1:-1]), i
     return None, i
 
 
@@ -14645,14 +15259,28 @@ def _dbml_parse_default_literal(tok):
     if not tok or tok.lower() == 'null':
         return None
     if len(tok) >= 2 and tok[0] == "'" and tok[-1] == "'":
-        return tok[1:-1].replace("\\'", "'")
+        return _dbml_unescape(tok[1:-1])
     if len(tok) >= 2 and tok[0] == '`' and tok[-1] == '`':
         return tok[1:-1]
-    if _DBML_DEFAULT_NUM_RE.fullmatch(tok):
+    if _NUMERIC_DEFAULT_RE.fullmatch(tok):
         return tok
     if tok.lower() in ('true', 'false'):
         return tok.lower()
     return _DYNAMIC
+
+
+def _dbml_closing_quote(s):
+    """Index of the unescaped `"` closing the double-quoted token that starts
+    at `s[0]`, or -1."""
+    i, n = 1, len(s)
+    while i < n:
+        if s[i] == '\\':
+            i += 2
+            continue
+        if s[i] == '"':
+            return i
+        i += 1
+    return -1
 
 
 def _dbml_parse_column_line(line):
@@ -14660,21 +15288,15 @@ def _dbml_parse_column_line(line):
     line -> `(name, type_token, attrs_str_or_None)`, or `None` if it doesn't
     even have the shape `name type[ [attrs]]` — the caller then warns and
     skips the whole line rather than guessing further."""
-    s = line.strip()
-    attrs = None
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx == -1:
-            return None
-        attrs = s[idx + 1:-1]
-        s = s[:idx].strip()
+    s, attrs = _dbml_split_settings(line.strip())
+    s = s.strip()
     if not s:
         return None
     if s.startswith('"'):
-        end = s.find('"', 1)
+        end = _dbml_closing_quote(s)
         if end == -1:
             return None
-        name = s[1:end].replace('\\"', '"')
+        name = _dbml_unescape(s[1:end])
         rest = s[end + 1:].strip()
     else:
         m = re.match(r'^([A-Za-z_]\w*)\s+(.+)$', s)
@@ -14684,7 +15306,7 @@ def _dbml_parse_column_line(line):
     if not rest:
         return None
     if len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"':
-        type_tok = rest[1:-1].replace('\\"', '"')
+        type_tok = _dbml_unescape(rest[1:-1])
     else:
         type_tok = rest
     return name, type_tok, attrs
@@ -14728,7 +15350,7 @@ def _dbml_apply_column_attrs(col, attrs_str, table_name, line_no, warn, pending_
         elif low.startswith('note') and ':' in t:
             note_tok = t.split(':', 1)[1].strip()
             if len(note_tok) >= 2 and note_tok[0] == "'" and note_tok[-1] == "'":
-                col['comment'] = note_tok[1:-1].replace("\\'", "'")
+                col['comment'] = _dbml_unescape(note_tok[1:-1])
         elif low.startswith('ref') and ':' in t:
             m = re.match(r"^(?P<sym><>|>|<|-)\s*"
                         r'(?P<rt>"[^"]+"|[A-Za-z_][\w.]*)\.(?P<rc>"[^"]+"|[A-Za-z_]\w*)$',
@@ -14749,14 +15371,8 @@ def _dbml_parse_index_line(line):
     `None` if unparseable. Accepts both the composite `(a, b)` form and a
     bare single-column form (`col_name`), each with an optional trailing
     `[attrs]`."""
-    s = line.strip()
-    attrs = None
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx == -1:
-            return None
-        attrs = s[idx + 1:-1]
-        s = s[:idx].strip()
+    s, attrs = _dbml_split_settings(line.strip())
+    s = s.strip()
     if not s:
         return None
     if s.startswith('(') and s.endswith(')'):
@@ -14787,7 +15403,7 @@ def _dbml_index_attrs(attrs_str, line_no, warn, label):
         elif low.startswith('name') and ':' in t:
             val = t.split(':', 1)[1].strip()
             if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
-                name = val[1:-1].replace("\\'", "'")
+                name = _dbml_unescape(val[1:-1])
         elif low.startswith('type') or low.startswith('note'):
             pass
         else:
@@ -14995,10 +15611,7 @@ def dbml_provider(path, given=None):
                     inner = _dbml_strip_line_comment(lines[j]).strip()
                     if not inner:
                         continue
-                    if inner.endswith(']'):
-                        idx = inner.rfind('[')
-                        if idx != -1:
-                            inner = inner[:idx].strip()
+                    inner = _dbml_split_settings(inner)[0].strip()
                     parsed = _dbml_parse_ref_body(inner)
                     if parsed is None:
                         warn(j + 1, f'unparseable Ref entry {inner!r} — skipped')
@@ -15030,7 +15643,7 @@ def dbml_provider(path, given=None):
             continue
         m = _DBML_REF_LINE_RE.match(stripped)
         if m:
-            parsed = _dbml_parse_ref_body(m.group('body'))
+            parsed = _dbml_parse_ref_body(_dbml_split_settings(m.group('body'))[0])
             if parsed is None:
                 warn(i + 1, f'unparseable Ref statement {stripped!r} — skipped')
             else:
@@ -15144,7 +15757,7 @@ def dbml_provider(path, given=None):
 _MMD_COL_NAME_RE = re.compile(r'[A-Za-z0-9_]+')
 
 
-def _mmd_display_edges(tables):
+def _er_display_edges(tables):
     """Aggregate every table's one-directional `associations` into
     unordered-pair edge records: `{'source', 'target', 'assocs': [...]}`,
     one per distinct table pair, `assocs` holding every surviving
@@ -15180,7 +15793,7 @@ def _mmd_display_edges(tables):
     return [edges[key] for key in sorted(edges)]
 
 
-def _mmd_edge_card(edge):
+def _er_edge_card(edge):
     """One edge's cardinality: `{'kind': 'nn'}`, `{'kind': '11'}`, or
     `{'kind': '1n', 'many': <table name>}`. See the module docstring's
     CARDINALITY section for the full rule; ported 1:1 from viewer.html's
@@ -15207,7 +15820,7 @@ def _mmd_relationship_line(edge):
     `||--o{` with the endpoints swapped, if needed, so the many side always
     ends up on the right (Mermaid erDiagram reads left-to-right as
     one-to-many)."""
-    card = _mmd_edge_card(edge)
+    card = _er_edge_card(edge)
     a, b = edge['source'], edge['target']
     if card['kind'] == 'nn':
         rel = '}o--o{'
@@ -15248,7 +15861,7 @@ def render_mermaid(schema):
     render_dbml also does, since `tables` is a plain name-keyed dict)."""
     tables = schema.get('tables', {})
     names = sorted(tables)
-    edges = _mmd_display_edges(tables)
+    edges = _er_display_edges(tables)
 
     lines = ['erDiagram']
     for edge in edges:
@@ -15672,69 +16285,38 @@ _PUML_IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 _PUML_NONWORD_RE = re.compile(r'[^A-Za-z0-9_]')
 
 
-def _puml_alias(name):
-    """A table name -> its PlantUML identifier: itself when it already
-    matches `^[A-Za-z_][A-Za-z0-9_]*$`, else every non-`[A-Za-z0-9_]`
-    character replaced with `_`."""
-    if _PUML_IDENT_RE.fullmatch(name):
-        return name
-    return _PUML_NONWORD_RE.sub('_', name)
+def _puml_alias_map(names):
+    """`{table name: unique PlantUML identifier}`. A name that already
+    matches `^[A-Za-z_][A-Za-z0-9_]*$` is its own alias; every other name
+    gets its non-`[A-Za-z0-9_]` characters replaced with `_`, then (in
+    sorted order, so output is deterministic) is suffixed `_2`, `_3`, ... on
+    collision. An all-underscore result (e.g. a CJK-only name) becomes
+    `t_<n>`, n being the 1-based position in sorted order."""
+    ordered = sorted(names)
+    aliases = {n: n for n in ordered if _PUML_IDENT_RE.fullmatch(n)}
+    used = set(aliases.values())
+    for pos, name in enumerate(ordered, 1):
+        if name in aliases:
+            continue
+        base = _PUML_NONWORD_RE.sub('_', name)
+        if not base.strip('_'):
+            base = f't_{pos}'
+        alias, k = base, 2
+        while alias in used:
+            alias = f'{base}_{k}'
+            k += 1
+        used.add(alias)
+        aliases[name] = alias
+    return aliases
 
 
-def _puml_display_edges(tables):
-    """Identical rule to mermaid.py's _mmd_display_edges — see that
-    module's EDGE AGGREGATION docstring section for the full writeup.
-    Duplicated (not imported) per this module's self-containment
-    convention."""
-    tset = set(tables)
-    edges = {}
-    for name in sorted(tables):
-        for a in tables[name].get('associations', []):
-            if a.get('polymorphic'):
-                continue
-            target = a.get('target')
-            if target not in tset:
-                continue
-            through = a.get('through')
-            if through and through in tset:
-                continue
-            if a.get('type') == 'has_and_belongs_to_many':
-                join_name = '_'.join(sorted([name, target]))
-                if join_name in tset:
-                    continue
-            key = tuple(sorted([name, target]))
-            if key not in edges:
-                edges[key] = {'source': name, 'target': target, 'assocs': []}
-            edges[key]['assocs'].append({'from': name, **a})
-    return [edges[key] for key in sorted(edges)]
-
-
-def _puml_edge_card(edge):
-    """Identical rule to mermaid.py's _mmd_edge_card — see that module's
-    CARDINALITY docstring section for the full writeup."""
-    direct = [a for a in edge['assocs']
-             if not a.get('through') and a['type'] != 'has_and_belongs_to_many']
-    if not direct:
-        return {'kind': 'nn'}
-    hm = next((a for a in direct if a['type'] == 'has_many'), None)
-    if hm:
-        many = edge['target'] if hm['from'] == edge['source'] else edge['source']
-        return {'kind': '1n', 'many': many}
-    if any(a['type'] == 'has_one' for a in direct):
-        return {'kind': '11'}
-    bt = next((a for a in direct if a['type'] == 'belongs_to'), None)
-    if bt:
-        return {'kind': '1n', 'many': bt['from']}
-    return {'kind': '1n', 'many': edge['target']}
-
-
-def _puml_relationship_line(edge):
+def _puml_relationship_line(edge, aliases):
     """One edge -> its PlantUML relationship line (no leading/trailing
     newline), referencing each side by its alias. Same crow's-foot tokens
     and many-side-on-the-right swap rule as mermaid.py's
     _mmd_relationship_line, but the label (when present) is unquoted and
     the `:` segment is omitted entirely when there's no label."""
-    card = _puml_edge_card(edge)
+    card = _er_edge_card(edge)
     a, b = edge['source'], edge['target']
     if card['kind'] == 'nn':
         rel = '}o--o{'
@@ -15745,21 +16327,20 @@ def _puml_relationship_line(edge):
         if card['many'] == a:
             a, b = b, a
     label = (edge['assocs'][0].get('name') or '').replace('"', "'")
-    alias_a, alias_b = _puml_alias(a), _puml_alias(b)
+    alias_a, alias_b = aliases[a], aliases[b]
     if label:
         return f'{alias_a} {rel} {alias_b} : {label}'
     return f'{alias_a} {rel} {alias_b}'
 
 
-def _puml_render_entity_block(name, t):
+def _puml_render_entity_block(name, t, alias):
     """One table -> its `entity ... {{ ... }}` block, as a list of lines
     (the trailing blank-line separator is included, matching the viewer's
     own one-blank-line-per-entity spacing)."""
-    alias = _puml_alias(name)
     comment = t.get('comment')
     needs_alias = bool(comment) or alias != name
     if needs_alias:
-        suffix = f'（{comment}）'.replace('"', "'") if comment else ''
+        suffix = f'（{_oneline(comment)}）'.replace('"', "'") if comment else ''
         display = name.replace('"', "'") + suffix
         lines = [f'entity "{display}" as {alias} {{']
     else:
@@ -15797,13 +16378,14 @@ def render_plantuml(schema):
     `tables` is a plain name-keyed dict)."""
     tables = schema.get('tables', {})
     names = sorted(tables)
-    edges = _puml_display_edges(tables)
+    edges = _er_display_edges(tables)
+    aliases = _puml_alias_map(names)
 
     lines = ['@startuml', 'hide circle', 'skinparam linetype ortho', '']
     for name in names:
-        lines.extend(_puml_render_entity_block(name, tables[name]))
+        lines.extend(_puml_render_entity_block(name, tables[name], aliases[name]))
     for edge in edges:
-        lines.append(_puml_relationship_line(edge))
+        lines.append(_puml_relationship_line(edge, aliases))
     lines.append('@enduml')
 
     return '\n'.join(lines) + '\n'
@@ -16107,7 +16689,7 @@ def _run_pipeline(args):
     # db+framework base first (§6.4②: a drop must target a real lower-layer
     # item), then the layer is merged so its additions are visible to relations.
     if config_tables:
-        base = merge_ir(layers)
+        base = merge_ir(layers, quiet=True)
         validate_config_drops(config_tables, base, cfg_label)
         layers = layers + [config_provider(config, location=cfg_location)]
         print(f'Applied config schema ({len(config_tables)} table entr'
@@ -16118,7 +16700,7 @@ def _run_pipeline(args):
     # (1:1) in — the merged base INCLUDING config.tables, so a relation may
     # reference a config-added table/column.
     if relations:
-        base2 = merge_ir(layers)
+        base2 = merge_ir(layers, quiet=True)
         layers = layers + [relations_to_config_layer(relations, base2)]
         print(f'Applied {len(relations)} manual relation(s) from config', file=sys.stderr)
 
@@ -16168,6 +16750,8 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        for ix in t.get('indexes', []):
+            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')
@@ -16191,6 +16775,49 @@ def _write_text_lf(path, text):
     path.write_text(text, encoding='utf-8', newline='')."""
     with path.open('w', encoding='utf-8', newline='') as f:
         f.write(text)
+
+def _emit_config_text(tables, notes, groups, title, dest):
+    # Extension dispatch + PyYAML availability are _emit_config_format's job —
+    # _run_pipeline already called it fail-fast before any DB work, so this
+    # only gets the dispatch result back, it never re-decides anything.
+    doc = config_document(tables, notes, groups, title=title)
+    return config_yaml_text(doc) if _emit_config_format(dest) == 'yaml' else config_json_text(doc)
+
+
+# The --emit-* family: (flag, argparse attribute, builder). Every builder reads
+# the provenance-preserving IR, so all of them run BEFORE serialize_for_viewer
+# in _finish; each writes to a file or, for '-', to stdout. This one table
+# drives the --diff exclusivity check, the --no-html guard, the output-path
+# collision guard, the single-stdout guard and the write loop.
+_EMIT_OUTPUTS = (
+    ('--emit-json', 'emit_json',
+     lambda t, n, g, title, a: emit_json_document(t, n, g)),
+    ('--emit-config', 'emit_config',
+     lambda t, n, g, title, a: _emit_config_text(t, n, g, title, a.emit_config)),
+    ('--emit-digest', 'emit_digest',
+     lambda t, n, g, title, a: emit_digest_document(
+         t, n, g, title=title, verbose=getattr(a, 'digest_verbose', False))),
+    ('--emit-dbml', 'emit_dbml',
+     lambda t, n, g, title, a: emit_dbml_document(t, n, g)),
+    ('--emit-mermaid', 'emit_mermaid',
+     lambda t, n, g, title, a: emit_mermaid_document(t, n, g)),
+    ('--emit-plantuml', 'emit_plantuml',
+     lambda t, n, g, title, a: emit_plantuml_document(t, n, g)),
+)
+
+
+def _render_html(max_rows, title, data_json):
+    """Fill the viewer template's placeholders in ONE pass, so text substituted
+    for one placeholder is never re-scanned for another: a title or a
+    comment that happens to contain "__DATA_JSON__" stays literal. The title is
+    HTML-escaped (it lands in <title> and <h1>; it comes from config `title:`,
+    the database name or a directory name); data_json is already script-safe."""
+    values = {'MAX_ROWS': str(max_rows),
+              'TITLE': _html_escape(f'{title} — ERD', quote=False),
+              'DATA_JSON': data_json}
+    return re.sub(r'__(MAX_ROWS|TITLE|DATA_JSON)__', lambda m: values[m.group(1)],
+                  HTML_TEMPLATE)
+
 
 def _finish(tables, args, title_name, notes=None, notes_label='config',
             groups=None, groups_label='config'):
@@ -16246,10 +16873,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     if args.only:
         pats = patterns(args.only)
-        tables = {k: v for k, v in tables.items() if any(fnmatch(k, p) for p in pats)}
+        tables = {k: v for k, v in tables.items() if any(fnmatchcase(k, p) for p in pats)}
     if args.exclude:
         pats = patterns(args.exclude)
-        tables = {k: v for k, v in tables.items() if not any(fnmatch(k, p) for p in pats)}
+        tables = {k: v for k, v in tables.items() if not any(fnmatchcase(k, p) for p in pats)}
     if args.only or args.exclude:
         if not tables:
             sys.exit('Error: no tables left after --only/--exclude filtering')
@@ -16296,14 +16923,9 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     # and exits here. See diff.py's module docstring for the fixed
     # left=this-run/right=snapshot direction and the level1 identity rules.
     if getattr(args, 'diff', None) is not None:
-        for _flag, _val in (('--emit-json', getattr(args, 'emit_json', None)),
-                            ('--emit-config', getattr(args, 'emit_config', None)),
-                            ('--emit-digest', getattr(args, 'emit_digest', None)),
-                            ('--emit-dbml', getattr(args, 'emit_dbml', None)),
-                            ('--emit-mermaid', getattr(args, 'emit_mermaid', None)),
-                            ('--emit-plantuml', getattr(args, 'emit_plantuml', None)),
-                            ('--excel', getattr(args, 'excel', None))):
-            if _val:
+        for _flag, _attr in ([(f, a) for f, a, _ in _EMIT_OUTPUTS]
+                             + [('--excel', 'excel')]):
+            if getattr(args, _attr, None):
                 _diff_fail(f'--diff cannot be combined with {_flag} '
                           '(diff is a comparison mode — it never generates output)')
         diff_path = args.diff
@@ -16349,9 +16971,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     # Guard: --no-html must be accompanied by at least one other output format.
     no_html = getattr(args, 'no_html', False)
-    if no_html and not any(getattr(args, flag, None) is not None for flag in (
-            'emit_json', 'emit_config', 'emit_digest', 'emit_dbml',
-            'emit_mermaid', 'emit_plantuml', 'excel')):
+    if no_html and not any(getattr(args, attr, None) is not None for attr in (
+            [a for _, a, _ in _EMIT_OUTPUTS] + ['excel'])):
         sys.exit('Error: --no-html specified but no other output format was requested '
                  '(use at least one of --emit-* or --excel)')
 
@@ -16359,15 +16980,16 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     # write silently clobbers the first — `-o x.json --emit-json x.json` would
     # overwrite the HTML with the JSON, and `--emit-json y.xlsx --excel y.xlsx`
     # would overwrite the JSON with the workbook. stdout ('-') never collides.
+    # Several outputs sent to stdout ('-') would be concatenated into one
+    # stream that no consumer can parse, so at most one may use it.
+    _to_stdout = [f for f, a, _ in _EMIT_OUTPUTS if getattr(args, a, None) == '-']
+    if len(_to_stdout) > 1:
+        sys.exit(f'Error: {" and ".join(_to_stdout)} all write to stdout (-); '
+                 'at most one output can use stdout')
     _seen_out = {}
-    for _flag, _val in (('-o/--output', None if no_html else getattr(args, 'output', None)),
-                        ('--emit-json', getattr(args, 'emit_json', None)),
-                        ('--emit-config', getattr(args, 'emit_config', None)),
-                        ('--emit-digest', getattr(args, 'emit_digest', None)),
-                        ('--emit-dbml', getattr(args, 'emit_dbml', None)),
-                        ('--emit-mermaid', getattr(args, 'emit_mermaid', None)),
-                        ('--emit-plantuml', getattr(args, 'emit_plantuml', None)),
-                        ('--excel', getattr(args, 'excel', None))):
+    for _flag, _val in ([('-o/--output', None if no_html else getattr(args, 'output', None))]
+                        + [(f, getattr(args, a, None)) for f, a, _ in _EMIT_OUTPUTS]
+                        + [('--excel', getattr(args, 'excel', None))]):
         if not _val or _val == '-':
             continue
         _rp = Path(_val).resolve()
@@ -16376,60 +16998,14 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
                      'use distinct output paths')
         _seen_out[_rp] = _flag
 
-    # --emit-json (backlog #0): built HERE, before the §9.3 serialize boundary
-    # below replaces `tables`' structured provenance/sources with the legacy
-    # boolean flags — canonical_schema wants the provenance-preserving shape,
-    # already narrowed by --only/--exclude (same `tables` the HTML/Excel
-    # outputs below are about to consume). Non-destructive: emit_json_document
-    # deep-copies internally, so this never affects the HTML/Excel below.
-    emit_json_doc = (emit_json_document(tables, notes_data, groups_data)
-                     if getattr(args, 'emit_json', None) is not None else None)
-
-    # --emit-config (backlog #1): same provenance-preserving-IR timing as
-    # --emit-json above (built before serialize_for_viewer). Extension
-    # dispatch + PyYAML-availability (Sol relaxation #6) is delegated to
-    # _emit_config_format — the SAME helper _run_pipeline already called
-    # fail-fast, before the DB layer was even built, so a bad extension or
-    # missing PyYAML never reaches this far; this call is just getting the
-    # dispatch result back, not re-deciding anything.
-    emit_config_val = getattr(args, 'emit_config', None)
-    emit_config_fmt = _emit_config_format(emit_config_val) if emit_config_val is not None else None
-    emit_config_text = None
-    if emit_config_val is not None:
-        emit_config_doc = config_document(tables, notes_data, groups_data, title=title_name)
-        emit_config_text = (config_yaml_text(emit_config_doc) if emit_config_fmt == 'yaml'
-                            else config_json_text(emit_config_doc))
-
-    # --emit-digest (backlog #3): same provenance-preserving-IR timing as
-    # --emit-json/--emit-config above (built before serialize_for_viewer) —
-    # render_digest reads notes/associations straight off canonical_schema,
-    # same as the other two emitters.
-    emit_digest_val = getattr(args, 'emit_digest', None)
-    emit_digest_text = (emit_digest_document(tables, notes_data, groups_data, title=title_name,
-                                             verbose=getattr(args, 'digest_verbose', False))
-                        if emit_digest_val is not None else None)
-
-    # --emit-dbml (backlog #5): same provenance-preserving-IR timing as the
-    # other three emit-family builders above (built before serialize_for_viewer)
-    # — render_dbml reads columns/indexes/associations straight off
-    # canonical_schema, same as --emit-json/--emit-config/--emit-digest.
-    emit_dbml_val = getattr(args, 'emit_dbml', None)
-    emit_dbml_text = (emit_dbml_document(tables, notes_data, groups_data)
-                      if emit_dbml_val is not None else None)
-
-    # --emit-mermaid: same provenance-preserving-IR timing as the other
-    # emit-family builders above (built before serialize_for_viewer) —
-    # render_mermaid reads columns/associations straight off
-    # canonical_schema, same as --emit-json/--emit-config/--emit-digest/
-    # --emit-dbml.
-    emit_mermaid_val = getattr(args, 'emit_mermaid', None)
-    emit_mermaid_text = (emit_mermaid_document(tables, notes_data, groups_data)
-                         if emit_mermaid_val is not None else None)
-
-    # --emit-plantuml: same timing/reasoning as --emit-mermaid above.
-    emit_plantuml_val = getattr(args, 'emit_plantuml', None)
-    emit_plantuml_text = (emit_plantuml_document(tables, notes_data, groups_data)
-                          if emit_plantuml_val is not None else None)
+    # --emit-* (see _EMIT_OUTPUTS): built HERE, before the §9.3 serialize
+    # boundary below replaces `tables`' structured provenance/sources with the
+    # legacy boolean flags — the emitters want the provenance-preserving shape,
+    # already narrowed by --only/--exclude (the same `tables` the HTML/Excel
+    # outputs below consume). The builders never mutate their input.
+    emitted = [(flag, getattr(args, attr), build(tables, notes_data, groups_data, title_name, args))
+               for flag, attr, build in _EMIT_OUTPUTS
+               if getattr(args, attr, None) is not None]
 
     # §9.3 serialize boundary: convert the internal provenance/sources IR to
     # today's legacy-flag shape (a no-op pass-through for the already-legacy demo
@@ -16438,22 +17014,20 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     tables = serialize_for_viewer(tables)
 
     if not no_html:
-        # Substitute the other placeholders BEFORE inserting DATA_JSON, and
-        # escape `</` in the JSON — otherwise a table/column comment containing
-        # a literal "__TITLE__"/"__MAX_ROWS__" would get rewritten by the later
-        # .replace() calls, and one containing "</script>" would prematurely
-        # close the script tag and blank the whole page. Both are realistic:
-        # comments are free-text and come straight from the database.
+        # Escape `<` and `>` as \u003c/\u003e (still valid JSON, same rule as the
+        # viewer's safeJsonForScript): a comment containing "</script>" or
+        # "<!--<script" could otherwise end or hijack the script block
+        # (comments are free text straight from the database).
+        # _render_html fills the placeholders in one pass, so a comment
+        # containing "__TITLE__" is never rewritten either.
         payload = {'tables': tables}
         if notes_data:  # omit the key entirely when empty/None — demo byte-equality (§10.1)
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
-        data_json = json.dumps(payload, ensure_ascii=False).replace('</', '<\\/')
-        html = (HTML_TEMPLATE
-                .replace('__MAX_ROWS__', str(args.max_rows))
-                .replace('__TITLE__', f'{title_name} — ERD')
-                .replace('__DATA_JSON__', data_json))
+        data_json = (json.dumps(payload, ensure_ascii=False)
+                     .replace('<', '\\u003c').replace('>', '\\u003e'))
+        html = _render_html(args.max_rows, title_name, data_json)
 
         out_path = getattr(args, 'output', 'erd.html')
         out = Path(out_path)
@@ -16461,47 +17035,12 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         _write_text_lf(out, html)
         print(f'Generated: {out} ({out.stat().st_size // 1024} KB)', file=sys.stderr)
 
-    if emit_json_doc is not None:
-        if args.emit_json == '-':
-            sys.stdout.write(emit_json_doc)
+    for _flag, dest, text in emitted:
+        if dest == '-':
+            sys.stdout.write(text)
         else:
-            _write_text_lf(Path(args.emit_json), emit_json_doc)
-            print(f'Generated: {args.emit_json}', file=sys.stderr)
-
-    if emit_config_text is not None:
-        if emit_config_val == '-':
-            sys.stdout.write(emit_config_text)
-        else:
-            _write_text_lf(Path(emit_config_val), emit_config_text)
-            print(f'Generated: {emit_config_val}', file=sys.stderr)
-
-    if emit_digest_text is not None:
-        if emit_digest_val == '-':
-            sys.stdout.write(emit_digest_text)
-        else:
-            _write_text_lf(Path(emit_digest_val), emit_digest_text)
-            print(f'Generated: {emit_digest_val}', file=sys.stderr)
-
-    if emit_dbml_text is not None:
-        if emit_dbml_val == '-':
-            sys.stdout.write(emit_dbml_text)
-        else:
-            _write_text_lf(Path(emit_dbml_val), emit_dbml_text)
-            print(f'Generated: {emit_dbml_val}', file=sys.stderr)
-
-    if emit_mermaid_text is not None:
-        if emit_mermaid_val == '-':
-            sys.stdout.write(emit_mermaid_text)
-        else:
-            _write_text_lf(Path(emit_mermaid_val), emit_mermaid_text)
-            print(f'Generated: {emit_mermaid_val}', file=sys.stderr)
-
-    if emit_plantuml_text is not None:
-        if emit_plantuml_val == '-':
-            sys.stdout.write(emit_plantuml_text)
-        else:
-            _write_text_lf(Path(emit_plantuml_val), emit_plantuml_text)
-            print(f'Generated: {emit_plantuml_val}', file=sys.stderr)
+            _write_text_lf(Path(dest), text)
+            print(f'Generated: {dest}', file=sys.stderr)
 
     if getattr(args, 'excel', None):
         write_excel(tables, Path(args.excel), title_name,

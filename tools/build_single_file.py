@@ -20,6 +20,7 @@ Usage:
     python3 tools/build_single_file.py           # (re)generate erd.py
     python3 tools/build_single_file.py --check    # verify erd.py is up to date (CI)
 """
+import ast
 import sys
 from pathlib import Path
 
@@ -77,8 +78,32 @@ def expand_module(entry):
 SENTINEL = 'HTML_TEMPLATE = r"""__ERDSCOPE_VIEWER_TEMPLATE__"""'
 
 
+def check_fragments(fragments):
+    """Guard the two ways a flat amalgamation fails silently.
+
+    * A fragment that doesn't end in a newline would be glued onto the first
+      line of the next one (and if it ends in a comment, that line vanishes).
+    * Every fragment shares ONE namespace, so a top-level ``def``/``class``
+      name defined in two fragments makes the later one silently replace the
+      earlier for every caller — fixing one copy would then do nothing."""
+    seen = {}
+    for path in fragments:
+        text = path.read_text(encoding='utf-8')
+        rel = path.relative_to(SRC)
+        if text and not text.endswith('\n'):
+            sys.exit(f'build error: {rel} does not end with a newline')
+        for node in ast.parse(text, filename=str(rel)).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name in seen:
+                    sys.exit(f'build error: top-level {node.name!r} is defined in both '
+                             f'{seen[node.name]} and {rel}:{node.lineno} — the fragments '
+                             'share one namespace, so the later one would silently win')
+                seen[node.name] = f'{rel}:{node.lineno}'
+
+
 def build():
     fragments = [path for m in MODULES for path in expand_module(m)]
+    check_fragments(fragments)
     python = ''.join(p.read_text(encoding='utf-8') for p in fragments)
     viewer = (SRC / 'viewer.html').read_text(encoding='utf-8')
     if python.count(SENTINEL) != 1:

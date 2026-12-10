@@ -7,12 +7,67 @@ PRISMA_TYPES = {
     'Float': 'float', 'Decimal': 'decimal', 'Bytes': 'binary',
 }
 
+def _prisma_strip_comments(text):
+    """Cut every `//` comment that is outside a double-quoted string, so
+    `@default("https://x") @unique` keeps its @unique."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"' or c == '\n':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+        elif text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def _prisma_model_blocks(text):
+    """{model name: body} using brace-depth matching that ignores braces inside
+    double-quoted strings (`@default("{}")`)."""
+    blocks, pos = {}, 0
+    head = re.compile(r'\bmodel\s+(\w+)\s*\{')
+    while True:
+        m = head.search(text, pos)
+        if not m:
+            return blocks
+        depth, i, n, in_str = 1, m.end(), len(text), False
+        while i < n and depth:
+            c = text[i]
+            if in_str:
+                if c == '\\':
+                    i += 1
+                elif c == '"' or c == '\n':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+            i += 1
+        blocks[m.group(1)] = text[m.end():i - 1 if depth == 0 else i]
+        pos = i
+
+
 def parse_prisma(schema_path):
     text = schema_path.read_text(encoding='utf-8', errors='replace')
-    text = re.sub(r'//[^\n]*', '', text)  # strip comments
+    text = _prisma_strip_comments(text)
 
-    blocks = {m.group(1): m.group(2)
-              for m in re.finditer(r'model\s+(\w+)\s*\{([^}]*)\}', text)}
+    blocks = _prisma_model_blocks(text)
     enums = set(re.findall(r'enum\s+(\w+)\s*\{', text))
 
     def table_of(model):
@@ -114,6 +169,15 @@ def parse_prisma(schema_path):
                 continue
             target = table_of(ftype)
             fields = re.search(r'fields:\s*\[\s*(\w+)', rest)
+            if fields:
+                all_fields = re.search(r'fields:\s*\[([^\]]*)\]', rest)
+                names = [f.strip() for f in all_fields.group(1).split(',') if f.strip()] \
+                    if all_fields else []
+                if len(names) > 1:
+                    print(f"Warning: prisma model {model!r} relation {fname!r} has a composite "
+                          f"foreign key ({', '.join(names)}); only the first column "
+                          f"({names[0]}) is shown; composite FKs are not yet supported",
+                          file=sys.stderr)
             if is_list:
                 # the SAME relation has a list field on the other side too ->
                 # implicit many-to-many (see paired_list_field for why the

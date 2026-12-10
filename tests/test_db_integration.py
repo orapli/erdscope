@@ -81,7 +81,7 @@ def _run_erd(url, out, extra_args=(), cli_fallback=False):
 
 def _load_data(html_path):
     html = Path(html_path).read_text(encoding='utf-8')
-    m = re.search(r'^const DATA = (.+);$', html, re.MULTILINE)
+    m = re.search(r'(?s)id="erd-data">(.*?)</script>', html, re.MULTILINE)
     assert m, 'const DATA = ...; not found in generated HTML'
     return json.loads(m.group(1))
 

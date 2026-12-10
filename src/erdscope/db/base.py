@@ -178,6 +178,22 @@ def _unescape_mysql_field(s):
 def _unescape_copy_field(s):
     return _unescape_tsv_field(s, _COPY_TSV_ESCAPES)
 
+def _url_unquote(s):
+    """Percent-decode a URL component (user / password / database name) —
+    urlparse leaves `p%40ss` encoded, but the server wants `p@ss`."""
+    from urllib.parse import unquote
+    return unquote(s) if s else s
+
+def _cli_lines(stdout):
+    """Records of a client CLI's stdout: bytes decoded as UTF-8 and split on
+    newline ONLY (str.splitlines also breaks on \x1c-\x1e, \x85, U+2028/2029
+    and \f, all of which can legitimately occur inside a free-text comment)."""
+    text = stdout.decode('utf-8', errors='replace') if isinstance(stdout, bytes) else stdout
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    return [ln[:-1] if ln.endswith('\r') else ln for ln in lines]
+
 def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     """Build the IR from information_schema rows (pure; unit-testable).
 
@@ -185,7 +201,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
-    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME)
+    index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
+                 [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
+                 partial (`WHERE ...`) index; it is kept as the private
+                 `_partial` marker (never output) and excluded from 1:1 detection
     """
     tables = {}
     for tname, tcomment in table_rows:
@@ -206,19 +225,43 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['extra'] = extra
         if comment:
             c['comment'] = comment
-        if key == 'PRI' and t['primary_key'] is None:
-            t['primary_key'] = col
+        if key == 'PRI':
+            # contract: str for a single-column PK, an ordered list for a
+            # composite one (column order — COLUMN_KEY carries no key position)
+            pk = t['primary_key']
+            if pk is None:
+                t['primary_key'] = col
+            elif isinstance(pk, str):
+                t['primary_key'] = [pk, col]
+            else:
+                pk.append(col)
         t['columns'].append(c)
     idx = {}
-    for tname, iname, non_unique, seq, col in index_rows:
+    for row in index_rows:
+        tname, iname, non_unique, seq, col = row[:5]
+        partial = len(row) > 5 and str(row[5]) in ('1', 'True', 't', 'true')
         if tname not in tables:
             continue
         key = (tname, iname)
         e = idx.setdefault(key, {'name': iname, 'columns': [],
                                  'unique': str(non_unique) in ('0', 'False')})
+        if partial and e['unique']:
+            # a partial unique index is unique only over the rows its predicate
+            # selects, so it must not make an FK look 1:1. Private marker:
+            # serialize_for_viewer strips it, every other output whitelists keys.
+            e['_partial'] = True
+        if not col:
+            # functional/expression index component (MySQL 8 reports
+            # COLUMN_NAME NULL): no column to show. The index no longer covers
+            # exactly its listed columns, so it can't count as unique for 1:1
+            # detection.
+            e['unique'] = False
+            continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):
         e['columns'] = [c for _, c in sorted(e['columns'])]
+        if not e['columns']:
+            continue
         tables[tname]['indexes'].append(e)
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can
@@ -238,4 +281,5 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 def _unique_single_col(table, col):
     """True if `col` is, by itself, the entire column list of some unique
     index on `table` — the DB-level signal for "this FK is really 1:1"."""
-    return any(ix['unique'] and ix['columns'] == [col] for ix in table['indexes'])
+    return any(ix['unique'] and not ix.get('_partial') and ix['columns'] == [col]
+               for ix in table['indexes'])

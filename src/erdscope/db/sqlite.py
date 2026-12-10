@@ -58,17 +58,26 @@ def parse_sqlite(url):
                 col_rows.append((tname, cname, base, ctype or '',
                                  'NO' if (notnull or pk) else 'YES',
                                  'PRI' if pk else '', default, extra, ''))
+            composite = {}
             for row in cur.execute(f'PRAGMA foreign_key_list("{q}")'):
                 # (id, seq, referenced_table, from_col, to_col, on_update, ...)
                 fk_rows.append((tname, row[3], row[2]))
+                composite.setdefault(row[0], []).append(row[3])
+            for cols_ in composite.values():
+                if len(cols_) > 1:  # same id, seq > 0: one multi-column FK
+                    print(f"Warning: table {tname!r} has a composite foreign key "
+                          f"({', '.join(cols_)}); it is shown as one edge per column; "
+                          f"composite FKs are not yet supported", file=sys.stderr)
             for irow in cur.execute(f'PRAGMA index_list("{q}")'):
                 iname, unique = irow[1], irow[2]
+                partial = len(irow) > 4 and bool(irow[4])  # `partial` column (SQLite >= 3.8.9)
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
                     if colname is None:
                         continue  # expression index component — no column name
-                    index_rows.append((tname, iname, 0 if unique else 1, seqno, colname))
+                    index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
+                                       1 if partial else 0))
     finally:
         conn.close()
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
