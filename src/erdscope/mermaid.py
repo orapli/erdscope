@@ -97,7 +97,7 @@
 _MMD_COL_NAME_RE = re.compile(r'[A-Za-z0-9_]+')
 
 
-def _mmd_display_edges(tables):
+def _er_display_edges(tables):
     """Aggregate every table's one-directional `associations` into
     unordered-pair edge records: `{'source', 'target', 'assocs': [...]}`,
     one per distinct table pair, `assocs` holding every surviving
@@ -133,7 +133,7 @@ def _mmd_display_edges(tables):
     return [edges[key] for key in sorted(edges)]
 
 
-def _mmd_edge_card(edge):
+def _er_edge_card(edge):
     """One edge's cardinality: `{'kind': 'nn'}`, `{'kind': '11'}`, or
     `{'kind': '1n', 'many': <table name>}`. See the module docstring's
     CARDINALITY section for the full rule; ported 1:1 from viewer.html's
@@ -160,7 +160,7 @@ def _mmd_relationship_line(edge):
     `||--o{` with the endpoints swapped, if needed, so the many side always
     ends up on the right (Mermaid erDiagram reads left-to-right as
     one-to-many)."""
-    card = _mmd_edge_card(edge)
+    card = _er_edge_card(edge)
     a, b = edge['source'], edge['target']
     if card['kind'] == 'nn':
         rel = '}o--o{'
@@ -201,7 +201,7 @@ def render_mermaid(schema):
     render_dbml also does, since `tables` is a plain name-keyed dict)."""
     tables = schema.get('tables', {})
     names = sorted(tables)
-    edges = _mmd_display_edges(tables)
+    edges = _er_display_edges(tables)
 
     lines = ['erDiagram']
     for edge in edges:

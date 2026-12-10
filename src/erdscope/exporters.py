@@ -1,5 +1,9 @@
+_XML_BAD_CHARS_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
+
+
 def _xml(s):
-    return (str(s).replace('&', '&amp;').replace('<', '&lt;')
+    s = _XML_BAD_CHARS_RE.sub('', str(s))
+    return (s.replace('&', '&amp;').replace('<', '&lt;')
             .replace('>', '&gt;').replace('"', '&quot;'))
 
 def _sheet_xml(rows, widths=None, links=None):
@@ -222,6 +226,10 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
 
     # ── overview sheet ──
     used.add('tables')
+    if notes:
+        used.add('notes')   # reserve the fixed Notes/Groups sheet names so a
+    if groups:
+        used.add('groups')  # table named `notes`/`groups` gets a ~2 suffix
     names = sorted(tables)
     sheet_of = {n: _sheet_name(n, used) for n in names}
     # table -> its group's display label (title if set, else the group id).
@@ -275,8 +283,8 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
                      [('Name', S_HEADER), ('Columns', S_HEADER), ('Unique', S_HEADER)]]
             for i, ix in enumerate(t['indexes']):
                 s = alt(i)
-                rows.append([(ix['name'], s), (', '.join(ix['columns']), s),
-                             ('UNIQUE' if ix['unique'] else '', s)])
+                rows.append([(ix.get('name') or '', s), (', '.join(ix.get('columns') or []), s),
+                             ('UNIQUE' if ix.get('unique') else '', s)])
         if t['associations']:
             rows += [[], [('Associations', S_SECTION)],
                      [('Type', S_HEADER), ('Name', S_HEADER), ('Target', S_HEADER), ('Via', S_HEADER)]]
