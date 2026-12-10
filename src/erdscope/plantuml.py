@@ -79,69 +79,38 @@ _PUML_IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 _PUML_NONWORD_RE = re.compile(r'[^A-Za-z0-9_]')
 
 
-def _puml_alias(name):
-    """A table name -> its PlantUML identifier: itself when it already
-    matches `^[A-Za-z_][A-Za-z0-9_]*$`, else every non-`[A-Za-z0-9_]`
-    character replaced with `_`."""
-    if _PUML_IDENT_RE.fullmatch(name):
-        return name
-    return _PUML_NONWORD_RE.sub('_', name)
+def _puml_alias_map(names):
+    """`{table name: unique PlantUML identifier}`. A name that already
+    matches `^[A-Za-z_][A-Za-z0-9_]*$` is its own alias; every other name
+    gets its non-`[A-Za-z0-9_]` characters replaced with `_`, then (in
+    sorted order, so output is deterministic) is suffixed `_2`, `_3`, ... on
+    collision. An all-underscore result (e.g. a CJK-only name) becomes
+    `t_<n>`, n being the 1-based position in sorted order."""
+    ordered = sorted(names)
+    aliases = {n: n for n in ordered if _PUML_IDENT_RE.fullmatch(n)}
+    used = set(aliases.values())
+    for pos, name in enumerate(ordered, 1):
+        if name in aliases:
+            continue
+        base = _PUML_NONWORD_RE.sub('_', name)
+        if not base.strip('_'):
+            base = f't_{pos}'
+        alias, k = base, 2
+        while alias in used:
+            alias = f'{base}_{k}'
+            k += 1
+        used.add(alias)
+        aliases[name] = alias
+    return aliases
 
 
-def _puml_display_edges(tables):
-    """Identical rule to mermaid.py's _mmd_display_edges — see that
-    module's EDGE AGGREGATION docstring section for the full writeup.
-    Duplicated (not imported) per this module's self-containment
-    convention."""
-    tset = set(tables)
-    edges = {}
-    for name in sorted(tables):
-        for a in tables[name].get('associations', []):
-            if a.get('polymorphic'):
-                continue
-            target = a.get('target')
-            if target not in tset:
-                continue
-            through = a.get('through')
-            if through and through in tset:
-                continue
-            if a.get('type') == 'has_and_belongs_to_many':
-                join_name = '_'.join(sorted([name, target]))
-                if join_name in tset:
-                    continue
-            key = tuple(sorted([name, target]))
-            if key not in edges:
-                edges[key] = {'source': name, 'target': target, 'assocs': []}
-            edges[key]['assocs'].append({'from': name, **a})
-    return [edges[key] for key in sorted(edges)]
-
-
-def _puml_edge_card(edge):
-    """Identical rule to mermaid.py's _mmd_edge_card — see that module's
-    CARDINALITY docstring section for the full writeup."""
-    direct = [a for a in edge['assocs']
-             if not a.get('through') and a['type'] != 'has_and_belongs_to_many']
-    if not direct:
-        return {'kind': 'nn'}
-    hm = next((a for a in direct if a['type'] == 'has_many'), None)
-    if hm:
-        many = edge['target'] if hm['from'] == edge['source'] else edge['source']
-        return {'kind': '1n', 'many': many}
-    if any(a['type'] == 'has_one' for a in direct):
-        return {'kind': '11'}
-    bt = next((a for a in direct if a['type'] == 'belongs_to'), None)
-    if bt:
-        return {'kind': '1n', 'many': bt['from']}
-    return {'kind': '1n', 'many': edge['target']}
-
-
-def _puml_relationship_line(edge):
+def _puml_relationship_line(edge, aliases):
     """One edge -> its PlantUML relationship line (no leading/trailing
     newline), referencing each side by its alias. Same crow's-foot tokens
     and many-side-on-the-right swap rule as mermaid.py's
     _mmd_relationship_line, but the label (when present) is unquoted and
     the `:` segment is omitted entirely when there's no label."""
-    card = _puml_edge_card(edge)
+    card = _er_edge_card(edge)
     a, b = edge['source'], edge['target']
     if card['kind'] == 'nn':
         rel = '}o--o{'
@@ -152,21 +121,20 @@ def _puml_relationship_line(edge):
         if card['many'] == a:
             a, b = b, a
     label = (edge['assocs'][0].get('name') or '').replace('"', "'")
-    alias_a, alias_b = _puml_alias(a), _puml_alias(b)
+    alias_a, alias_b = aliases[a], aliases[b]
     if label:
         return f'{alias_a} {rel} {alias_b} : {label}'
     return f'{alias_a} {rel} {alias_b}'
 
 
-def _puml_render_entity_block(name, t):
+def _puml_render_entity_block(name, t, alias):
     """One table -> its `entity ... {{ ... }}` block, as a list of lines
     (the trailing blank-line separator is included, matching the viewer's
     own one-blank-line-per-entity spacing)."""
-    alias = _puml_alias(name)
     comment = t.get('comment')
     needs_alias = bool(comment) or alias != name
     if needs_alias:
-        suffix = f'（{comment}）'.replace('"', "'") if comment else ''
+        suffix = f'（{_oneline(comment)}）'.replace('"', "'") if comment else ''
         display = name.replace('"', "'") + suffix
         lines = [f'entity "{display}" as {alias} {{']
     else:
@@ -204,13 +172,14 @@ def render_plantuml(schema):
     `tables` is a plain name-keyed dict)."""
     tables = schema.get('tables', {})
     names = sorted(tables)
-    edges = _puml_display_edges(tables)
+    edges = _er_display_edges(tables)
+    aliases = _puml_alias_map(names)
 
     lines = ['@startuml', 'hide circle', 'skinparam linetype ortho', '']
     for name in names:
-        lines.extend(_puml_render_entity_block(name, tables[name]))
+        lines.extend(_puml_render_entity_block(name, tables[name], aliases[name]))
     for edge in edges:
-        lines.append(_puml_relationship_line(edge))
+        lines.append(_puml_relationship_line(edge, aliases))
     lines.append('@enduml')
 
     return '\n'.join(lines) + '\n'

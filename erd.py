@@ -4246,8 +4246,12 @@ def resolve_and_validate_groups(groups, tables, label):
 # ---------------------------------------------------------------------------
 # Excel export (.xlsx via zipfile — no third-party dependency)
 # ---------------------------------------------------------------------------
+_XML_BAD_CHARS_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
+
+
 def _xml(s):
-    return (str(s).replace('&', '&amp;').replace('<', '&lt;')
+    s = _XML_BAD_CHARS_RE.sub('', str(s))
+    return (s.replace('&', '&amp;').replace('<', '&lt;')
             .replace('>', '&gt;').replace('"', '&quot;'))
 
 def _sheet_xml(rows, widths=None, links=None):
@@ -4470,6 +4474,10 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
 
     # ── overview sheet ──
     used.add('tables')
+    if notes:
+        used.add('notes')   # reserve the fixed Notes/Groups sheet names so a
+    if groups:
+        used.add('groups')  # table named `notes`/`groups` gets a ~2 suffix
     names = sorted(tables)
     sheet_of = {n: _sheet_name(n, used) for n in names}
     # table -> its group's display label (title if set, else the group id).
@@ -4523,8 +4531,8 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
                      [('Name', S_HEADER), ('Columns', S_HEADER), ('Unique', S_HEADER)]]
             for i, ix in enumerate(t['indexes']):
                 s = alt(i)
-                rows.append([(ix['name'], s), (', '.join(ix['columns']), s),
-                             ('UNIQUE' if ix['unique'] else '', s)])
+                rows.append([(ix.get('name') or '', s), (', '.join(ix.get('columns') or []), s),
+                             ('UNIQUE' if ix.get('unique') else '', s)])
         if t['associations']:
             rows += [[], [('Associations', S_SECTION)],
                      [('Type', S_HEADER), ('Name', S_HEADER), ('Target', S_HEADER), ('Via', S_HEADER)]]
@@ -14271,14 +14279,29 @@ def _ident(name):
     simple identifier, else double-quoted with internal `"` escaped."""
     if _IDENT_RE.fullmatch(name):
         return name
-    return '"' + name.replace('"', '\\"') + '"'
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 def _sq(s):
-    """Single-quote a string for DBML, escaping internal `'` as `\\'`. Used
-    for everything EXCEPT the table Note's triple-quote path, which needs no
+    """Single-quote a string for DBML, escaping `\\` as `\\\\`, internal `'`
+    as `\\'` and newlines as `\\n` (reversed by _dbml_unescape). Used for
+    everything EXCEPT the table Note's triple-quote path, which needs no
     escaping at all (see _render_table_note)."""
-    return "'" + s.replace("'", "\\'") + "'"
+    return "'" + s.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n') + "'"
+
+
+def _dbml_type_token(ctype):
+    """A column type -> its DBML token: types with whitespace outside any
+    `(...)` (`int unsigned`) must be double-quoted per the DBML spec."""
+    depth = 0
+    for ch in ctype:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif ch.isspace() and depth == 0:
+            return '"' + ctype.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return ctype
 
 
 def _dbml_default(val):
@@ -14326,15 +14349,14 @@ def _column_attrs(c, is_sole_pk, unique_single_cols):
 def _render_dbml_column(c, sole_pk_name, unique_single_cols):
     """One canonical column -> its DBML line: `  <ident> <type>[ [attrs]]`.
     `type` prefers `sql_type` (raw DB type, fidelity) and falls back to the
-    coarse `type` shorthand — printed bare/unquoted even when it contains an
-    internal space (e.g. `int unsigned`), since DBML column types are bare
-    tokens, not string literals. Named _render_dbml_column (not
+    coarse `type` shorthand — double-quoted when it contains whitespace
+    outside `(...)` (e.g. `"int unsigned"`, per the DBML spec), else bare. Named _render_dbml_column (not
     _render_column) to avoid colliding with digest.py's own _render_column —
     both files are concatenated into one flat module by build_single_file.py,
     so a same-named function here would silently shadow digest.py's."""
     ctype = c.get('sql_type') or c.get('type', '')
     attrs = _column_attrs(c, c['name'] == sole_pk_name, unique_single_cols)
-    line = f"  {_ident(c['name'])} {ctype}"
+    line = f"  {_ident(c['name'])} {_dbml_type_token(ctype)}"
     if attrs:
         line += ' [' + ', '.join(attrs) + ']'
     return line
@@ -14386,7 +14408,7 @@ def _render_table_note(comment):
     "don't mangle a paragraph of free text" reason."""
     if not comment:
         return None
-    if '\n' in comment:
+    if '\n' in comment and "'''" not in comment:
         return f"  Note: '''{comment}'''"
     return f'  Note: {_sq(comment)}'
 
@@ -14628,7 +14650,6 @@ _DBML_REF_BODY_RE = re.compile(
     r'\s*(?P<sym><>|>|<|-)\s*'
     r'(?P<rt>"[^"]+"|[A-Za-z_][\w.]*)\.(?P<rc>\([^)]*\)|"[^"]+"|[A-Za-z_]\w*)$')
 _DBML_INDEXES_HEADER_RE = re.compile(r'^[Ii]ndexes\s*\{$')
-_DBML_DEFAULT_NUM_RE = re.compile(r'-?\d+(\.\d+)?')
 
 
 def _dbml_strip_line_comment(line):
@@ -14658,13 +14679,70 @@ def _dbml_strip_line_comment(line):
     return line
 
 
+def _dbml_unescape(s):
+    """Single-pass reverse of the emitter's escaping: `\\\\`, `\\'`, `\\"`
+    and `\\n`; any other backslash sequence is kept verbatim."""
+    def one(m):
+        c = m.group(1)
+        if c == 'n':
+            return '\n'
+        return c if c in '\\\'"' else m.group(0)
+    return re.sub(r'\\(.)', one, s, flags=re.S)
+
+
+def _dbml_split_settings(s):
+    """`s` -> `(head, attrs_or_None)`: split off a trailing `[...]` settings
+    group. Quote-aware (`'`, `"`, backtick; backslash escapes), scanning
+    left to right for the first `[` outside quotes whose matching `]` is the
+    last character. A `[]`/`[N]` attached directly to a type token
+    (`text[]`, `int[3]`) is an array suffix and part of the type, not
+    settings."""
+    s = s.rstrip()
+    if not s.endswith(']'):
+        return s, None
+    quote, i, n = None, 0, len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            if c == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in '\'"`':
+            quote = c
+        elif c == '[':
+            depth, j, q2 = 1, i + 1, None
+            while j < n and depth:
+                d = s[j]
+                if q2:
+                    if d == '\\' and j + 1 < n:
+                        j += 1
+                    elif d == q2:
+                        q2 = None
+                elif d in '\'"`':
+                    q2 = d
+                elif d == '[':
+                    depth += 1
+                elif d == ']':
+                    depth -= 1
+                j += 1
+            if depth == 0 and j == n:
+                inner = s[i + 1:n - 1]
+                attached = i > 0 and not s[i - 1].isspace()
+                if not (attached and re.fullmatch(r'\s*\d*\s*', inner)):
+                    return s[:i].rstrip(), inner
+        i += 1
+    return s, None
+
+
 def _dbml_ident(tok):
     """A column/index-column/Ref-side identifier token -> its bare string:
     double-quoted forms are unwrapped and unescaped, everything else is
     returned as-is (already bare)."""
     tok = tok.strip()
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1].replace('\\"', '"')
+        return _dbml_unescape(tok[1:-1])
     return tok
 
 
@@ -14679,7 +14757,7 @@ def _dbml_table_name(tok):
     have, since none of them are schema-qualified either)."""
     tok = tok.strip()
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1].replace('\\"', '"')
+        return _dbml_unescape(tok[1:-1])
     return tok.rsplit('.', 1)[-1]
 
 
@@ -14689,12 +14767,7 @@ def _dbml_strip_trailing_settings(s):
     `{` itself already sliced off by the caller) — used for Table/Ref/Enum/
     Project/TableGroup/Note headers alike, all of which allow an optional
     trailing settings bracket DBML doesn't require this parser to model."""
-    s = s.rstrip()
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx != -1:
-            return s[:idx].rstrip()
-    return s
+    return _dbml_split_settings(s)[0]
 
 
 def _dbml_parse_table_header(rest):
@@ -14770,7 +14843,7 @@ def _dbml_read_note_value(lines, i, rest):
             j += 1
         return '\n'.join(chunks), j - 1
     if len(rest) >= 2 and rest[0] == "'" and rest[-1] == "'":
-        return rest[1:-1].replace("\\'", "'"), i
+        return _dbml_unescape(rest[1:-1]), i
     return None, i
 
 
@@ -14801,14 +14874,28 @@ def _dbml_parse_default_literal(tok):
     if not tok or tok.lower() == 'null':
         return None
     if len(tok) >= 2 and tok[0] == "'" and tok[-1] == "'":
-        return tok[1:-1].replace("\\'", "'")
+        return _dbml_unescape(tok[1:-1])
     if len(tok) >= 2 and tok[0] == '`' and tok[-1] == '`':
         return tok[1:-1]
-    if _DBML_DEFAULT_NUM_RE.fullmatch(tok):
+    if _NUMERIC_DEFAULT_RE.fullmatch(tok):
         return tok
     if tok.lower() in ('true', 'false'):
         return tok.lower()
     return _DYNAMIC
+
+
+def _dbml_closing_quote(s):
+    """Index of the unescaped `"` closing the double-quoted token that starts
+    at `s[0]`, or -1."""
+    i, n = 1, len(s)
+    while i < n:
+        if s[i] == '\\':
+            i += 2
+            continue
+        if s[i] == '"':
+            return i
+        i += 1
+    return -1
 
 
 def _dbml_parse_column_line(line):
@@ -14816,21 +14903,15 @@ def _dbml_parse_column_line(line):
     line -> `(name, type_token, attrs_str_or_None)`, or `None` if it doesn't
     even have the shape `name type[ [attrs]]` — the caller then warns and
     skips the whole line rather than guessing further."""
-    s = line.strip()
-    attrs = None
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx == -1:
-            return None
-        attrs = s[idx + 1:-1]
-        s = s[:idx].strip()
+    s, attrs = _dbml_split_settings(line.strip())
+    s = s.strip()
     if not s:
         return None
     if s.startswith('"'):
-        end = s.find('"', 1)
+        end = _dbml_closing_quote(s)
         if end == -1:
             return None
-        name = s[1:end].replace('\\"', '"')
+        name = _dbml_unescape(s[1:end])
         rest = s[end + 1:].strip()
     else:
         m = re.match(r'^([A-Za-z_]\w*)\s+(.+)$', s)
@@ -14840,7 +14921,7 @@ def _dbml_parse_column_line(line):
     if not rest:
         return None
     if len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"':
-        type_tok = rest[1:-1].replace('\\"', '"')
+        type_tok = _dbml_unescape(rest[1:-1])
     else:
         type_tok = rest
     return name, type_tok, attrs
@@ -14884,7 +14965,7 @@ def _dbml_apply_column_attrs(col, attrs_str, table_name, line_no, warn, pending_
         elif low.startswith('note') and ':' in t:
             note_tok = t.split(':', 1)[1].strip()
             if len(note_tok) >= 2 and note_tok[0] == "'" and note_tok[-1] == "'":
-                col['comment'] = note_tok[1:-1].replace("\\'", "'")
+                col['comment'] = _dbml_unescape(note_tok[1:-1])
         elif low.startswith('ref') and ':' in t:
             m = re.match(r"^(?P<sym><>|>|<|-)\s*"
                         r'(?P<rt>"[^"]+"|[A-Za-z_][\w.]*)\.(?P<rc>"[^"]+"|[A-Za-z_]\w*)$',
@@ -14905,14 +14986,8 @@ def _dbml_parse_index_line(line):
     `None` if unparseable. Accepts both the composite `(a, b)` form and a
     bare single-column form (`col_name`), each with an optional trailing
     `[attrs]`."""
-    s = line.strip()
-    attrs = None
-    if s.endswith(']'):
-        idx = s.rfind('[')
-        if idx == -1:
-            return None
-        attrs = s[idx + 1:-1]
-        s = s[:idx].strip()
+    s, attrs = _dbml_split_settings(line.strip())
+    s = s.strip()
     if not s:
         return None
     if s.startswith('(') and s.endswith(')'):
@@ -14943,7 +15018,7 @@ def _dbml_index_attrs(attrs_str, line_no, warn, label):
         elif low.startswith('name') and ':' in t:
             val = t.split(':', 1)[1].strip()
             if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
-                name = val[1:-1].replace("\\'", "'")
+                name = _dbml_unescape(val[1:-1])
         elif low.startswith('type') or low.startswith('note'):
             pass
         else:
@@ -15151,10 +15226,7 @@ def dbml_provider(path, given=None):
                     inner = _dbml_strip_line_comment(lines[j]).strip()
                     if not inner:
                         continue
-                    if inner.endswith(']'):
-                        idx = inner.rfind('[')
-                        if idx != -1:
-                            inner = inner[:idx].strip()
+                    inner = _dbml_split_settings(inner)[0].strip()
                     parsed = _dbml_parse_ref_body(inner)
                     if parsed is None:
                         warn(j + 1, f'unparseable Ref entry {inner!r} — skipped')
@@ -15186,7 +15258,7 @@ def dbml_provider(path, given=None):
             continue
         m = _DBML_REF_LINE_RE.match(stripped)
         if m:
-            parsed = _dbml_parse_ref_body(m.group('body'))
+            parsed = _dbml_parse_ref_body(_dbml_split_settings(m.group('body'))[0])
             if parsed is None:
                 warn(i + 1, f'unparseable Ref statement {stripped!r} — skipped')
             else:
@@ -15300,7 +15372,7 @@ def dbml_provider(path, given=None):
 _MMD_COL_NAME_RE = re.compile(r'[A-Za-z0-9_]+')
 
 
-def _mmd_display_edges(tables):
+def _er_display_edges(tables):
     """Aggregate every table's one-directional `associations` into
     unordered-pair edge records: `{'source', 'target', 'assocs': [...]}`,
     one per distinct table pair, `assocs` holding every surviving
@@ -15336,7 +15408,7 @@ def _mmd_display_edges(tables):
     return [edges[key] for key in sorted(edges)]
 
 
-def _mmd_edge_card(edge):
+def _er_edge_card(edge):
     """One edge's cardinality: `{'kind': 'nn'}`, `{'kind': '11'}`, or
     `{'kind': '1n', 'many': <table name>}`. See the module docstring's
     CARDINALITY section for the full rule; ported 1:1 from viewer.html's
@@ -15363,7 +15435,7 @@ def _mmd_relationship_line(edge):
     `||--o{` with the endpoints swapped, if needed, so the many side always
     ends up on the right (Mermaid erDiagram reads left-to-right as
     one-to-many)."""
-    card = _mmd_edge_card(edge)
+    card = _er_edge_card(edge)
     a, b = edge['source'], edge['target']
     if card['kind'] == 'nn':
         rel = '}o--o{'
@@ -15404,7 +15476,7 @@ def render_mermaid(schema):
     render_dbml also does, since `tables` is a plain name-keyed dict)."""
     tables = schema.get('tables', {})
     names = sorted(tables)
-    edges = _mmd_display_edges(tables)
+    edges = _er_display_edges(tables)
 
     lines = ['erDiagram']
     for edge in edges:
@@ -15828,69 +15900,38 @@ _PUML_IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 _PUML_NONWORD_RE = re.compile(r'[^A-Za-z0-9_]')
 
 
-def _puml_alias(name):
-    """A table name -> its PlantUML identifier: itself when it already
-    matches `^[A-Za-z_][A-Za-z0-9_]*$`, else every non-`[A-Za-z0-9_]`
-    character replaced with `_`."""
-    if _PUML_IDENT_RE.fullmatch(name):
-        return name
-    return _PUML_NONWORD_RE.sub('_', name)
+def _puml_alias_map(names):
+    """`{table name: unique PlantUML identifier}`. A name that already
+    matches `^[A-Za-z_][A-Za-z0-9_]*$` is its own alias; every other name
+    gets its non-`[A-Za-z0-9_]` characters replaced with `_`, then (in
+    sorted order, so output is deterministic) is suffixed `_2`, `_3`, ... on
+    collision. An all-underscore result (e.g. a CJK-only name) becomes
+    `t_<n>`, n being the 1-based position in sorted order."""
+    ordered = sorted(names)
+    aliases = {n: n for n in ordered if _PUML_IDENT_RE.fullmatch(n)}
+    used = set(aliases.values())
+    for pos, name in enumerate(ordered, 1):
+        if name in aliases:
+            continue
+        base = _PUML_NONWORD_RE.sub('_', name)
+        if not base.strip('_'):
+            base = f't_{pos}'
+        alias, k = base, 2
+        while alias in used:
+            alias = f'{base}_{k}'
+            k += 1
+        used.add(alias)
+        aliases[name] = alias
+    return aliases
 
 
-def _puml_display_edges(tables):
-    """Identical rule to mermaid.py's _mmd_display_edges — see that
-    module's EDGE AGGREGATION docstring section for the full writeup.
-    Duplicated (not imported) per this module's self-containment
-    convention."""
-    tset = set(tables)
-    edges = {}
-    for name in sorted(tables):
-        for a in tables[name].get('associations', []):
-            if a.get('polymorphic'):
-                continue
-            target = a.get('target')
-            if target not in tset:
-                continue
-            through = a.get('through')
-            if through and through in tset:
-                continue
-            if a.get('type') == 'has_and_belongs_to_many':
-                join_name = '_'.join(sorted([name, target]))
-                if join_name in tset:
-                    continue
-            key = tuple(sorted([name, target]))
-            if key not in edges:
-                edges[key] = {'source': name, 'target': target, 'assocs': []}
-            edges[key]['assocs'].append({'from': name, **a})
-    return [edges[key] for key in sorted(edges)]
-
-
-def _puml_edge_card(edge):
-    """Identical rule to mermaid.py's _mmd_edge_card — see that module's
-    CARDINALITY docstring section for the full writeup."""
-    direct = [a for a in edge['assocs']
-             if not a.get('through') and a['type'] != 'has_and_belongs_to_many']
-    if not direct:
-        return {'kind': 'nn'}
-    hm = next((a for a in direct if a['type'] == 'has_many'), None)
-    if hm:
-        many = edge['target'] if hm['from'] == edge['source'] else edge['source']
-        return {'kind': '1n', 'many': many}
-    if any(a['type'] == 'has_one' for a in direct):
-        return {'kind': '11'}
-    bt = next((a for a in direct if a['type'] == 'belongs_to'), None)
-    if bt:
-        return {'kind': '1n', 'many': bt['from']}
-    return {'kind': '1n', 'many': edge['target']}
-
-
-def _puml_relationship_line(edge):
+def _puml_relationship_line(edge, aliases):
     """One edge -> its PlantUML relationship line (no leading/trailing
     newline), referencing each side by its alias. Same crow's-foot tokens
     and many-side-on-the-right swap rule as mermaid.py's
     _mmd_relationship_line, but the label (when present) is unquoted and
     the `:` segment is omitted entirely when there's no label."""
-    card = _puml_edge_card(edge)
+    card = _er_edge_card(edge)
     a, b = edge['source'], edge['target']
     if card['kind'] == 'nn':
         rel = '}o--o{'
@@ -15901,21 +15942,20 @@ def _puml_relationship_line(edge):
         if card['many'] == a:
             a, b = b, a
     label = (edge['assocs'][0].get('name') or '').replace('"', "'")
-    alias_a, alias_b = _puml_alias(a), _puml_alias(b)
+    alias_a, alias_b = aliases[a], aliases[b]
     if label:
         return f'{alias_a} {rel} {alias_b} : {label}'
     return f'{alias_a} {rel} {alias_b}'
 
 
-def _puml_render_entity_block(name, t):
+def _puml_render_entity_block(name, t, alias):
     """One table -> its `entity ... {{ ... }}` block, as a list of lines
     (the trailing blank-line separator is included, matching the viewer's
     own one-blank-line-per-entity spacing)."""
-    alias = _puml_alias(name)
     comment = t.get('comment')
     needs_alias = bool(comment) or alias != name
     if needs_alias:
-        suffix = f'（{comment}）'.replace('"', "'") if comment else ''
+        suffix = f'（{_oneline(comment)}）'.replace('"', "'") if comment else ''
         display = name.replace('"', "'") + suffix
         lines = [f'entity "{display}" as {alias} {{']
     else:
@@ -15953,13 +15993,14 @@ def render_plantuml(schema):
     `tables` is a plain name-keyed dict)."""
     tables = schema.get('tables', {})
     names = sorted(tables)
-    edges = _puml_display_edges(tables)
+    edges = _er_display_edges(tables)
+    aliases = _puml_alias_map(names)
 
     lines = ['@startuml', 'hide circle', 'skinparam linetype ortho', '']
     for name in names:
-        lines.extend(_puml_render_entity_block(name, tables[name]))
+        lines.extend(_puml_render_entity_block(name, tables[name], aliases[name]))
     for edge in edges:
-        lines.append(_puml_relationship_line(edge))
+        lines.append(_puml_relationship_line(edge, aliases))
     lines.append('@enduml')
 
     return '\n'.join(lines) + '\n'

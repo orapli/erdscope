@@ -80,7 +80,7 @@ class TestSimpleTable(unittest.TestCase):
         schema = {'tables': {'t': _table([
             _col('id', type_='integer', sql_type='bigint unsigned', primary=True)])}}
         out = erd.render_dbml(schema)
-        self.assertIn('  id bigint unsigned [pk, not null]', out)
+        self.assertIn('  id "bigint unsigned" [pk, not null]', out)
 
     def test_numeric_default_is_bare(self):
         schema = {'tables': {'t': _table([_col('n', default='42')])}}
