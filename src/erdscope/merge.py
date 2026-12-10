@@ -239,10 +239,10 @@ def _merge_table(tname, contribs, layer_sources):
       - per-item `drop: true`: remove the matching column (by name) / index (by
         name) / association (by identity, see _config_assoc_drop_matches).
     Within a config fragment, a field's list is processed in document order;
-    drop entries remove matching lower-layer items, non-drop entries add/override
-    (Step-3 load validation forbids a duplicate name/identity within one config
-    fragment, so a drop and a re-add of the SAME item can't coexist there). All
-    op markers are stripped from the output — the final IR carries data only.
+    drop entries remove matching lower-layer items, non-drop entries add/override.
+    A drop never removes a member contributed by the config layer itself, so a
+    config fragment may drop a lower-layer association and re-add its own on the
+    same column/target (even under the same name). All op markers are stripped from the output — the final IR carries data only.
     A drop that matches nothing is a silent no-op here; the hard error for an
     absent drop target is semantic validation, added in Step 7b (§6.4②)."""
     def replace(mode_key):
@@ -304,22 +304,28 @@ def _merge_table(tname, contribs, layer_sources):
             merged['comment'] = val
     # ── associations: Phase A identity merge (§7.6/§8) ──
     a_replace = replace('associations_mode')
-    a_order, a_groups, a_drops = [], {}, []
+    # Drops apply only to members from LOWER (non-config) layers: a config
+    # fragment that drops an identity and re-adds a (differently named, or same
+    # named) association on the same column keeps its own re-add. Collect every
+    # config drop first, then skip matching non-config members while grouping.
+    a_drops = [a for kind, _, frag in contribs if kind == 'config'
+               for a in frag.get('associations', []) if a.get('drop') is True]
+    a_order, a_groups = [], {}
     for kind, order, frag in contribs:
         for a in frag.get('associations', []):
             if kind == 'config' and a.get('drop') is True:
-                a_drops.append(a)   # collected separately (may omit `name`)
                 continue
             if a_replace and kind != 'config':
                 continue
             ident = association_key(tname, a)
+            if kind != 'config' and any(_config_assoc_drop_matches(d, ident) for d in a_drops):
+                continue
             if ident not in a_groups:
                 a_groups[ident] = []
                 a_order.append(ident)
             a_groups[ident].append((order, kind, a))
-    merged['associations'] = [
-        _merge_association_group(a_groups[i], layer_sources) for i in a_order
-        if not any(_config_assoc_drop_matches(d, i) for d in a_drops)]
+    merged['associations'] = [_merge_association_group(a_groups[i], layer_sources)
+                              for i in a_order]
     return merged
 
 def _normalize_primary_key(tname, t, warn=True, authoritative=False):
@@ -433,33 +439,61 @@ def merge_ir(layers, quiet=False):
             t['schema_missing'] = True
     return result
 
+def _conventional_fk_for(col, target):
+    """Is `col` the conventional FK column pointing at table `target`
+    (`<singular(target)>_id`)? Same stem->table resolution as
+    infer_fk_associations: the pluralized stem, or the stem as-is."""
+    if not col or not col.endswith('_id'):
+        return False
+    stem = col[:-3]
+    return pluralize(stem) == target or stem == target
+
 def reconcile_db_fks(tables):
     """Phase B (§8.5) — edge-level DB/schema-FK reconciliation: an explicit
     (non-db_fk, non-schema_fk, non-inferred) association covering an
-    undirected {source, target} pair drops the DB/schema FK for that pair when
-    the explicit side names no column or the same column; a dropped has_one
-    DB/schema FK upgrades a lone covering belongs_to to has_one in place.
-    belongs_to alone doesn't assert cardinality in Rails, so dropping a 1:1
-    DB/schema FK outright would silently discard its 1:1 signal. A
-    'schema_fk' association (rails.schema's static parse of a foreign-key
+    undirected {source, target} pair drops the matching DB/schema FK for that
+    pair; a dropped has_one DB/schema FK upgrades a lone covering belongs_to to
+    has_one in place. belongs_to alone doesn't assert cardinality in Rails, so
+    dropping a 1:1 DB/schema FK outright would silently discard its 1:1 signal.
+
+    What "covering" means depends on whether the explicit side names a column:
+      * WITH a foreign_key, it covers only the machine FK on that same column.
+      * WITHOUT a foreign_key (a bare `has_many :posts`), the explicit side
+        cannot say which FK it describes, so it covers (1) the pair's only
+        machine FK if there is exactly one; (2) when the pair has two or more,
+        only the one whose column is the conventional `<singular(referenced
+        table)>_id` (posts.user_id for users<->posts); (3) otherwise nothing —
+        guessing would silently discard a real edge (e.g. posts.editor_id).
+    A 'schema_fk' association (rails.schema's static parse of a foreign-key
     definition) is treated exactly like 'db_fk' here — same covered-by-
     explicit drop, same has_one upgrade — since it is the same kind of
     machine-derived, un-named edge; only its representative-provenance rank
     (§9.1, below db_fk) tells them apart at the field-authority level. Mutates
     `tables` in place and returns the number of DB/schema FKs removed."""
     explicit_by_pair = {}
+    machine_count = {}
     for name, t in tables.items():
         for a in t['associations']:
+            pair = frozenset((name, a['target']))
             if _assoc_provenance(a) in ('declared', 'manual'):
-                explicit_by_pair.setdefault(frozenset((name, a['target'])), []).append((name, a))
+                explicit_by_pair.setdefault(pair, []).append((name, a))
+            elif _assoc_provenance(a) in ('db_fk', 'schema_fk'):
+                machine_count[pair] = machine_count.get(pair, 0) + 1
+
+    def covers(ea, name, a):
+        if ea.get('foreign_key'):
+            return ea['foreign_key'] == a.get('foreign_key')
+        pair = frozenset((name, a['target']))
+        return (machine_count.get(pair, 0) == 1
+                or _conventional_fk_for(a.get('foreign_key'), a['target']))
+
     removed = 0
     for name, t in tables.items():
         kept = []
         for a in t['associations']:
             if _assoc_provenance(a) in ('db_fk', 'schema_fk'):
                 candidates = explicit_by_pair.get(frozenset((name, a['target'])), [])
-                covering = [(n, ea) for n, ea in candidates
-                            if not ea.get('foreign_key') or ea['foreign_key'] == a.get('foreign_key')]
+                covering = [(n, ea) for n, ea in candidates if covers(ea, name, a)]
                 if covering:
                     has_cardinality = any(ea['type'] in ('has_one', 'has_many') for _, ea in covering)
                     if a['type'] == 'has_one' and not has_cardinality:
