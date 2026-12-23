@@ -180,6 +180,35 @@ end
         self.assertEqual(a['editor']['foreign_key'], 'editor_ref')
 
 
+    def _tables(self, base_body):
+        """Three models on an ApplicationRecord with the given class body."""
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, 'application_record.rb',
+                   'class ApplicationRecord < ActiveRecord::Base' + base_body)
+            _write(d, 'user.rb', 'class User < ApplicationRecord\n  has_many :posts\nend\n')
+            _write(d, 'post.rb', 'class Post < ApplicationRecord\n  belongs_to :user\nend\n')
+            _write(d, 'admin.rb', 'class Admin < User\nend\n')
+            return set(erd.rails_provider(Path(d))['tables'])
+
+    def test_primary_abstract_class_is_not_a_model(self):
+        # `rails new` has generated `primary_abstract_class` (not
+        # `self.abstract_class = true`) since Rails 7. Missing it made
+        # ApplicationRecord look like a concrete STI root, so every model
+        # collapsed into one `application_records` table with no warning.
+        for body in ('\n  primary_abstract_class\nend\n',
+                     '\n  self.primary_abstract_class\nend\n',
+                     '; primary_abstract_class; end\n',
+                     '\n  self.abstract_class = true\nend\n'):
+            with self.subTest(body=body):
+                self.assertEqual(self._tables(body), {'users', 'posts'})
+
+    def test_primary_abstract_class_must_be_a_real_call(self):
+        # a comment or a longer identifier must not mark the class abstract
+        for body in ('\n  # primary_abstract_class\nend\n',
+                     '\n  primary_abstract_class_name = 1\nend\n'):
+            with self.subTest(body=body):
+                self.assertEqual(self._tables(body), {'application_records'})
+
 # 7. Laravel -----------------------------------------------------------------
 class LaravelFixes(unittest.TestCase):
     def _run(self, files):

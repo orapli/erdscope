@@ -2575,7 +2575,12 @@ def _parse_rails_models(models_dir, fragment, table_map):
             # self.abstract_class = true (e.g. a shared BaseRecord) still
             # counts as a valid base for the transitive check below, but
             # isn't itself a real, queryable model with its own table
-            abstract = re.search(r'self\.abstract_class\s*=\s*true', body) is not None
+            # `primary_abstract_class` is what `rails new` has put in
+            # ApplicationRecord since Rails 7; it implies abstract_class
+            abstract = re.search(
+                r'self\.abstract_class\s*=\s*true'
+                r'|(?:^|;)[ \t]*(?:self\.)?primary_abstract_class[ \t]*(?=$|;)',
+                body, re.MULTILINE) is not None
             class_info[cm.group(1)] = {'base': cm.group(2), 'content': content,
                                        'body': body, 'abstract': abstract}
 

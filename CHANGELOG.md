@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Rails: `primary_abstract_class` is recognized as abstract.** Apps generated
+  by Rails 7+ mark `ApplicationRecord` with `primary_abstract_class` instead of
+  `self.abstract_class = true`. It was taken for a concrete STI root, so every
+  model collapsed into a single `application_records` table without a warning.
+
 ## [0.13.0] - 2026-12-11
 
 ### Fixed
