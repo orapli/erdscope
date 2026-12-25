@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
 ### Changed
 
 - **Viewer: relation lines no longer hide behind tables or each other.** Lines
@@ -18,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Viewer: vertical layouts are more compact.** Tables move up into the space
   left by shorter neighbours in the row above, instead of every row being as tall
   as its tallest table.
+- **Viewer: vertical layouts are ordered to reduce crossings.** Tables on the same
+  level are arranged so that lines are shorter and cross less. Ordering by
+  relation used to apply only up to 40 tables; larger diagrams were alphabetical.
+- **Viewer: horizontal layouts wrap.** Branches form several stacks on each side
+  of the central table when that fits the screen better, instead of one
+  ever-taller column.
+- **Viewer: dragging and redrawing large diagrams is faster.** Lines are
+  recomputed with less work while dragging, and reused when no table has moved.
 
 ## [0.13.1] - 2026-12-25
 

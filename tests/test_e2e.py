@@ -6240,6 +6240,129 @@ class TestLaneRouting(unittest.TestCase):
         }""")
         self.assertEqual(n[0], n[1])
 
+    def _layout_stats(self, orientation):
+        return self.page.evaluate("""o => {
+            const ts = getDisplayTables();
+            layoutOrientation = o;
+            gridLayout(ts, undefined, false);
+            const pos = JSON.stringify(ts.map(t => nodePos[t]));
+            gridLayout(ts, undefined, false);
+            const b = layoutBBoxOf(ts), es = getDisplayEdges(ts).filter(e => e.source !== e.target);
+            let cross = 0;
+            const p = t => nodePos[t];
+            const side = (a, b, c) => (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
+            es.forEach((e, i) => es.slice(i+1).forEach(f => {
+                if ([f.source, f.target].some(t => t === e.source || t === e.target)) return;
+                const [q, r, u, v] = [e.source, e.target, f.source, f.target].map(p);
+                if (side(q,r,u)*side(q,r,v) < 0 && side(u,v,q)*side(u,v,r) < 0) cross++;
+            }));
+            return {cross, w: b.w, h: b.h, overlap: anyNodeOverlap(ts),
+                    same: pos === JSON.stringify(ts.map(t => nodePos[t]))};
+        }""", orientation)
+
+    def test_ordering_reduces_crossings_and_is_deterministic(self):
+        res = self._layout_stats('vertical')
+        self.assertFalse(res['overlap'])
+        self.assertTrue(res['same'], 'same input must give the same layout')
+        # baseline: the same slots filled in alphabetical order
+        base = self.page.evaluate("""() => {
+            const ts = getDisplayTables().filter(t => t !== 'hub').sort();
+            const slots = ts.map(t => ({...nodePos[t]})).sort((a, b) => a.y - b.y || a.x - b.x);
+            ts.forEach((t, i) => { nodePos[t] = slots[i]; });
+            const es = getDisplayEdges(getDisplayTables()).filter(e => e.source !== e.target);
+            const side = (a, b, c) => (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
+            let n = 0;
+            es.forEach((e, i) => es.slice(i+1).forEach(f => {
+                if ([f.source, f.target].some(t => t === e.source || t === e.target)) return;
+                const [q, r, u, v] = [e.source, e.target, f.source, f.target].map(t => nodePos[t]);
+                if (side(q,r,u)*side(q,r,v) < 0 && side(u,v,q)*side(u,v,r) < 0) n++;
+            }));
+            return n;
+        }""")
+        self.assertLess(res['cross'], base)
+
+    def test_horizontal_wraps_into_stacks_only_when_it_fits_better(self):
+        wide = self._layout_stats('horizontal')
+        self.assertFalse(wide['overlap'])
+        self.assertTrue(wide['same'])
+        # right-hand side: branches start at several distances from the hub, and
+        # the diagram is much shorter than those tables in a single column
+        stacks = lambda: self.page.evaluate("""() => {
+            const right = getDisplayTables().filter(t => nodePos[t].x > nodePos.hub.x);
+            return {starts: new Set(right.map(t => Math.round(nodePos[t].x - nodeSize[t].w/2))).size,
+                    column: right.reduce((s, t) => s + nodeSize[t].h + 60, -60)};
+        }""")
+        many = stacks()
+        self.assertGreater(many['starts'], 1)
+        self.assertLess(wide['h'], many['column'] * 0.7)
+        # with only a few branches there is nothing to gain: one stack
+        self.page.evaluate("""() => getDisplayTables().forEach(t => {
+            if (!['hub', 'spoke_01', 'spoke_02', 'spoke_04', 'spoke_05'].includes(t)) excludedTables.add(t);
+        })""")
+        self._layout_stats('horizontal')
+        self.assertEqual(stacks()['starts'], 1)
+
+    _FOUR_TABLES = """
+        const [a, b, c, d] = ['hub', 'spoke_01', 'spoke_02', 'spoke_04'];
+        const put = (t, x, y, w, h) => { nodeSize[t] = {w, h}; nodePos[t] = {x: x+w/2, y: y+h/2}; };
+        const route = (s, t) => {
+            _laneCache = {key: null, routes: null, rest: null};
+            const e = {source: s, target: t, assocs: []};
+            return [e, routeAllEdges([e]).get(edgeKey(e))];
+        };
+    """
+
+    def test_a_table_touching_the_target_does_not_cover_the_line_end(self):
+        res = self.page.evaluate("() => {" + self._FOUR_TABLES + """
+            // c touches the bottom of the small table b, so its margin covers
+            // b's lowest port; the lines come from below, where that is nearest
+            const out = [];
+            for (const ax of [-500, 500]) for (let y = 300; y < 310; y++) {
+                put(b, 0, y, 200, 26); put(c, 0, y + 26, 200, 300); put(a, ax, 700, 200, 200);
+                edgeObstacles = [a, b, c];
+                const [e, r] = route(a, b);
+                out.push({kind: r && r.kind, hits: !r || polylineHitsObstacles(r.pts, e)});
+            }
+            return out;
+        }""")
+        for r in res:
+            self.assertEqual(r, {'kind': 'lane', 'hits': False})
+
+    def test_float_noise_on_a_table_margin_is_not_a_free_lane(self):
+        hits = self.page.evaluate("() => {" + self._FOUR_TABLES + """
+            // the margin of d falls on a lattice line, give or take 1e-13
+            const out = [];
+            for (const noise of [0, 1e-13, -1e-13]) for (let x = 300; x < 310; x++) {
+                put(a, 0, 0, 200, 200); put(b, 600, 0, 200, 200);
+                put(d, x + EDGE_CLEAR + noise, -200 + EDGE_CLEAR + noise, 100, 600);
+                edgeObstacles = [a, b, d];
+                const [e, r] = route(a, b);
+                if (!r || polylineHitsObstacles(r.pts, e)) out.push([noise, x]);
+            }
+            return out;
+        }""")
+        self.assertEqual(hits, [])
+
+    def test_redraw_without_changes_reuses_every_route(self):
+        res = self.page.evaluate("""() => {
+            const paths = () => [...document.querySelectorAll('#edge-layer path')].map(p => p.getAttribute('d')).join();
+            // lattice "too big": every edge that can't run straight falls back to routeEdge()
+            const lanes = routeLanes, one = routeEdge;
+            let calls = 0;
+            routeLanes = () => {};
+            routeEdge = e => { calls++; return one(e); };
+            try {
+                _laneCache = {key: null, routes: null, rest: null};
+                renderDiagram();
+                const first = calls, before = paths();
+                renderDiagram();
+                return {first, again: calls - first, same: before === paths()};
+            } finally { routeLanes = lanes; routeEdge = one; }
+        }""")
+        self.assertGreater(res['first'], 0)
+        self.assertEqual(res['again'], 0)
+        self.assertTrue(res['same'])
+
     def test_row_gaps_are_closed_without_overlap(self):
         res = self.page.evaluate("""() => {
             const ts = getDisplayTables().filter(t => t !== 'hub'), hub = nodePos.hub, loose = [];
