@@ -6302,6 +6302,67 @@ class TestLaneRouting(unittest.TestCase):
         self._layout_stats('horizontal')
         self.assertEqual(stacks()['starts'], 1)
 
+    _FOUR_TABLES = """
+        const [a, b, c, d] = ['hub', 'spoke_01', 'spoke_02', 'spoke_04'];
+        const put = (t, x, y, w, h) => { nodeSize[t] = {w, h}; nodePos[t] = {x: x+w/2, y: y+h/2}; };
+        const route = (s, t) => {
+            _laneCache = {key: null, routes: null, rest: null};
+            const e = {source: s, target: t, assocs: []};
+            return [e, routeAllEdges([e]).get(edgeKey(e))];
+        };
+    """
+
+    def test_a_table_touching_the_target_does_not_cover_the_line_end(self):
+        res = self.page.evaluate("() => {" + self._FOUR_TABLES + """
+            // c touches the bottom of the small table b, so its margin covers
+            // b's lowest port; the lines come from below, where that is nearest
+            const out = [];
+            for (const ax of [-500, 500]) for (let y = 300; y < 310; y++) {
+                put(b, 0, y, 200, 26); put(c, 0, y + 26, 200, 300); put(a, ax, 700, 200, 200);
+                edgeObstacles = [a, b, c];
+                const [e, r] = route(a, b);
+                out.push({kind: r && r.kind, hits: !r || polylineHitsObstacles(r.pts, e)});
+            }
+            return out;
+        }""")
+        for r in res:
+            self.assertEqual(r, {'kind': 'lane', 'hits': False})
+
+    def test_float_noise_on_a_table_margin_is_not_a_free_lane(self):
+        hits = self.page.evaluate("() => {" + self._FOUR_TABLES + """
+            // the margin of d falls on a lattice line, give or take 1e-13
+            const out = [];
+            for (const noise of [0, 1e-13, -1e-13]) for (let x = 300; x < 310; x++) {
+                put(a, 0, 0, 200, 200); put(b, 600, 0, 200, 200);
+                put(d, x + EDGE_CLEAR + noise, -200 + EDGE_CLEAR + noise, 100, 600);
+                edgeObstacles = [a, b, d];
+                const [e, r] = route(a, b);
+                if (!r || polylineHitsObstacles(r.pts, e)) out.push([noise, x]);
+            }
+            return out;
+        }""")
+        self.assertEqual(hits, [])
+
+    def test_redraw_without_changes_reuses_every_route(self):
+        res = self.page.evaluate("""() => {
+            const paths = () => [...document.querySelectorAll('#edge-layer path')].map(p => p.getAttribute('d')).join();
+            // lattice "too big": every edge that can't run straight falls back to routeEdge()
+            const lanes = routeLanes, one = routeEdge;
+            let calls = 0;
+            routeLanes = () => {};
+            routeEdge = e => { calls++; return one(e); };
+            try {
+                _laneCache = {key: null, routes: null, rest: null};
+                renderDiagram();
+                const first = calls, before = paths();
+                renderDiagram();
+                return {first, again: calls - first, same: before === paths()};
+            } finally { routeLanes = lanes; routeEdge = one; }
+        }""")
+        self.assertGreater(res['first'], 0)
+        self.assertEqual(res['again'], 0)
+        self.assertTrue(res['same'])
+
     def test_row_gaps_are_closed_without_overlap(self):
         res = self.page.evaluate("""() => {
             const ts = getDisplayTables().filter(t => t !== 'hub'), hub = nodePos.hub, loose = [];

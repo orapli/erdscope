@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Viewer: large diagrams lay out and redraw faster.** Layouts and lines come
+  out the same; only the time spent computing them is lower.
+
+### Fixed
+
+- **Viewer: lines keep their distance in two rare cases.** Where a line ran
+  exactly along a table's margin (and was then needlessly re-routed after an
+  unrelated drag), and where another table touches the one a line attaches to.
+
 ## [0.14.0] - 2026-12-26
 
 ### Changed

@@ -7312,43 +7312,51 @@ function gridLayout(tables, preferredHub, adaptive) {
   // makes lines cross less or run shorter (straight lines between centers — the
   // routed lines aren't known yet, but follow the same shape).
   function reduceCrossings(comp, rows){
-    const edges=[], incident=new Map(comp.map(t=>[t,[]]));
+    // positions and edges live in flat arrays here: cost() below is the hot spot
+    const id=new Map(comp.map((t,i)=>[t,i])), incident=comp.map(()=>[]), from=[], to=[];
     comp.slice().sort().forEach(a=>[...adj.get(a)].sort().forEach(b=>{
       if(a>=b) return;
-      const i=edges.push([a,b])-1; incident.get(a).push(i); incident.get(b).push(i);
+      incident[id.get(a)].push(from.length); incident[id.get(b)].push(from.length);
+      from.push(id.get(a)); to.push(id.get(b));
     }));
+    const X=new Float64Array(comp.length), Y=new Float64Array(comp.length);
+    const load=()=>comp.forEach((t,i)=>{ X[i]=nodePos[t].x; Y[i]=nodePos[t].y; });
+    load();
+    const M=from.length, ownRun=new Int32Array(M);
+    let ownStamp=0;
     const byDepth=new Map();
     rows.forEach(r=>r.ts.forEach((t,i)=>{
       if(!byDepth.has(r.d)) byDepth.set(r.d,[]);
       byDepth.get(r.d).push({r,i});
     }));
     let work=ORDER_WORK;
-    const cross=(p,q,u,v)=>{
-      const o=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
-      return o(p,q,u)*o(p,q,v)<0 && o(u,v,p)*o(u,v,q)<0;
-    };
-    const cost=(a,b)=>{ // of every edge touching a or b, against all edges
-      const own=new Set([...incident.get(a), ...incident.get(b)]);
+    const cost=(ta,tb)=>{ // of every edge touching either table, against all edges
+      ownStamp++;
+      const own=[];
+      for(const list of [incident[id.get(ta)], incident[id.get(tb)]]) for(const i of list)
+        if(ownRun[i]!==ownStamp){ ownRun[i]=ownStamp; own.push(i); }
       let c=0;
-      own.forEach(i=>{
-        const [s,t]=edges[i], p=nodePos[s], q=nodePos[t];
-        c+=Math.hypot(p.x-q.x, p.y-q.y);
-        const x0=Math.min(p.x,q.x), x1=Math.max(p.x,q.x), y0=Math.min(p.y,q.y), y1=Math.max(p.y,q.y);
-        for(let j=0;j<edges.length;j++){
-          if(own.has(j) && j<=i) continue;
-          const [k,l]=edges[j]; if(k===s||k===t||l===s||l===t) continue;
-          const u=nodePos[k], v=nodePos[l];
-          if((u.x<x0&&v.x<x0)||(u.x>x1&&v.x>x1)||(u.y<y0&&v.y<y0)||(u.y>y1&&v.y>y1)) continue;
-          if(cross(p,q,u,v)) c+=ORDER_CROSS;
+      for(const i of own){
+        const s=from[i], t=to[i], px=X[s], py=Y[s], qx=X[t], qy=Y[t], dx=qx-px, dy=qy-py;
+        c+=Math.hypot(dx, dy);
+        const x0=Math.min(px,qx), x1=Math.max(px,qx), y0=Math.min(py,qy), y1=Math.max(py,qy);
+        for(let j=0;j<M;j++){
+          if(j<=i && ownRun[j]===ownStamp) continue; // that pair is counted once
+          const k=from[j], l=to[j]; if(k===s||k===t||l===s||l===t) continue;
+          const ux=X[k], uy=Y[k], vx=X[l], vy=Y[l];
+          if((ux<x0&&vx<x0)||(ux>x1&&vx>x1)||(uy<y0&&vy<y0)||(uy>y1&&vy>y1)) continue;
+          if((dx*(uy-py)-dy*(ux-px))*(dx*(vy-py)-dy*(vx-px))<0
+            && ((vx-ux)*(py-uy)-(vy-uy)*(px-ux))*((vx-ux)*(qy-uy)-(vy-uy)*(qx-ux))<0) c+=ORDER_CROSS;
         }
-      });
-      work-=own.size*edges.length;
+      }
+      work-=own.length*M;
       return c;
     };
     const swap=(m,n)=>{
       const a=m.r.ts[m.i], b=n.r.ts[n.i], p=nodePos[a];
       m.r.ts[m.i]=b; n.r.ts[n.i]=a;
       nodePos[a]=nodePos[b]; nodePos[b]=p;
+      for(const t of [a,b]){ const i=id.get(t); X[i]=nodePos[t].x; Y[i]=nodePos[t].y; }
     };
     for(let pass=0; pass<ORDER_PASSES && work>0; pass++){
       let better=false;
@@ -7366,6 +7374,7 @@ function gridLayout(tables, preferredHub, adaptive) {
         let x=mid-(r.ts.reduce((s,t)=>s+w(t)+gapX,0)-gapX)/2;
         r.ts.forEach(t=>{ nodePos[t]={x:x+w(t)/2, y:nodePos[t].y}; x+=w(t)+gapX; });
       });
+      load();
       if(!better) break;
     }
     // rows follow their neighbors sideways and can drift apart; pull each one
@@ -8650,13 +8659,21 @@ function segmentHitsBox(ax,ay,bx,by, b){
       || segSeg(ax,ay,bx,by, b.x1,b.y1,b.x0,b.y1)
       || segSeg(ax,ay,bx,by, b.x0,b.y1,b.x0,b.y0);
 }
-function polylineHitsObstacles(pts, edge){
+// Every table's expanded box except the edge's own two. Callers that test many
+// candidate lines build this once and pass it along.
+function obstacleBoxes(edge){
+  const out=[];
+  for(const t of edgeObstacles){
+    if(t===edge.source||t===edge.target) continue;
+    const box=edgeExpandedBox(t);
+    if(box) out.push(box);
+  }
+  return out;
+}
+function polylineHitsObstacles(pts, edge, boxes=obstacleBoxes(edge)){
   for(let i=0;i<pts.length-1;i++){
     const a=pts[i], b=pts[i+1];
-    for(const t of edgeObstacles){
-      if(t===edge.source||t===edge.target) continue;
-      const box=edgeExpandedBox(t);
-      if(!box) continue;
+    for(const box of boxes){
       if(segmentHitsBox(a.x,a.y,b.x,b.y, box)) return true;
     }
   }
@@ -8681,14 +8698,11 @@ function polylineHitsEndpointInteriors(pts, edge){
 }
 // Min distance from polyline AABB-per-segment to any non-endpoint expanded
 // box (0 if hits). Cheap and deterministic — only used for tie-breaking.
-function polylineMinClearance(pts, edge){
+function polylineMinClearance(pts, edge, boxes=obstacleBoxes(edge)){
   let min=Infinity;
   for(let i=0;i<pts.length-1;i++){
     const a=pts[i], b=pts[i+1];
-    for(const t of edgeObstacles){
-      if(t===edge.source||t===edge.target) continue;
-      const box=edgeExpandedBox(t);
-      if(!box) continue;
+    for(const box of boxes){
       if(segmentHitsBox(a.x,a.y,b.x,b.y, box)) return 0;
       const sx0=Math.min(a.x,b.x), sx1=Math.max(a.x,b.x);
       const sy0=Math.min(a.y,b.y), sy1=Math.max(a.y,b.y);
@@ -8823,19 +8837,20 @@ function routeEdge(edge){
   const sp=nodePos[edge.source], tp=nodePos[edge.target];
   const ss=nodeSize[edge.source]||calcSize(edge.source);
   const ts=nodeSize[edge.target]||calcSize(edge.target);
-  const cands=[];
+  const cands=[], boxes=obstacleBoxes(edge);
   function add(pts, kind, ord){
     const cleaned=cleanWaypoints(pts);
     if(cleaned.length<2||!firstLastLegsOk(cleaned)) return;
-    const blocked=polylineHitsObstacles(cleaned, edge)
+    const blocked=polylineHitsObstacles(cleaned, edge, boxes)
       || polylineHitsEndpointInteriors(cleaned, edge);
     cands.push({
       pts:cleaned, kind, ord, blocked,
       bends:routeBends(cleaned),
       len:routeLength(cleaned),
-      clear: blocked ? 0 : polylineMinClearance(cleaned, edge),
+      clear: blocked ? 0 : null, // filled in by clearOf() when a tie needs it
     });
   }
+  const clearOf=c=>c.clear ?? (c.clear=polylineMinClearance(c.pts, edge, boxes));
 
   // 1. direct straight between center-ray border anchors
   {
@@ -8868,52 +8883,48 @@ function routeEdge(edge){
     const epL=Math.min(sp.x-ss.w/2, tp.x-ts.w/2)-EDGE_LANE;
     const epR=Math.max(sp.x+ss.w/2, tp.x+ts.w/2)+EDGE_LANE;
     const midXs=[epL, epR, (sp.x+tp.x)/2];
-    for(const t of edgeObstacles){
-      if(t===edge.source||t===edge.target) continue;
-      const box=edgeExpandedBox(t);
-      if(!box) continue;
+    for(const box of boxes){
       const lo=Math.min(sp.x,tp.x), hi=Math.max(sp.x,tp.x);
       if(box.x1<lo-EDGE_LANE||box.x0>hi+EDGE_LANE) continue;
       midXs.push(box.x0-EDGE_LANE, box.x1+EDGE_LANE);
     }
     const seen=new Set();
-    midXs.forEach((mx,i)=>{
+    for(let i=0; i<midXs.length && seen.size<=8; i++){
+      const mx=midXs[i];
       // reject lanes that sit inside either endpoint's horizontal span
-      if(mx>sp.x-ss.w/2-EDGE_MIN_LEG && mx<sp.x+ss.w/2+EDGE_MIN_LEG) return;
-      if(mx>tp.x-ts.w/2-EDGE_MIN_LEG && mx<tp.x+ts.w/2+EDGE_MIN_LEG) return;
+      if(mx>sp.x-ss.w/2-EDGE_MIN_LEG && mx<sp.x+ss.w/2+EDGE_MIN_LEG) continue;
+      if(mx>tp.x-ts.w/2-EDGE_MIN_LEG && mx<tp.x+ts.w/2+EDGE_MIN_LEG) continue;
       const k=Math.round(mx);
-      if(seen.has(k)) return;
+      if(seen.has(k)) continue;
       seen.add(k);
-      if(seen.size>8) return;
+      if(seen.size>8) continue;
       const a0=sidePt(sp.x,sp.y,ss.w,ss.h, mx>=sp.x?'R':'L');
       const a3=sidePt(tp.x,tp.y,ts.w,ts.h, mx>=tp.x?'R':'L');
       add([a0,{x:mx,y:a0.y},{x:mx,y:a3.y},a3], 'ortho2-h', 10+i);
-    });
+    }
   }
   {
     const epT=Math.min(sp.y-ss.h/2, tp.y-ts.h/2)-EDGE_LANE;
     const epB=Math.max(sp.y+ss.h/2, tp.y+ts.h/2)+EDGE_LANE;
     const midYs=[epT, epB, (sp.y+tp.y)/2];
-    for(const t of edgeObstacles){
-      if(t===edge.source||t===edge.target) continue;
-      const box=edgeExpandedBox(t);
-      if(!box) continue;
+    for(const box of boxes){
       const lo=Math.min(sp.y,tp.y), hi=Math.max(sp.y,tp.y);
       if(box.y1<lo-EDGE_LANE||box.y0>hi+EDGE_LANE) continue;
       midYs.push(box.y0-EDGE_LANE, box.y1+EDGE_LANE);
     }
     const seen=new Set();
-    midYs.forEach((my,i)=>{
-      if(my>sp.y-ss.h/2-EDGE_MIN_LEG && my<sp.y+ss.h/2+EDGE_MIN_LEG) return;
-      if(my>tp.y-ts.h/2-EDGE_MIN_LEG && my<tp.y+ts.h/2+EDGE_MIN_LEG) return;
+    for(let i=0; i<midYs.length && seen.size<=8; i++){
+      const my=midYs[i];
+      if(my>sp.y-ss.h/2-EDGE_MIN_LEG && my<sp.y+ss.h/2+EDGE_MIN_LEG) continue;
+      if(my>tp.y-ts.h/2-EDGE_MIN_LEG && my<tp.y+ts.h/2+EDGE_MIN_LEG) continue;
       const k=Math.round(my);
-      if(seen.has(k)) return;
+      if(seen.has(k)) continue;
       seen.add(k);
-      if(seen.size>8) return;
+      if(seen.size>8) continue;
       const a0=sidePt(sp.x,sp.y,ss.w,ss.h, my>=sp.y?'B':'T');
       const a3=sidePt(tp.x,tp.y,ts.w,ts.h, my>=tp.y?'B':'T');
       add([a0,{x:a0.x,y:my},{x:a3.x,y:my},a3], 'ortho2-v', 20+i);
-    });
+    }
   }
 
   // Prefer clear routes; among those: fewer bends, shorter, more clearance, stable ord.
@@ -8925,7 +8936,7 @@ function routeEdge(edge){
     if(a.blocked!==b.blocked) return a.blocked?1:-1;
     if(a.bends!==b.bends) return a.bends-b.bends;
     if(Math.abs(a.len-b.len)>0.5) return a.len-b.len;
-    if(Math.abs(a.clear-b.clear)>0.5) return b.clear-a.clear;
+    if(Math.abs(clearOf(a)-clearOf(b))>0.5) return clearOf(b)-clearOf(a);
     return a.ord-b.ord;
   });
   const best=pool[0];
@@ -8933,7 +8944,7 @@ function routeEdge(edge){
   // If every orth candidate is blocked, fall back to a bounded perpendicular
   // cubic (legacy-style) — never silently claim a blocked orth path is fine.
   if(!best||best.blocked){
-    return routeEdgeBezierFallback(edge, sp, ss, tp, ts);
+    return routeEdgeBezierFallback(edge, sp, ss, tp, ts, boxes);
   }
   return {
     d: pathDFromPts(best.pts),
@@ -8947,7 +8958,7 @@ function routeEdge(edge){
 // Legacy cubic used only when no clean straight/orthogonal route exists.
 // Still tries increasing bends to reduce table crossings; never forces a
 // bend solely because multiple associations are consolidated.
-function routeEdgeBezierFallback(edge, sp, ss, tp, ts){
+function routeEdgeBezierFallback(edge, sp, ss, tp, ts, boxes=obstacleBoxes(edge)){
   const src=borderPt(sp.x,sp.y,ss.w,ss.h,tp.x,tp.y);
   const tgt=borderPt(tp.x,tp.y,ts.w,ts.h,sp.x,sp.y);
   const dx=tgt.x-src.x, dy=tgt.y-src.y;
@@ -8963,12 +8974,8 @@ function routeEdgeBezierFallback(edge, sp, ss, tp, ts){
     let blocked=0;
     const cbx0=Math.min(src.x,c1.x,c2.x,tgt.x), cbx1=Math.max(src.x,c1.x,c2.x,tgt.x);
     const cby0=Math.min(src.y,c1.y,c2.y,tgt.y), cby1=Math.max(src.y,c1.y,c2.y,tgt.y);
-    for(const t of edgeObstacles){
-      if(t===edge.source||t===edge.target) continue;
-      const p=nodePos[t], s=nodeSize[t];
-      if(!p||!s) continue;
-      const x0=p.x-s.w/2-EDGE_CLEAR, x1=p.x+s.w/2+EDGE_CLEAR;
-      const y0=p.y-s.h/2-EDGE_CLEAR, y1=p.y+s.h/2+EDGE_CLEAR;
+    for(const {x0,x1,y0,y1} of boxes){
+      if(blocked>=bestN) break; // already no better than the best so far
       if(x1<cbx0||x0>cbx1||y1<cby0||y0>cby1) continue;
       for(let i=1;i<14;i++){
         const q=i/14, u=1-q;
@@ -9009,7 +9016,8 @@ const LANE_MAX_CELLS=1500000;  // beyond this the lattice itself is too big
 // work budget (roughly a second): counted, not timed, so output is deterministic
 const LANE_MAX_POPS=6000000;
 const LANE_REFINE_POPS=2000000; // the improvement pass only runs while under this
-let _laneCache={key:null, routes:null};
+// `rest`: routeEdge() results for the edges `routes` has no entry for
+let _laneCache={key:null, routes:null, rest:null};
 
 // `moved` (a Set, after a drag): only edges touching those tables, or now blocked
 // by them, are re-routed; every other edge keeps the route it had.
@@ -9033,7 +9041,7 @@ function routeAllEdges(edges, moved){
     if(r){ routes.set(edgeKey(e), r); fixed.push(r); } else rest.push(e);
   });
   if(rest.length) routeLanes(rest, fixed, routes);
-  _laneCache={key, routes};
+  _laneCache={key, routes, rest:new Map()};
   return routes;
 }
 function edgeKey(e){ return e.source+'\u0000'+e.target; }
@@ -9060,13 +9068,15 @@ function routeLanes(edges, fixed, routes){
   const blocked=new Uint8Array(N);
   // how many routes run through a cell: [horizontally, vertically]; `diag`
   // marks cells under a diagonal straight edge or a self-relation loop
-  const used=[new Uint8Array(N), new Uint8Array(N)], diag=new Uint8Array(N);
+  const used=[new Uint16Array(N), new Uint16Array(N)], diag=new Uint8Array(N);
   const cellX=x=>Math.round((x-X0)/G), cellY=y=>Math.round((y-Y0)/G);
   edgeObstacles.forEach(t=>{
     const b=edgeExpandedBox(t); if(!b) return;
-    const i1=Math.floor((b.x1-X0)/G), j1=Math.floor((b.y1-Y0)/G);
-    for(let j=Math.ceil((b.y0-Y0)/G); j<=j1; j++)
-      for(let i=Math.ceil((b.x0-X0)/G); i<=i1; i++) blocked[j*W+i]=1;
+    // the epsilon keeps a line running exactly along a box edge out, float noise
+    // or not; polylineHitsObstacles() counts it as a hit
+    const E=1e-6, i1=Math.floor((b.x1-X0)/G+E), j1=Math.floor((b.y1-Y0)/G+E);
+    for(let j=Math.ceil((b.y0-Y0)/G-E); j<=j1; j++)
+      for(let i=Math.ceil((b.x0-X0)/G-E); i<=i1; i++) blocked[j*W+i]=1;
   });
   fixed.forEach(r=>{
     for(let q=0; q<r.pts.length-1; q++){
@@ -9085,7 +9095,12 @@ function routeLanes(edges, fixed, routes){
 
   const fixedEnds=fixed.flatMap(r=>[r.pts[0], r.pts[r.pts.length-1]]);
   // candidate ports of a table: [cell, axis, off-center cost, border point]
+  const portCache=new Map();
   function portsOf(t){
+    if(!portCache.has(t)) portCache.set(t, allPortsOf(t));
+    return portCache.get(t).filter(o=>!blocked[o[0]]);
+  }
+  function allPortsOf(t){
     const p=nodePos[t], s=nodeSize[t], out=[];
     const L=p.x-s.w/2, R=p.x+s.w/2, T=p.y-s.h/2, B=p.y+s.h/2;
     const iL=Math.floor((L-LANE_PORT_LEG-X0)/G), iR=Math.ceil((R+LANE_PORT_LEG-X0)/G);
@@ -9098,15 +9113,21 @@ function routeLanes(edges, fixed, routes){
       const x=X0+i*G, c=Math.round(Math.abs(x-p.x)/G/2);
       out.push([jT*W+i, 1, c, {x,y:T-2}], [jB*W+i, 1, c, {x,y:B+2}]);
     }
+    // a table right next to this one can cover the short leg between port and cell
+    const near=obstacleBoxes({source:t, target:t}).filter(b=>
+      b.x0<R+LANE_PORT_LEG+G && b.x1>L-LANE_PORT_LEG-G && b.y0<B+LANE_PORT_LEG+G && b.y1>T-LANE_PORT_LEG-G);
+    const free=o=>{
+      const i=o[0]%W, x=X0+i*G, y=Y0+(o[0]-i)/W*G;
+      return !near.some(b=>segmentHitsBox(o[3].x,o[3].y,x,y,b));
+    };
     // stay a marker's width away from where an already decided route attaches
     out.forEach(o=>{ if(fixedEnds.some(q=>Math.hypot(q.x-o[3].x,q.y-o[3].y)<LANE_G)) o[2]+=LANE_SHARE; });
-    return out.filter(o=>!blocked[o[0]]);
+    return out.filter(free);
   }
-  const enter=(cell,axis)=>LANE_STEP + LANE_SHARE*used[axis][cell]
-    + LANE_CROSS*(used[1-axis][cell]+diag[cell]);
 
   // state = cell*2 + axis (0 horizontal, 1 vertical)
   const dist=new Int32Array(N*2), prev=new Int32Array(N*2), stamp=new Int32Array(N*2);
+  const [usedH, usedV]=used;
   let run=0, pops=0;
   // An edge keeps out of the port-leg strip around its own two tables; otherwise
   // it could step back toward the table and bend under the end marker.
@@ -9133,19 +9154,23 @@ function routeLanes(edges, fixed, routes){
       gi0=Math.min(gi0,i); gi1=Math.max(gi1,i); gj0=Math.min(gj0,j); gj1=Math.max(gj1,j);
       goalAt.set(o[0]*2+o[1], o);
     });
-    const est=(i,j)=>LANE_AIM*(Math.max(gi0-i,0,i-gi1)+Math.max(gj0-j,0,j-gj1));
-    const buckets=[]; // bucket queue on integer costs; `at` = bucket being emptied
+    // `buckets` is a bucket queue on integer costs, `at` the bucket being
+    // emptied. This loop runs millions of times, hence the flat style.
+    const buckets=[];
     let open=0, at=0;
-    const push=(state,g,from)=>{
+    const push=(state,g,from,i,j)=>{
       if(stamp[state]===run && dist[state]<=g) return;
       stamp[state]=run; dist[state]=g; prev[state]=from;
-      const c=state>>1, i=c%W, f=Math.max(at, g+est(i,(c-i)/W));
-      (buckets[f]=buckets[f]||[]).push(state, g); open++;
+      const di=i<gi0 ? gi0-i : i>gi1 ? i-gi1 : 0, dj=j<gj0 ? gj0-j : j>gj1 ? j-gj1 : 0;
+      let f=g+LANE_AIM*(di+dj); if(f<at) f=at; // estimated total cost
+      const q=buckets[f];
+      if(q) q.push(state, g); else buckets[f]=[state, g];
+      open++;
     };
     starts.forEach(o=>{
-      const st=o[0]*2+o[1];
+      const st=o[0]*2+o[1], i=o[0]%W;
       startAt.set(st, o);
-      push(st, o[2]+LANE_SHARE*used[o[1]][o[0]], -1);
+      push(st, o[2]+LANE_SHARE*used[o[1]][o[0]], -1, i, (o[0]-i)/W);
     });
     let best=Infinity, end=-1;
     for(let f=0; f<buckets.length && open && f<best; f++){
@@ -9155,16 +9180,22 @@ function routeLanes(edges, fixed, routes){
         const st=q[k], g=q[k+1]; open--;
         if(dist[st]!==g) continue; // superseded
         if(++pops>LANE_MAX_POPS) return null;
-        const goal=goalAt.get(st);
-        if(goal && g+goal[2]<best){ best=g+goal[2]; end=st; }
         const c=st>>1, axis=st&1, i=c%W, j=(c-i)/W;
-        // turning is its own state change; reversing never pays off
-        for(let d=0; d<4; d++){
-          const a=d>>1, ni=i+(d===0)-(d===1), nj=j+(d===2)-(d===3);
-          if(ni<0||nj<0||ni>=W||nj>=H) continue;
-          const n=nj*W+ni; if(blocked[n]) continue;
-          push(n*2+a, g+enter(n,a)+(a!==axis ? LANE_BEND+LANE_SHARE*used[a][c] : 0), st);
+        if(i>=gi0 && i<=gi1 && j>=gj0 && j<=gj1){
+          const goal=goalAt.get(st);
+          if(goal && g+goal[2]<best){ best=g+goal[2]; end=st; }
         }
+        // turning is its own state change; reversing never pays off
+        const gh=g+LANE_STEP+(axis===0 ? 0 : LANE_BEND+LANE_SHARE*usedH[c]);
+        const gv=g+LANE_STEP+(axis===1 ? 0 : LANE_BEND+LANE_SHARE*usedV[c]);
+        let n=c+1;
+        if(i+1<W && !blocked[n]) push(n*2, gh+LANE_SHARE*usedH[n]+LANE_CROSS*(usedV[n]+diag[n]), st, i+1, j);
+        n=c-1;
+        if(i>0 && !blocked[n]) push(n*2, gh+LANE_SHARE*usedH[n]+LANE_CROSS*(usedV[n]+diag[n]), st, i-1, j);
+        n=c+W;
+        if(j+1<H && !blocked[n]) push(n*2+1, gv+LANE_SHARE*usedV[n]+LANE_CROSS*(usedH[n]+diag[n]), st, i, j+1);
+        n=c-W;
+        if(j>0 && !blocked[n]) push(n*2+1, gv+LANE_SHARE*usedV[n]+LANE_CROSS*(usedH[n]+diag[n]), st, i, j-1);
       }
       buckets[f]=null;
     }
@@ -9201,8 +9232,13 @@ function routeLanes(edges, fixed, routes){
     {d:pathDFromPts(r.pts), pts:r.pts, kind:'lane', thrSeed:longestSegmentMid(r.pts)}));
 }
 function drawAllEdges(parent, edges, moved){
-  const routes=routeAllEdges(edges, moved);
-  edges.forEach(e=>drawEdge(parent, e, routes.get(edgeKey(e))));
+  const routes=routeAllEdges(edges, moved), rest=_laneCache.rest;
+  edges.forEach(e=>{
+    const k=edgeKey(e);
+    let r=routes.get(k)||rest.get(k);
+    if(!r && e.source!==e.target && nodePos[e.source] && nodePos[e.target]) rest.set(k, r=routeEdge(e));
+    drawEdge(parent, e, r);
+  });
 }
 
 // `planned`: this edge's route from routeAllEdges(), when drawing the whole diagram
