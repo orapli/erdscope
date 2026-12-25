@@ -6117,6 +6117,149 @@ def _build_html_grid_fixture():
     return out
 
 
+@unittest.skipUnless(HAVE_PLAYWRIGHT, 'playwright not installed')
+class TestLaneRouting(unittest.TestCase):
+    """Whole-diagram routing (routeAllEdges) and the row-gap compaction."""
+
+    @classmethod
+    def setUpClass(cls):
+        # a hub with 24 dependents of very different heights, some of them
+        # related to each other: wraps into several rows, so many edges must
+        # detour around tables
+        names = [f'spoke_{i:02d}' for i in range(24)]
+        table_rows = [('hub', '')] + [(n, '') for n in names]
+        col_rows = [_col('hub', 'id', key='PRI')]
+        col_rows += [_col('hub', f'attr_{k}') for k in range(8)]
+        fk_rows = []
+        for i, n in enumerate(names):
+            col_rows += [_col(n, 'id', key='PRI'), _col(n, 'hub_id', key='MUL')]
+            col_rows += [_col(n, f'attr_{k}') for k in range((i * 5) % 12)]
+            fk_rows.append((n, 'hub_id', 'hub'))
+            if i % 3 == 0 and i:
+                col_rows.append(_col(n, 'peer_id', key='MUL'))
+                fk_rows.append((n, 'peer_id', names[(i * 7) % 24]))
+        tables = erd.mysql_ir(table_rows, col_rows, fk_rows, [('hub', 'PRIMARY', 0, 1, 'id')])
+        cls.path = Path(tempfile.mkdtemp()) / 'lanes.html'
+        erd._finish(tables, SimpleNamespace(
+            output=str(cls.path), models=None, excel=None, max_rows=15,
+            only=None, exclude=None, infer_fk=False), 'e2e_lanes')
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def setUp(self):
+        self.page = self.browser.new_page(viewport={'width': 1400, 'height': 900})
+        self.addCleanup(self.page.close)
+        self.page.goto(self.path.as_uri())
+        self.page.wait_for_function('Object.keys(nodePos).length > 0')
+        self.page.evaluate("""() => {
+            layoutOrientation = 'vertical';
+            for (const k in nodePos) delete nodePos[k];
+            renderDiagram();
+            // self-relations (spoke_12 has one) are loops, not planned routes
+            window.planned = () => {
+                const es = getDisplayEdges(getDisplayTables()).filter(e => e.source !== e.target);
+                const rs = routeAllEdges(es);
+                return es.map(e => ({e, r: rs.get(edgeKey(e))}));
+            };
+        }""")
+
+    def test_every_edge_is_planned_and_clears_the_tables(self):
+        res = self.page.evaluate("""() => planned().map(({e, r}) => ({
+            id: e.source + '-' + e.target, kind: r && r.kind,
+            hits: !r || polylineHitsObstacles(r.pts, e) || polylineHitsEndpointInteriors(r.pts, e),
+            legs: r && firstLastLegsOk(r.pts)}))""")
+        self.assertGreater(sum(x['kind'] == 'lane' for x in res), 5, 'fixture should force detours')
+        for x in res:
+            self.assertIn(x['kind'], ('straight', 'lane'), x)
+            self.assertFalse(x['hits'], x)
+            self.assertTrue(x['legs'], x)
+
+    def test_straight_is_kept_exactly_when_clear(self):
+        bad = self.page.evaluate("""() => planned()
+            .filter(({e, r}) => (r.kind === 'straight') !== !!routeStraight(e)).length""")
+        self.assertEqual(bad, 0)
+
+    def test_lanes_do_not_run_on_top_of_each_other(self):
+        shared = self.page.evaluate("""() => {
+            const segs = [];
+            planned().forEach(({r}, n) => { for (let i = 0; i < r.pts.length - 1; i++) {
+                const a = r.pts[i], b = r.pts[i+1];
+                if (Math.abs(a.x-b.x) < .5) segs.push([n, 'v', a.x, Math.min(a.y,b.y), Math.max(a.y,b.y)]);
+                else if (Math.abs(a.y-b.y) < .5) segs.push([n, 'h', a.y, Math.min(a.x,b.x), Math.max(a.x,b.x)]);
+            }});
+            const out = [];
+            segs.forEach((s, i) => segs.slice(i+1).forEach(t => {
+                if (s[0] !== t[0] && s[1] === t[1] && Math.abs(s[2]-t[2]) < 4
+                    && Math.min(s[4],t[4]) - Math.max(s[3],t[3]) > 6) out.push([s, t]);
+            }));
+            return out;
+        }""")
+        self.assertEqual(shared, [])
+
+    def test_plan_is_deterministic(self):
+        same = self.page.evaluate("""() => {
+            const a = planned().map(x => x.r.d).join();
+            _laneCache = {key: null, routes: null};
+            return a === planned().map(x => x.r.d).join();
+        }""")
+        self.assertTrue(same)
+
+    def test_drop_keeps_unaffected_routes(self):
+        res = self.page.evaluate("""() => {
+            const before = new Map(planned().map(({e, r}) => [edgeKey(e), r.d]));
+            nodePos.spoke_05 = {x: nodePos.spoke_05.x + 12, y: nodePos.spoke_05.y + 8};
+            const es = getDisplayEdges(getDisplayTables()).filter(e => e.source !== e.target);
+            const old = _laneCache.routes, after = routeAllEdges(es, new Set(['spoke_05']));
+            let changed = 0, wrong = 0, hits = 0;
+            es.forEach(e => {
+                const k = edgeKey(e), r = after.get(k);
+                if (polylineHitsObstacles(r.pts, e)) hits++;
+                if (before.get(k) === r.d) return;
+                changed++;
+                if (e.source !== 'spoke_05' && e.target !== 'spoke_05'
+                    && !polylineHitsObstacles(old.get(k).pts, e)) wrong++;
+            });
+            return {changed, wrong, hits};
+        }""")
+        self.assertGreater(res['changed'], 0)
+        self.assertEqual((res['wrong'], res['hits']), (0, 0))
+
+    def test_edges_that_cannot_be_planned_are_still_drawn(self):
+        # overlapping tables leave no free port
+        n = self.page.evaluate("""() => {
+            getDisplayTables().forEach(t => { nodePos[t] = {x: 0, y: 0}; });
+            nodePos.spoke_01 = {x: 5, y: 5};
+            renderDiagram();
+            return [document.querySelectorAll('.er-edge path').length,
+                    getDisplayEdges(getDisplayTables()).length];
+        }""")
+        self.assertEqual(n[0], n[1])
+
+    def test_row_gaps_are_closed_without_overlap(self):
+        res = self.page.evaluate("""() => {
+            const ts = getDisplayTables().filter(t => t !== 'hub'), hub = nodePos.hub, loose = [];
+            const box = t => ({x: nodePos[t].x, w: nodeSize[t].w, h: nodeSize[t].h,
+                               y: nodePos[t].y});
+            ts.forEach(t => {
+                const a = box(t), dir = a.y > hub.y ? 1 : -1;
+                const near = (a.y - hub.y) * dir - a.h/2;
+                // must rest against the hub's band or a table in its own column
+                const stops = [nodeSize.hub.h/2];
+                ts.forEach(o => { const b = box(o), d = (b.y - hub.y) * dir;
+                    if (o !== t && d > 0 && d < near && Math.abs(a.x-b.x) < (a.w+b.w)/2 + 40) stops.push(d + b.h/2);
+                });
+                if (Math.abs(near - Math.max(...stops) - 60) > 1) loose.push(t);
+            });
+            return {loose, overlap: anyNodeOverlap(getDisplayTables())};
+        }""")
+        self.assertEqual(res, {'loose': [], 'overlap': False})
+
+
 class TestSchemaGridModal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

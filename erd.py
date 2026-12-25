@@ -7289,6 +7289,8 @@ function gridLayout(tables, preferredHub, adaptive) {
       });
     });
 
+    closeRowGaps(comp, hub);
+
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
     comp.forEach(t=>{
       const p=nodePos[t], s=nodeSize[t]||calcSize(t);
@@ -7296,6 +7298,29 @@ function gridLayout(tables, preferredHub, adaptive) {
       x1=Math.max(x1,p.x+s.w/2); y1=Math.max(y1,p.y+s.h/2);
     });
     return {comp, x0, y0, w:x1-x0, h:y1-y0};
+  }
+
+  // A row is as tall as its tallest table, which leaves a hole over/under every
+  // shorter one. Slide each table toward the hub until it is gapY away from
+  // whatever is in its own column; x never changes, and nothing passes the hub's
+  // edge, so the first row still starts below (or ends above) it.
+  function closeRowGaps(comp, hub){
+    const h=t=>(nodeSize[t]||calcSize(t)).h, w=t=>(nodeSize[t]||calcSize(t)).w;
+    const hy=nodePos[hub].y, edge=h(hub)/2+gapY;
+    [1,-1].forEach(dir=>{ // 1: below the hub, -1: above it
+      const near=t=>(nodePos[t].y-hy)*dir-h(t)/2; // near edge's distance from the hub's center
+      const placed=[];
+      comp.filter(t=>t!==hub && (nodePos[t].y-hy)*dir>0)
+        .map(t=>[near(t),t]).sort((a,b)=>a[0]-b[0]||a[1].localeCompare(b[1]))
+        .forEach(([,t])=>{
+          let at=edge;
+          placed.forEach(o=>{
+            if(Math.abs(nodePos[t].x-nodePos[o].x)<(w(t)+w(o))/2+gapX-1) at=Math.max(at, near(o)+h(o)+gapY);
+          });
+          nodePos[t].y=hy+dir*(at+h(t)/2);
+          placed.push(t);
+        });
+    });
   }
 
   // Horizontal overview placement: hub near the component center, depth-1
@@ -7976,7 +8001,7 @@ function renderDiagram() {
   erMain.appendChild(edgeG);
   erMain.appendChild(nodeG);
   edgeObstacles=tables;
-  edges.forEach(e => drawEdge(edgeG, e));
+  drawAllEdges(edgeG, edges);
   tables.forEach(n => drawNode(nodeG, n, displaySet));
   // group frames are computed from nodePos/nodeSize, which layoutAll() and
   // drawNode() above just finalized for this render — draw after both.
@@ -8466,10 +8491,13 @@ let edgeObstacles=[]; // display tables, set right before edges are drawn
 //   2. one-bend orthogonal L
 //   3. two-bend orthogonal dogleg (H-first and V-first, small lane set)
 //   4. bounded Bézier fallback only when nothing orthogonal clears
+// This is the one-edge-at-a-time router (drag frames, and the fallback for
+// routeAllEdges() below, which plans a full draw).
 // Association count never forces a bend. Group frames are not obstacles.
 const EDGE_CLEAR=8;     // expanded-table clearance margin (px)
 const EDGE_MIN_LEG=10;  // minimum first/last orth leg to avoid marker zigzags
 const EDGE_LANE=20;     // dogleg lane offset past expanded bounds
+const SELF_LOOP_W=33;   // self-relation loop reach; must fit the 40px column gap
 const CURVE_T=0.2;      // Bézier control fraction (fallback only)
 
 function edgeExpandedBox(name){
@@ -8860,7 +8888,206 @@ function routeEdgeBezierFallback(edge, sp, ss, tp, ts){
   };
 }
 
-function drawEdge(parent, edge) {
+// ── Whole-diagram lane routing ──────────────────────────────────────────────
+// routeEdge() above looks at one edge in isolation, so edges that all need a
+// detour pile onto the same side-center port and the same corridor. For a full
+// draw, routeAllEdges() keeps every edge whose straight segment is clear and
+// routes the rest together on a lattice: A* around the tables, where cells
+// already used by another edge cost extra. Ports spread along the table sides
+// for the same reason. Drag frames still use routeEdge() alone — one edge per
+// mousemove has to stay cheap — and the drop comes back through here.
+const LANE_G=10;            // lattice pitch = distance between parallel lanes
+const LANE_PORT_LEG=14;     // straight run out of a table, long enough for the marker
+const LANE_AIM=3;            // estimate per cell to go; above LANE_STEP = search less, accept near-best
+const LANE_STEP=2, LANE_BEND=16, LANE_SHARE=40, LANE_CROSS=30;
+const LANE_MAX_CELLS=1500000;  // beyond this the lattice itself is too big
+// work budget (roughly a second): counted, not timed, so output is deterministic
+const LANE_MAX_POPS=6000000;
+const LANE_REFINE_POPS=2000000; // the improvement pass only runs while under this
+let _laneCache={key:null, routes:null};
+
+// `moved` (a Set, after a drag): only edges touching those tables, or now blocked
+// by them, are re-routed; every other edge keeps the route it had.
+function routeAllEdges(edges, moved){
+  const key=edgeObstacles.map(t=>{
+    const p=nodePos[t], s=nodeSize[t];
+    return p&&s ? `${t}:${p.x},${p.y},${s.w},${s.h}` : t;
+  }).join('|')+'#'+edges.map(e=>e.source+'>'+e.target).join('|');
+  if(_laneCache.key===key) return _laneCache.routes;
+  const before=moved && _laneCache.routes;
+  const routes=new Map(), fixed=[], rest=[];
+  edges.forEach(e=>{
+    if(e.source===e.target||!nodePos[e.source]||!nodePos[e.target]) return;
+    let r=null;
+    if(before && !moved.has(e.source) && !moved.has(e.target)){
+      r=before.get(edgeKey(e));
+      if(!r) return; // was beyond the work budget, still is
+      if(polylineHitsObstacles(r.pts, e)) r=null;
+    }
+    r=r||routeStraight(e);
+    if(r){ routes.set(edgeKey(e), r); fixed.push(r); } else rest.push(e);
+  });
+  if(rest.length) routeLanes(rest, fixed, routes);
+  _laneCache={key, routes};
+  return routes;
+}
+function edgeKey(e){ return e.source+'\u0000'+e.target; }
+function routeStraight(edge){
+  const sp=nodePos[edge.source], tp=nodePos[edge.target];
+  const ss=nodeSize[edge.source]||calcSize(edge.source);
+  const ts=nodeSize[edge.target]||calcSize(edge.target);
+  const pts=cleanWaypoints([borderPt(sp.x,sp.y,ss.w,ss.h,tp.x,tp.y),
+                            borderPt(tp.x,tp.y,ts.w,ts.h,sp.x,sp.y)]);
+  if(pts.length<2 || polylineHitsObstacles(pts, edge) || polylineHitsEndpointInteriors(pts, edge)) return null;
+  return {d:pathDFromPts(pts), pts, kind:'straight', thrSeed:longestSegmentMid(pts)};
+}
+
+// Adds a 'lane' route to `routes` for each edge it can place, steering around
+// the already decided `fixed` ones. An edge it can't
+// (tables overlapping after a manual drag, budget spent) is simply left out,
+// and drawEdge falls back to routeEdge().
+function routeLanes(edges, fixed, routes){
+  const G=LANE_G, bb=layoutBBoxOf(edgeObstacles);
+  if(!bb) return;
+  const margin=G*12, X0=Math.floor(bb.x0/G)*G-margin, Y0=Math.floor(bb.y0/G)*G-margin;
+  const W=Math.ceil((bb.x1-X0+margin)/G)+1, H=Math.ceil((bb.y1-Y0+margin)/G)+1, N=W*H;
+  if(N>LANE_MAX_CELLS) return;
+  const blocked=new Uint8Array(N);
+  // how many routes run through a cell: [horizontally, vertically]; `diag`
+  // marks cells under a diagonal straight edge or a self-relation loop
+  const used=[new Uint8Array(N), new Uint8Array(N)], diag=new Uint8Array(N);
+  const cellX=x=>Math.round((x-X0)/G), cellY=y=>Math.round((y-Y0)/G);
+  edgeObstacles.forEach(t=>{
+    const b=edgeExpandedBox(t); if(!b) return;
+    const i1=Math.floor((b.x1-X0)/G), j1=Math.floor((b.y1-Y0)/G);
+    for(let j=Math.ceil((b.y0-Y0)/G); j<=j1; j++)
+      for(let i=Math.ceil((b.x0-X0)/G); i<=i1; i++) blocked[j*W+i]=1;
+  });
+  fixed.forEach(r=>{
+    for(let q=0; q<r.pts.length-1; q++){
+      const a=r.pts[q], b=r.pts[q+1], n=Math.ceil(routeLength([a,b])/G);
+      const into=Math.abs(a.y-b.y)<1 ? used[0] : Math.abs(a.x-b.x)<1 ? used[1] : diag;
+      for(let k=0;k<=n;k++) into[cellY(a.y+(b.y-a.y)*k/n)*W+cellX(a.x+(b.x-a.x)*k/n)]=1;
+    }
+  });
+  getDisplayEdges(edgeObstacles).forEach(e=>{
+    if(e.source!==e.target||!nodePos[e.source]) return;
+    const p=nodePos[e.source], s=nodeSize[e.source];
+    const x=p.x+s.w/2, y=p.y-s.h/2;
+    for(let j=cellY(y-10); j<=cellY(y+34); j++)
+      for(let i=cellX(x); i<=cellX(x+SELF_LOOP_W); i++) diag[j*W+i]=3;
+  });
+
+  const fixedEnds=fixed.flatMap(r=>[r.pts[0], r.pts[r.pts.length-1]]);
+  // candidate ports of a table: [cell, axis, off-center cost, border point]
+  function portsOf(t){
+    const p=nodePos[t], s=nodeSize[t], out=[];
+    const L=p.x-s.w/2, R=p.x+s.w/2, T=p.y-s.h/2, B=p.y+s.h/2;
+    const iL=Math.floor((L-LANE_PORT_LEG-X0)/G), iR=Math.ceil((R+LANE_PORT_LEG-X0)/G);
+    const jT=Math.floor((T-LANE_PORT_LEG-Y0)/G), jB=Math.ceil((B+LANE_PORT_LEG-Y0)/G);
+    for(let j=Math.ceil((T+8-Y0)/G); j<=Math.floor((B-8-Y0)/G); j++){
+      const y=Y0+j*G, c=Math.round(Math.abs(y-p.y)/G/2);
+      out.push([j*W+iL, 0, c, {x:L-2,y}], [j*W+iR, 0, c, {x:R+2,y}]);
+    }
+    for(let i=Math.ceil((L+8-X0)/G); i<=Math.floor((R-8-X0)/G); i++){
+      const x=X0+i*G, c=Math.round(Math.abs(x-p.x)/G/2);
+      out.push([jT*W+i, 1, c, {x,y:T-2}], [jB*W+i, 1, c, {x,y:B+2}]);
+    }
+    // stay a marker's width away from where an already decided route attaches
+    out.forEach(o=>{ if(fixedEnds.some(q=>Math.hypot(q.x-o[3].x,q.y-o[3].y)<LANE_G)) o[2]+=LANE_SHARE; });
+    return out.filter(o=>!blocked[o[0]]);
+  }
+  const enter=(cell,axis)=>LANE_STEP + LANE_SHARE*used[axis][cell]
+    + LANE_CROSS*(used[1-axis][cell]+diag[cell]);
+
+  // state = cell*2 + axis (0 horizontal, 1 vertical)
+  const dist=new Int32Array(N*2), prev=new Int32Array(N*2), stamp=new Int32Array(N*2);
+  let run=0, pops=0;
+  function search(edge){
+    const starts=portsOf(edge.source), goals=portsOf(edge.target);
+    if(!starts.length||!goals.length) return null;
+    run++;
+    let gi0=W, gi1=0, gj0=H, gj1=0;
+    const goalAt=new Map(), startAt=new Map();
+    goals.forEach(o=>{
+      const i=o[0]%W, j=(o[0]-i)/W;
+      gi0=Math.min(gi0,i); gi1=Math.max(gi1,i); gj0=Math.min(gj0,j); gj1=Math.max(gj1,j);
+      goalAt.set(o[0]*2+o[1], o);
+    });
+    const est=(i,j)=>LANE_AIM*(Math.max(gi0-i,0,i-gi1)+Math.max(gj0-j,0,j-gj1));
+    const buckets=[]; // bucket queue on integer costs; `at` = bucket being emptied
+    let open=0, at=0;
+    const push=(state,g,from)=>{
+      if(stamp[state]===run && dist[state]<=g) return;
+      stamp[state]=run; dist[state]=g; prev[state]=from;
+      const c=state>>1, i=c%W, f=Math.max(at, g+est(i,(c-i)/W));
+      (buckets[f]=buckets[f]||[]).push(state, g); open++;
+    };
+    starts.forEach(o=>{
+      const st=o[0]*2+o[1];
+      startAt.set(st, o);
+      push(st, o[2]+LANE_SHARE*used[o[1]][o[0]], -1);
+    });
+    let best=Infinity, end=-1;
+    for(let f=0; f<buckets.length && open && f<best; f++){
+      const q=buckets[f]; if(!q) continue;
+      at=f;
+      for(let k=0; k<q.length; k+=2){
+        const st=q[k], g=q[k+1]; open--;
+        if(dist[st]!==g) continue; // superseded
+        if(++pops>LANE_MAX_POPS) return null;
+        const goal=goalAt.get(st);
+        if(goal && g+goal[2]<best){ best=g+goal[2]; end=st; }
+        const c=st>>1, axis=st&1, i=c%W, j=(c-i)/W;
+        // turning is its own state change; reversing never pays off
+        for(let d=0; d<4; d++){
+          const a=d>>1, ni=i+(d===0)-(d===1), nj=j+(d===2)-(d===3);
+          if(ni<0||nj<0||ni>=W||nj>=H) continue;
+          const n=nj*W+ni; if(blocked[n]) continue;
+          push(n*2+a, g+enter(n,a)+(a!==axis ? LANE_BEND+LANE_SHARE*used[a][c] : 0), st);
+        }
+      }
+      buckets[f]=null;
+    }
+    if(end<0) return null;
+    const states=[];
+    for(let st=end; st>=0; st=prev[st]) states.push(st);
+    states.reverse();
+    const marks=[];
+    states.forEach((st,k)=>{
+      marks.push(st);
+      if(k && (st&1)!==(states[k-1]&1)) marks.push((states[k-1]>>1)*2+(st&1)); // corner uses both axes
+    });
+    const pts=cleanWaypoints([startAt.get(states[0])[3],
+      ...states.map(st=>{ const c=st>>1, i=c%W; return {x:X0+i*G, y:Y0+(c-i)/W*G}; }),
+      goalAt.get(end)[3]]);
+    return {pts, marks};
+  }
+  const mark=(marks,by)=>marks.forEach(st=>{ used[st&1][st>>1]+=by; });
+  const span=e=>Math.hypot(nodePos[e.source].x-nodePos[e.target].x, nodePos[e.source].y-nodePos[e.target].y);
+  const order=edges.map(e=>[span(e),e]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+  const found=new Map();
+  // second pass: every edge gets one chance to improve now that all are down
+  for(let pass=0; pass<2; pass++){
+    const limit=pass ? LANE_REFINE_POPS : LANE_MAX_POPS;
+    for(const e of order){
+      if(pops>limit) break;
+      const old=found.get(e);
+      if(old) mark(old.marks,-1);
+      const r=search(e)||old;
+      if(r){ found.set(e,r); mark(r.marks,1); }
+    }
+  }
+  found.forEach((r,e)=>routes.set(edgeKey(e),
+    {d:pathDFromPts(r.pts), pts:r.pts, kind:'lane', thrSeed:longestSegmentMid(r.pts)}));
+}
+function drawAllEdges(parent, edges, moved){
+  const routes=routeAllEdges(edges, moved);
+  edges.forEach(e=>drawEdge(parent, e, routes.get(edgeKey(e))));
+}
+
+// `planned`: this edge's route from routeAllEdges(), when drawing the whole diagram
+function drawEdge(parent, edge, planned) {
   const sp=nodePos[edge.source], tp=nodePos[edge.target];
   if(!sp||!tp) return;
   const card=edgeCard(edge);
@@ -8875,9 +9102,9 @@ function drawEdge(parent, edge) {
   // self-referential association: compact loop (curve is appropriate here)
   if(edge.source===edge.target){
     const s=nodeSize[edge.source]||calcSize(edge.source);
-    const rx=sp.x+s.w/2, ty=sp.y-s.h/2;
+    const rx=sp.x+s.w/2, ty=sp.y-s.h/2, c=SELF_LOOP_W/.75; // a cubic reaches 3/4 of its control offset
     g.appendChild(svgEl('path',{
-      d:`M ${rx} ${ty+34} C ${rx+58} ${ty+34}, ${rx+58} ${ty-20}, ${rx} ${ty+6}`,
+      d:`M ${rx} ${ty+34} C ${rx+c} ${ty+34}, ${rx+c} ${ty-20}, ${rx} ${ty+6}`,
       'marker-start':`url(#${mk(edge.source)})`,
       'marker-end':`url(#${mk(edge.target)})`,
     }));
@@ -8885,7 +9112,7 @@ function drawEdge(parent, edge) {
     return;
   }
 
-  const route=routeEdge(edge);
+  const route=planned||routeEdge(edge);
   g.appendChild(svgEl('path',{
     d:route.d,
     'marker-start':`url(#${mk(edge.source)})`,
@@ -10324,6 +10551,7 @@ window.addEventListener('mouseup', e=>{
       updateUndoRedoUI();
     }
     dragUndoSnapshot=null;
+    const moved=dragSet;
     dragSet=new Set(); dragGroupStart={}; dragEdgeCache=null; dragIsGroup=false;
     // dragMoved stays set: the click event fires after mouseup and must see it.
     // If no click follows (released outside the node/window), clear it on the
@@ -10332,7 +10560,7 @@ window.addEventListener('mouseup', e=>{
     svg.classList.remove('node-drag');
     drawSnapGuides([]);
     const eL=document.getElementById('edge-layer');
-    if(eL){eL.innerHTML='';edgeObstacles=getDisplayTables();getDisplayEdges(edgeObstacles).forEach(e2=>drawEdge(eL,e2));updateEdgeHighlight();}
+    if(eL){eL.innerHTML='';edgeObstacles=getDisplayTables();drawAllEdges(eL,getDisplayEdges(edgeObstacles),moved);updateEdgeHighlight();}
     updateGroupFrames(); // full, guaranteed-correct redraw once, same as edges above
     return;
   }
