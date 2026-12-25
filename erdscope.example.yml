@@ -57,6 +57,9 @@ max_rows: 15
 # FK constraint (deliberately, to show what an inferred edge looks like).
 infer_fk: true
 
+# Findings of `erdscope --lint` to accept: RULE or RULE:table-glob.
+# lint_ignore: [isolated-table, "fk-without-index:legacy_*"]
+
 # only: ["user*", "order*"]
 # exclude: ["*_logs"]
 

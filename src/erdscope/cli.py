@@ -95,6 +95,27 @@ def main():
     p.add_argument('--diff-format', choices=('text', 'json'), default='text',
                    help='With --diff, render the difference as human-readable text '
                         '(default) or as deterministic JSON')
+    p.add_argument('--diff-html', metavar='FILE.html', default=None,
+                   help='With --diff, also write the difference as an interactive diagram: '
+                        'added / removed / changed tables, columns and relations are '
+                        'marked, removed ones stay visible. Exit codes are unchanged')
+    p.add_argument('--lint', action='store_true',
+                   help='Also review the schema and print the findings to stdout: tables '
+                        'without a primary key, foreign keys without an index, foreign '
+                        'keys whose type differs from the referenced key, isolated tables. '
+                        'Affected tables are marked in the HTML. Index and type checks '
+                        'need a database or db/schema.rb as the source')
+    p.add_argument('--lint-fail', action='store_true',
+                   help='With --lint, exit 1 when there is at least one warning (after '
+                        'writing all outputs)')
+    p.add_argument('--lint-format', choices=('text', 'json'), default='text',
+                   help='With --lint, print the findings as text (default) or JSON')
+    p.add_argument('--lint-ignore', action='append', metavar='RULE[:TABLE]',
+                   default=argparse.SUPPRESS,
+                   help='With --lint, ignore a rule, optionally only for tables matching a '
+                        'glob (e.g. fk-without-index:legacy_*; `*:audit_*` for every rule). '
+                        'Repeatable; comma-separated lists accepted; also settable as '
+                        'config `lint_ignore`')
     p.add_argument('--max-rows', type=int, default=argparse.SUPPRESS,
                    help='Max column rows shown per table before scrolling (default: 15)')
     p.add_argument('--only', action='append', metavar='PATTERN', default=argparse.SUPPRESS,
@@ -130,6 +151,19 @@ def main():
 
     if getattr(args, 'no_html', False) and hasattr(args, 'output'):
         sys.exit('Error: --no-html cannot be combined with -o/--output')
+    if args.diff_html is not None:
+        if args.diff is None:
+            _diff_fail('--diff-html needs --diff SNAPSHOT.json')
+        if args.diff_html in ('', '-'):
+            _diff_fail('--diff-html needs a file path')
+        if Path(args.diff_html).resolve() == Path(args.diff).resolve():
+            _diff_fail('--diff-html would overwrite the --diff snapshot')
+    if args.lint and args.diff is not None:
+        _diff_fail('--lint cannot be combined with --diff')
+    if not args.lint and (args.lint_fail or args.lint_format != 'text'
+                          or hasattr(args, 'lint_ignore')):
+        message = '--lint-fail/--lint-format/--lint-ignore need --lint'
+        _diff_fail(message) if args.diff is not None else sys.exit(f'Error: {message}')
 
     if args.database == 'demo':
         run_demo(args)
@@ -330,7 +364,7 @@ def _run_pipeline(args):
     # `_finish` resolves them itself against its own final IR.
     _finish(tables, args, _resolve_title(config, url, fw_root, getattr(args, 'output', None)),
             notes=config_notes, notes_label=cfg_label,
-            groups=config_groups, groups_label=cfg_label)
+            groups=config_groups, groups_label=cfg_label, lint_layers=layers)
 
 def serialize_for_viewer(tables):
     """Convert the internal merged IR to the shape the HTML viewer JSON and the
@@ -349,6 +383,7 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        t.pop('_fks', None)  # constraint details for --lint, never output
         for ix in t.get('indexes', []):
             ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):
@@ -405,6 +440,16 @@ _EMIT_OUTPUTS = (
 )
 
 
+def _script_json(payload):
+    """JSON for the viewer's data script block. `<` and `>` are escaped as
+    \\u003c/\\u003e (still valid JSON, same rule as the viewer's
+    safeJsonForScript): a comment containing "</script>" or "<!--<script" could
+    otherwise end or hijack the block (comments are free text straight from the
+    database)."""
+    return (json.dumps(payload, ensure_ascii=False)
+            .replace('<', '\\u003c').replace('>', '\\u003e'))
+
+
 def _render_html(max_rows, title, data_json):
     """Fill the viewer template's placeholders in ONE pass, so text substituted
     for one placeholder is never re-scanned for another: a title or a
@@ -419,7 +464,7 @@ def _render_html(max_rows, title, data_json):
 
 
 def _finish(tables, args, title_name, notes=None, notes_label='config',
-            groups=None, groups_label='config'):
+            groups=None, groups_label='config', lint_layers=()):
     """Shared tail: FK inference, notes resolution, --only/--exclude filtering,
     HTML generation.
 
@@ -467,6 +512,15 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         t['fk_columns'] = sorted({a['foreign_key'] for a in t['associations']
                                   if a.get('foreign_key')})
 
+    # --lint judges the complete schema, before --only/--exclude: a table isn't
+    # isolated just because its neighbour was filtered out of this diagram.
+    lint = getattr(args, 'lint', False)
+    if lint:
+        lint_ignores = parse_lint_ignore(getattr(args, 'lint_ignore', None),
+                                         lambda m: sys.exit(f'Error: {m}'))
+        scope = lint_scope(lint_layers)
+        findings = filter_lint(lint_tables(tables, scope), lint_ignores)
+
     def patterns(args_list):
         return [pat for arg in args_list for pat in arg.split(',') if pat]
 
@@ -480,6 +534,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         if not tables:
             sys.exit('Error: no tables left after --only/--exclude filtering')
         print(f'Filtered: {len(tables)} tables', file=sys.stderr)
+    if lint:
+        findings = [f for f in findings if f['table'] in tables]
 
     # Sol finding #1: drop table/relation notes whose table(s) didn't survive
     # --only/--exclude — their design info must not leak into the HTML for a
@@ -561,8 +617,27 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
                                           include_provenance=getattr(args, 'diff_provenance', False))
             rendered = (render_json(diff_result) if args.diff_format == 'json'
                        else render_text(diff_result))
+            diff_html = getattr(args, 'diff_html', None)
+            if diff_html:
+                payload = {'tables': diff_viewer_tables(
+                    serialize_for_viewer(tables), serialize_for_viewer(right_schema['tables']),
+                    left_schema, right_schema, diff_result,
+                    include_provenance=getattr(args, 'diff_provenance', False))}
+                if notes_data:
+                    payload['notes'] = notes_data
+                if groups_data:
+                    payload['groups'] = groups_data
+                payload['diff'] = diff_viewer_summary(diff_result, Path(diff_path).name)
+                diff_page = _render_html(args.max_rows, f'{title_name} — schema diff',
+                                         _script_json(payload))
         except Exception as e:
             _diff_fail(f'--diff {diff_path!r}: snapshot is malformed ({e!r})')
+        if diff_html:
+            try:
+                _write_text_lf(Path(diff_html), diff_page)
+            except OSError as e:
+                _diff_fail(f'--diff-html {diff_html!r}: {e.strerror or e}')
+            print(f'Generated: {diff_html}', file=sys.stderr)
         sys.stdout.write(rendered)
         if diff_is_empty(diff_result):
             sys.exit(0)
@@ -570,10 +645,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     # Guard: --no-html must be accompanied by at least one other output format.
     no_html = getattr(args, 'no_html', False)
-    if no_html and not any(getattr(args, attr, None) is not None for attr in (
+    if no_html and not lint and not any(getattr(args, attr, None) is not None for attr in (
             [a for _, a, _ in _EMIT_OUTPUTS] + ['excel'])):
         sys.exit('Error: --no-html specified but no other output format was requested '
-                 '(use at least one of --emit-* or --excel)')
+                 '(use at least one of --emit-*, --excel or --lint)')
 
     # Guard: two file outputs must not resolve to the same path, or the second
     # write silently clobbers the first — `-o x.json --emit-json x.json` would
@@ -582,6 +657,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     # Several outputs sent to stdout ('-') would be concatenated into one
     # stream that no consumer can parse, so at most one may use it.
     _to_stdout = [f for f, a, _ in _EMIT_OUTPUTS if getattr(args, a, None) == '-']
+    if lint:
+        _to_stdout.append('--lint')
     if len(_to_stdout) > 1:
         sys.exit(f'Error: {" and ".join(_to_stdout)} all write to stdout (-); '
                  'at most one output can use stdout')
@@ -613,20 +690,21 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     tables = serialize_for_viewer(tables)
 
     if not no_html:
-        # Escape `<` and `>` as \u003c/\u003e (still valid JSON, same rule as the
-        # viewer's safeJsonForScript): a comment containing "</script>" or
-        # "<!--<script" could otherwise end or hijack the script block
-        # (comments are free text straight from the database).
         # _render_html fills the placeholders in one pass, so a comment
         # containing "__TITLE__" is never rewritten either.
         payload = {'tables': tables}
+        if lint and findings:  # marks for the viewer only; Excel never sees them
+            by_table = {}
+            for f in findings:
+                by_table.setdefault(f['table'], []).append(
+                    {k: v for k, v in f.items() if k != 'table'})
+            payload['tables'] = {k: {**t, 'lint': by_table[k]} if k in by_table else t
+                                 for k, t in tables.items()}
         if notes_data:  # omit the key entirely when empty/None — demo byte-equality (§10.1)
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
-        data_json = (json.dumps(payload, ensure_ascii=False)
-                     .replace('<', '\\u003c').replace('>', '\\u003e'))
-        html = _render_html(args.max_rows, title_name, data_json)
+        html = _render_html(args.max_rows, title_name, _script_json(payload))
 
         out_path = getattr(args, 'output', 'erd.html')
         out = Path(out_path)
@@ -648,6 +726,13 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         print(f'Generated: {args.excel}', file=sys.stderr)
     elif getattr(args, 'excel_template', None):
         print('Warning: --excel-template has no effect without --excel', file=sys.stderr)
+
+    if lint:
+        unchecked = sum(1 for t in tables if t not in scope['physical'])
+        render = render_lint_json if args.lint_format == 'json' else render_lint_text
+        sys.stdout.write(render(findings, unchecked))
+        if args.lint_fail and any(f['severity'] == 'warning' for f in findings):
+            sys.exit(1)
 
 if __name__ == '__main__':
     main()

@@ -381,3 +381,103 @@ def render_text(diff) -> str:
         lines.append('')
 
     return '\n'.join(lines).rstrip('\n') + '\n'
+
+
+_VIEWER_ITEM_KEYS = {
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'indexes': ('name', 'columns', 'unique'),
+    'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
+                     'db_fk', 'schema_fk', 'manual', 'inferred'),
+}
+
+
+def _snapshot_table_for_viewer(t):
+    """A snapshot is a file somebody may have edited: only the keys the viewer
+    knows get into the page, so it can't carry viewer-only ones such as `lint`."""
+    out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
+           for key, keys in _VIEWER_ITEM_KEYS.items()}
+    if t.get('comment'):
+        out['comment'] = t['comment']
+    return out
+
+
+def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, diff,
+                       include_provenance=False):
+    """Tables for the --diff-html viewer: the current tables plus everything the
+    snapshot had and this run doesn't, each difference marked with
+    `diff: 'added' | 'removed' | 'changed'` on the table / column / index /
+    association it belongs to (a changed column or table comment also carries
+    `diff_fields` {field: {old, new}}).
+
+    `left_tables`/`right_tables` are in the serialize_for_viewer shape;
+    `left_schema`/`right_schema` are the canonical schemas `diff` was made from.
+    Pure: returns new dicts."""
+    out = copy.deepcopy(left_tables)
+    old = {name: _snapshot_table_for_viewer(t) for name, t in copy.deepcopy(right_tables).items()}
+    td = diff['tables']
+
+    def fk_columns(t):
+        return sorted({a['foreign_key'] for a in t.get('associations', []) if a.get('foreign_key')})
+
+    def mark_all(t, status):
+        t['diff'] = status
+        for key in ('columns', 'indexes', 'associations'):
+            for item in t.get(key, []):
+                item['diff'] = status
+
+    for name in td['added']:
+        mark_all(out[name], 'added')
+    for name in td['removed']:
+        t = out[name] = old[name]
+        for ix in t['indexes']:
+            ix.setdefault('name', '')
+        t['fk_columns'] = fk_columns(t)
+        mark_all(t, 'removed')
+
+    for name, d in td['changed'].items():
+        t, was = out[name], old[name]
+        t['diff'] = 'changed'
+        if 'comment' in d:
+            t['diff_fields'] = {'comment': d['comment']}
+        cols = d.get('columns', {'added': [], 'removed': [], 'changed': {}})
+        for c in t['columns']:
+            if c['name'] in cols['added']:
+                c['diff'] = 'added'
+            elif c['name'] in cols['changed']:
+                c['diff'] = 'changed'
+                c['diff_fields'] = cols['changed'][c['name']]['fields']
+        # a removed column goes back to where it was: after its old neighbour
+        prev = None
+        for c in was.get('columns', []):
+            if c['name'] in cols['removed']:
+                at = next((i + 1 for i, x in enumerate(t['columns']) if x['name'] == prev), 0)
+                t['columns'].insert(at, {**c, 'diff': 'removed'})
+            prev = c['name']
+        for key, identity in (('indexes', _index_identity),
+                              ('associations', lambda a: _assoc_identity(a, include_provenance))):
+            # identities come from the canonical schemas: the viewer shape has
+            # no provenance left to compare
+            now_ids = {identity(x) for x in left_schema['tables'][name].get(key, [])}
+            old_ids = {identity(x) for x in right_schema['tables'][name].get(key, [])}
+            plain = _index_identity if key == 'indexes' else (lambda a: _assoc_identity(a, False))
+            now_new = {i[:6] if key == 'associations' else i for i in now_ids - old_ids}
+            gone = {i[:6] if key == 'associations' else i for i in old_ids - now_ids}
+            for x in t.get(key, []):
+                if plain(x) in now_new:
+                    x['diff'] = 'added'
+            for x in was.get(key, []):
+                if plain(x) in gone:
+                    x.setdefault('name', '')
+                    t.setdefault(key, []).append({**x, 'diff': 'removed'})
+        t['fk_columns'] = fk_columns(t)
+    return out
+
+
+def diff_viewer_summary(diff, base):
+    """The `diff` key of the --diff-html payload. `other` counts the note and
+    group differences, which only the text/JSON report spells out."""
+    return {'base': base,
+            'added': len(diff['tables']['added']), 'removed': len(diff['tables']['removed']),
+            'changed': len(diff['tables']['changed']),
+            'other': sum(len(diff[s][k]) for s in ('notes', 'groups')
+                         for k in ('added', 'removed', 'changed'))}

@@ -958,6 +958,11 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <tr><td><code>--diff-provenance</code></td><td>With <code>--diff</code>, also compare association provenance/sources (ignored by default)</td></tr>
 <tr><td><code>--diff-exit-zero</code></td><td>With <code>--diff</code>, exit 0 even when a difference is found</td></tr>
 <tr><td><code>--diff-format text|json</code></td><td>With <code>--diff</code>, render as human-readable text (default) or deterministic JSON</td></tr>
+<tr><td><code>--diff-html FILE.html</code></td><td>With <code>--diff</code>, also write the difference as an interactive diagram — see <a href="#diff-html">Visual diff</a></td></tr>
+<tr><td><code>--lint</code></td><td>Review the schema and print the findings — see <a href="#lint">Schema lint</a></td></tr>
+<tr><td><code>--lint-fail</code></td><td>With <code>--lint</code>, exit 1 when there is at least one warning</td></tr>
+<tr><td><code>--lint-format text|json</code></td><td>With <code>--lint</code>, print text (default) or JSON</td></tr>
+<tr><td><code>--lint-ignore RULE[:TABLE]</code></td><td>With <code>--lint</code>, ignore a rule, optionally only for tables matching a glob. Repeatable; config key <code>lint_ignore</code></td></tr>
 <tr><td><code>--emit-digest FILE.md</code></td><td>Also write a token-efficient Markdown digest of the schema, with design notes, for LLMs/agents — see <a href="#emit-digest">Exports</a>. Use <code>-</code> for stdout. The HTML is still generated unless <code>--no-html</code> is passed</td></tr>
 <tr><td><code>--digest-verbose</code></td><td>With <code>--emit-digest</code>, also include nullable/default/sql_type per column (omitted by default)</td></tr>
 <tr><td><code>--emit-dbml FILE.dbml</code></td><td>Also write a minimal DBML export of the schema (tables/columns/indexes/single-column-FK relations/table comments) — see <a href="#emit-dbml">Exports</a>. Use <code>-</code> for stdout. Does not include notes/groups/<code>TableGroup</code> (deferred). The HTML is still generated unless <code>--no-html</code> is passed</td></tr>
@@ -1513,6 +1518,42 @@ json</code> prints the same structure as deterministic JSON for scripting. As wi
 <code>--emit-config</code>, no provider distinguishes an empty-string column default from no
 default at all, so <code>--diff</code> cannot detect that one specific change either — a
 known level1 limit, not something worth adding a special case for.</p>
+
+<h4 id="diff-html">Visual diff</h4>
+<p>Add <code>--diff-html FILE.html</code> to also write the difference as a diagram. The text
+report and the exit codes stay the same, so one CI step can gate and produce the page to look at:</p>
+<pre><code>erdscope "$DB_URL" --diff schema.lock.json --diff-html schema-diff.html</code></pre>
+<p>Added tables, columns and relations are green, removed ones red (they stay in the diagram,
+struck through or dashed) and changed ones amber; select a table to see the old and new values.
+The page opens on the changed tables and their direct neighbors, and the bar at the top switches to
+the changes only or to the whole schema. Note and group differences are only counted there; the
+text report lists them. Because the page also contains removed items, it has no schema exports
+(Mermaid, PlantUML, DBML, Config JSON) and no Data Dictionary; PNG and SVG work as usual.</p>
+
+<h3 id="lint">Schema lint</h3>
+<p><code>--lint</code> reviews the schema and prints the findings to stdout. The HTML is still
+written, with affected tables marked in the diagram and the list and explained in the Details pane.
+Use <code>--no-html</code> for the report alone.</p>
+<table>
+<tr><th>Rule</th><th>Severity</th><th>Finds</th></tr>
+<tr><td><code>missing-primary-key</code></td><td>warning</td><td>A table with neither a primary key nor a unique index on NOT NULL columns</td></tr>
+<tr><td><code>fk-without-index</code></td><td>warning</td><td>A foreign key column that is not the first column of any index</td></tr>
+<tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>A foreign key column whose type differs from the referenced primary key (e.g. <code>integer</code> → <code>bigint</code>)</td></tr>
+<tr><td><code>isolated-table</code></td><td>info</td><td>A table with no relation to any other table</td></tr>
+</table>
+<p>The two foreign-key rules need a database or <code>db/schema.rb</code> as the source, because
+application code rarely states every index and exact type; the report says how many tables they
+skipped. <code>missing-primary-key</code> also skips tables known only from application code. A
+<code>schema.rb</code> does not always tell whether an implicit <code>id</code> is <code>integer</code>
+(SQLite, older Rails) or <code>bigint</code>; if not, that difference is not reported. A partial index
+counts as an index. Relations count however they were found, so <code>--infer-fk</code> widens what is checked.
+<code>--only</code>/<code>--exclude</code> limit what is reported, not what is considered.</p>
+<p>To gate CI, add <code>--lint-fail</code> (exit 1 on any warning; info never fails). Accept known
+findings with <code>--lint-ignore</code> or in the config file:</p>
+<pre><code>lint_ignore:
+  - isolated-table
+  - fk-without-index:legacy_*
+  - "*:audit_*"</code></pre>
 
 <h3 id="emit-digest">Markdown digest for LLMs/agents</h3>
 <p><code>--emit-digest FILE.md</code> (use <code>-</code> for stdout) writes a token-efficient

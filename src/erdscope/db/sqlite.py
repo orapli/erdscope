@@ -61,7 +61,7 @@ def parse_sqlite(url):
             composite = {}
             for row in cur.execute(f'PRAGMA foreign_key_list("{q}")'):
                 # (id, seq, referenced_table, from_col, to_col, on_update, ...)
-                fk_rows.append((tname, row[3], row[2]))
+                fk_rows.append((tname, row[3], row[2], row[0], row[1], row[4] or ''))
                 composite.setdefault(row[0], []).append(row[3])
             for cols_ in composite.values():
                 if len(cols_) > 1:  # same id, seq > 0: one multi-column FK

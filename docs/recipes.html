@@ -530,6 +530,7 @@ Always store it as a secret and keep it out of logs.</div>
 <h3>Details that matter</h3>
 <ul>
   <li>Want the report without failing the job? <code>--diff-exit-zero</code>. Machine-processing the result? <code>--diff-format json</code>.</li>
+  <li>Want to see it? <code>--diff-html schema-diff.html</code> writes the difference as a diagram; upload it as a build artifact.</li>
   <li>Update <code>schema.lock.json</code> in the same PR as the migration — then the only thing that can
   move the baseline is a reviewed, intended change.</li>
 </ul>

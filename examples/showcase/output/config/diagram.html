@@ -33,6 +33,42 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-siz
   font-size:11px;padding:2px 7px;cursor:pointer;white-space:nowrap}
 .tb-btn:hover{color:#f8fafc;border-color:#94a3b8}
 
+/* ── schema diff (--diff-html) and lint (--lint) marks; EXPORT_CSS has the same
+   rules for exported images ── */
+.er-node .n-diffrow{fill-opacity:.22}
+.er-node .n-diffrow.d-added{fill:#22c55e}.er-node .n-diffrow.d-removed{fill:#ef4444}.er-node .n-diffrow.d-changed{fill:#f59e0b}
+.er-node .n-cn.d-removed{text-decoration:line-through}
+.er-node.d-added .n-bg{stroke:#16a34a;stroke-width:2}.er-node.d-removed .n-bg{stroke:#dc2626;stroke-width:2;stroke-dasharray:5 3}.er-node.d-changed .n-bg{stroke:#d97706;stroke-width:2}
+.n-mark circle{stroke:#fff;stroke-width:1.5}
+.n-mark text{fill:#fff;font-size:12px;font-weight:bold;font-family:sans-serif}
+.n-mark.d-added circle{fill:#16a34a}.n-mark.d-removed circle{fill:#dc2626}.n-mark.d-changed circle{fill:#d97706}
+.n-mark.lint-warning circle{fill:#d97706}.n-mark.lint-info circle{fill:#64748b}
+.er-edge.d-added path{stroke:#16a34a;stroke-width:2;opacity:1}.er-edge.d-removed path{stroke:#dc2626;stroke-width:2;stroke-dasharray:6 4;opacity:.9}.er-edge.d-changed path{stroke:#d97706;stroke-width:2;opacity:1}
+/* a selected edge keeps its diff color and gets thicker */
+.er-edge.hl.d-added path{stroke:#16a34a;stroke-width:4}.er-edge.hl.d-removed path{stroke:#dc2626;stroke-width:4}.er-edge.hl.d-changed path{stroke:#d97706;stroke-width:4}
+body.dark .er-node.d-added:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-added path{stroke:#22c55e}
+body.dark .er-node.d-removed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-removed path{stroke:#f87171}
+body.dark .er-node.d-changed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-changed path{stroke:#f59e0b}
+.diff-tag{font-size:10px;font-weight:700;border-radius:3px;padding:0 5px;color:#fff;flex-shrink:0}
+.diff-tag.d-added{background:#16a34a}.diff-tag.d-removed{background:#dc2626}.diff-tag.d-changed{background:#d97706}
+.diff-tag.lint-warning{background:#d97706}.diff-tag.lint-info{background:#64748b}
+#table-details .col-entry.d-added,#table-details .idx-entry.d-added,#table-details .assoc-entry.d-added{background:rgba(34,197,94,.14)}
+#table-details .col-entry.d-removed,#table-details .idx-entry.d-removed,#table-details .assoc-entry.d-removed{background:rgba(239,68,68,.14)}
+#table-details .col-entry.d-changed{background:rgba(245,158,11,.16)}
+.col-entry.d-removed .col-cn{text-decoration:line-through}
+.diff-was{font-size:10px;color:#b45309;padding:1px 0 2px 26px;overflow-wrap:anywhere}
+body.dark .diff-was{color:#fbbf24}
+.lint-item{font-size:11px;padding:3px 0;line-height:1.4;overflow-wrap:anywhere}
+#diff-bar{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;font-size:12px;
+  background:#fff;border-bottom:1px solid #e2e8f0;position:absolute;top:0;left:0;right:0;z-index:5}
+body.diffmode #diff-bar{display:flex}
+body.dark #diff-bar{background:#0f172a;border-color:#334155}
+#diff-bar .diag-btn{height:24px;font-size:11px;padding:0 8px}
+#diff-bar .sep{flex:1}
+#diff-other{color:#64748b;font-size:11px}
+/* a diff page holds removed items too: nothing that writes a schema back out */
+body.diffmode .schema-out,body.diffmode #config-dirty-badge,body.diffmode #btn-grid-modal,body.diffmode #btn-add-table-note{display:none}
+
 /* ── main layout ── */
 #main{display:flex;flex:1;overflow:hidden;min-height:0}
 
@@ -181,6 +217,7 @@ body.dark .tb-sep{background:#334155}
   background:white;border:1px solid #e2e8f0;border-radius:8px;padding:6px;
   box-shadow:0 4px 16px rgba(0,0,0,.15);min-width:220px;z-index:7}
 .tb-popup.open{display:flex}
+.schema-out{display:flex;flex-direction:column;gap:4px}
 .tb-popup .diag-btn{width:100%;justify-content:flex-start;font-size:11px;padding:0 10px}
 body.dark .tb-popup{background:#1e293b;border-color:#334155}
 .tb-popup-caption{font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;
@@ -520,7 +557,7 @@ body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
 /* ── print ── */
 @media print{
   #topbar,#left-pane,#right-pane,#diagram-toolbar,.divider,#legend,
-  #focus-bar,.expand-tab,#toast{display:none!important}
+  #focus-bar,.expand-tab,#toast,#diff-bar button{display:none!important}
   #center-pane{box-shadow:none!important;background:#fff!important;background-image:none!important}
   body{background:#fff}
 }
@@ -956,6 +993,16 @@ body.dark .badge-proposed {
   <div id="div-l" class="divider"></div>
 
   <div id="center-pane">
+    <div id="diff-bar">
+      <span class="diff-tag d-added" id="diff-n-added"></span>
+      <span class="diff-tag d-removed" id="diff-n-removed"></span>
+      <span class="diff-tag d-changed" id="diff-n-changed"></span>
+      <span id="diff-other"></span>
+      <span class="sep"></span>
+      <button class="diag-btn" data-ds="changes" title="Only added, removed and changed tables">Changes only</button>
+      <button class="diag-btn" data-ds="near" title="Changed tables and the tables directly related to them">+ Neighbors</button>
+      <button class="diag-btn" data-ds="all" title="The whole schema">All tables</button>
+    </div>
     <div id="focus-bar">
       <span id="focus-bar-label"></span>
       <span class="fb-hint">Checkboxes control the overview only (they do not affect this view)</span>
@@ -1074,6 +1121,7 @@ body.dark .badge-proposed {
             <button class="diag-btn" id="btn-export-svg-copy">Copy</button>
             <button class="diag-btn" id="btn-export-svg">Download</button>
           </div>
+          <div class="schema-out">
           <div class="tb-popup-sep"></div>
           <div class="tb-popup-caption">Schema markup</div>
           <div class="tb-export-row">
@@ -1102,6 +1150,7 @@ body.dark .badge-proposed {
             <span class="tb-export-fmt" style="font-size:11px">Updated HTML</span>
             <button class="diag-btn" id="btn-export-html-copy" title="Copy updated self-contained HTML source code to clipboard">Copy</button>
             <button class="diag-btn" id="btn-export-html-download" title="Download updated self-contained HTML file with all changes embedded">Download</button>
+          </div>
           </div>
         </div>
       </div>
@@ -1369,6 +1418,11 @@ const NOTES = DATA.notes || [];
 // (resolve_and_validate_groups in providers.py) — DATA.groups is absent when
 // no groups were configured (demo byte-equality), so default to [] here.
 const GROUPS = DATA.groups || [];
+// --diff-html: {base, added, removed, changed, other}; the marks themselves sit on
+// the tables/columns/indexes/associations as `diff` (diff_viewer_tables in diff.py)
+const DIFF = DATA.diff || null;
+const DIFF_SIGN = {added:'+', removed:'−', changed:'~'};
+const diffCls = x => x?.diff ? ' d-'+x.diff : '';
 // LocalStorage keys are namespaced per project so multiple ERD pages
 // served from the same origin don't share table selections
 const LS = k => `erd:${document.title}:${k}`;
@@ -1793,8 +1847,80 @@ function visibleCols(name) {
   const all = DATA.tables[name]?.columns || [];
   const m = effColMode(name);
   if (m === 0) return all;
-  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name));
+  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name) || c.diff);
   return [];
+}
+
+// ── Schema diff / lint helpers ─────────────────────────────────────────────
+function diffFieldsText(x){
+  const show=v=>v===''||v==null ? '(none)' : String(v);
+  return Object.entries(x.diff_fields||{}).map(([k,v])=>`${k}: ${show(v.old)} → ${show(v.new)}`).join('\n');
+}
+const lintLevel = t => t.lint.some(f=>f.severity==='warning') ? 'warning' : 'info';
+// an edge bundles every relation between two tables: one status if they agree
+function edgeDiff(edge){
+  const st=new Set(edge.assocs.map(a=>a.diff||''));
+  if(st.size===1) return [...st][0];
+  return 'changed';
+}
+// which tables a diff page shows: 'changes' | 'near' (plus direct neighbors) | 'all'
+function diffScopeTables(scope){
+  const changed=allTables().filter(t=>DATA.tables[t].diff);
+  if(!changed.length || scope==='all') return new Set(allTables());
+  const keep=new Set(changed);
+  if(scope==='near') changed.forEach(t=>stepNeighbors(t,'both').forEach(n=>keep.add(n)));
+  return keep;
+}
+// highlight the button that matches what is shown now, however it got there
+function updateDiffBar(displaySet){
+  if(!DIFF || focusedTable) return;
+  let found=false;
+  for(const scope of ['all','near','changes']){
+    const want=diffScopeTables(scope);
+    const on=!found && want.size===displaySet.size && [...want].every(t=>displaySet.has(t));
+    found=found||on;
+    document.querySelector(`#diff-bar [data-ds="${scope}"]`).classList.toggle('active', on);
+  }
+}
+// the focus bar, the diff bar and the legend stack; the diff bar may wrap
+function placeDiffBar(){
+  const bar=document.getElementById('diff-bar');
+  const top=document.getElementById('focus-bar').offsetHeight;
+  bar.style.top=top+'px';
+  document.getElementById('legend').style.top=(top+bar.offsetHeight+10)+'px';
+}
+function applyDiffScope(scope){
+  const keep=diffScopeTables(scope);
+  excludedTables=new Set(allTables().filter(t=>!keep.has(t)));
+  hiddenTables.clear(); retainedExpandedTables.clear(); noAutoExpandRoot.clear();
+  autoExpand=false;
+}
+function initDiffBar(){
+  if(!DIFF) return;
+  document.body.classList.add('diffmode');
+  document.getElementById('legend').classList.add('collapsed'); // leave the changes in view
+  document.getElementById('legend-toggle').textContent='▸';
+  // an earlier report's column mode must not hide changed columns either
+  colMode=0; colOverride={};
+  // tall tables open at their first change
+  for(const [name,t] of Object.entries(DATA.tables)){
+    const at=t.diff==='changed' ? t.columns.findIndex(c=>c.diff) : -1;
+    if(at>=maxRows) colScroll[name]=at-Math.floor(maxRows/2);
+  }
+  for(const k of ['added','removed','changed'])
+    document.getElementById('diff-n-'+k).textContent=`${DIFF_SIGN[k]} ${DIFF[k]} ${k}`;
+  document.getElementById('diff-other').textContent=
+    (DIFF.added+DIFF.removed+DIFF.changed ? 'tables' : 'No table differences')+` vs ${DIFF.base}`
+    +(DIFF.other ? ` · ${DIFF.other} note/group difference(s), see the text report` : '');
+  document.querySelectorAll('#diff-bar [data-ds]').forEach(b=>b.addEventListener('click',()=>{
+    if(focusedTable) clearFocus();
+    applyDiffScope(b.dataset.ds);
+    saveState(); syncControlsUI(); updateHiddenBar();
+    refreshView(true, true); renderTableList(); showDetails();
+  }));
+  placeDiffBar();
+  const ro=new ResizeObserver(placeDiffBar);
+  ro.observe(document.getElementById('diff-bar')); ro.observe(document.getElementById('focus-bar'));
 }
 
 // ── Node size ──────────────────────────────────────────────────────────────
@@ -3212,11 +3338,12 @@ function fitView() {
   });
   if (!isFinite(x0)) return;
   const gW=x1-x0, gH=y1-y0;
+  const top=DIFF ? document.getElementById('diff-bar').offsetHeight : 0; // it covers the canvas
   // Allow more zoom for small focused views
   const maxZoom = tables.length<=3 ? 4.0 : tables.length<=8 ? 2.5 : tables.length<=20 ? 1.8 : 1.4;
-  vs = Math.min(maxZoom, Math.min(R.width/gW, R.height/gH)) * 0.92;
+  vs = Math.min(maxZoom, Math.min(R.width/gW, (R.height-top)/gH)) * 0.92;
   vx = (R.width  - gW*vs)/2 - x0*vs;
-  vy = (R.height - gH*vs)/2 - y0*vs;
+  vy = top + (R.height - top - gH*vs)/2 - y0*vs;
   setTransform();
 }
 
@@ -3465,7 +3592,7 @@ function drawNode(parent, name, displaySet) {
   const g = svgEl('g', {
     class: 'er-node' + (selectedTables.has(name)?' sel':'') + (name===focusedTable?' center':'')
       + (isAuto?' auto':'') + (isKept?' kept':'') + ringCls
-      + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':''),
+      + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':'') + diffCls(t),
     transform: `translate(${lx},${ty})`,
     'data-name': name,
   });
@@ -3618,6 +3745,7 @@ function drawNode(parent, name, displaySet) {
       g.appendChild(svgEl('rect',{x:1,y:ry,width:sz.w-2,height:ROW_H,class:'n-colhit'}));
     if(wordMatcher&&(wordMatcher.test(col.name)||wordMatcher.test(col.comment||'')))
       g.appendChild(svgEl('rect',{x:1,y:ry,width:sz.w-2,height:ROW_H,class:'n-wordhit'}));
+    if(col.diff) g.appendChild(svgEl('rect',{x:1,y:ry,width:sz.w-2,height:ROW_H,class:'n-diffrow'+diffCls(col)}));
     const isPK=col.primary, isFK=!isPK&&isFkCol(name, col.name);
     if(isPK){
       g.appendChild(svgEl('rect',{x:4,y:ry+3,width:20,height:14,rx:2,class:'n-bpk'}));
@@ -3628,10 +3756,11 @@ function drawNode(parent, name, displaySet) {
       const bt=svgEl('text',{x:14,y:ry+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-tfk'});
       bt.textContent='FK'; g.appendChild(bt);
     }
-    const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'});
+    const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'+diffCls(col)});
     cn.textContent=col.name;
-    if(col.comment){
-      const ct2=svgEl('title',{}); ct2.textContent=col.comment; cn.appendChild(ct2);
+    const tip=[diffFieldsText(col), col.comment].filter(Boolean).join('\n');
+    if(tip){
+      const ct2=svgEl('title',{}); ct2.textContent=tip; cn.appendChild(ct2);
     }
     g.appendChild(cn);
     const ct=svgEl('text',{x:sz.w-(scrollable?10:4),y:ry+ROW_H/2+1,'text-anchor':'end','dominant-baseline':'middle',class:'n-ct'});
@@ -3649,7 +3778,8 @@ function drawNode(parent, name, displaySet) {
   const footY=HDR_H+view.length*ROW_H+3;
   if(scrollable){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
-    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length} cols`+(hidden>0?` (+${hidden})`:'');
+    const away=cols.filter((c,i)=>c.diff&&(i<off||i>=off+view.length)).length;
+    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length}`+(away?` · ${away} more changed`:' cols'+(hidden>0?` (+${hidden})`:''));
     g.appendChild(mt);
   } else if(hidden>0){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
@@ -3658,6 +3788,17 @@ function drawNode(parent, name, displaySet) {
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
     mt.textContent='(no schema info)'; g.appendChild(mt);
   }
+
+  // corner marks sit on the border, so they never change a node's size
+  const mark=(x, cls, sign, title)=>{
+    const m=svgEl('g',{class:'n-mark '+cls, transform:`translate(${x},0)`});
+    m.appendChild(svgEl('circle',{r:8}));
+    const tx=svgEl('text',{'text-anchor':'middle','dominant-baseline':'central'}); tx.textContent=sign;
+    const tt=svgEl('title',{}); tt.textContent=title;
+    m.appendChild(tx); m.appendChild(tt); g.appendChild(m);
+  };
+  if(t?.diff) mark(0, 'd-'+t.diff, DIFF_SIGN[t.diff], `Table ${t.diff}`);
+  if(t?.lint) mark(sz.w, 'lint-'+lintLevel(t), '!', t.lint.map(f=>`${f.rule}: ${f.message}`).join('\n'));
 
   if(scrollable){
     g.addEventListener('wheel', e => {
@@ -3718,7 +3859,9 @@ function redrawNode(name){
 function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
-  const direct=edge.assocs.filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
+  // on a diff page the current relations decide; removed ones only if all are
+  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
   if(hm) return {kind:'1n', many:hm.from===edge.source?edge.target:edge.source};
@@ -4382,7 +4525,7 @@ function drawEdge(parent, edge, planned) {
     card.kind==='11' ? 'm-one'  :
     side===card.many ? 'm-many' : 'm-one';
   const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':'')
-    +(edge.assocs.every(a=>a.inferred)?' inf':''),
+    +(edge.assocs.every(a=>a.inferred)?' inf':'')+(edgeDiff(edge)?' d-'+edgeDiff(edge):''),
     'data-source':edge.source, 'data-target':edge.target});
 
   // self-referential association: compact loop (curve is appropriate here)
@@ -4630,6 +4773,7 @@ function renderTableList(){
   // relies on this instead of calling getDisplayTables() itself, which would
   // otherwise make a full list render O(n²) in the table count.
   const displaySet = new Set(getDisplayTables());
+  updateDiffBar(displaySet);
   const colHit = t => filterMatcher && !filterMatcher.test(t)
     ? (DATA.tables[t]?.columns||[]).find(c=>filterMatcher.test(c.name) || filterMatcher.test(c.comment||''))?.name
     : null;
@@ -4759,6 +4903,13 @@ function renderTableList(){
         }[kind];
         lbl.appendChild(kt);
       }
+      if(t.diff||t.lint){
+        const dt=document.createElement('span');
+        dt.className='diff-tag '+(t.diff ? 'd-'+t.diff : 'lint-'+lintLevel(t));
+        dt.textContent=t.diff ? DIFF_SIGN[t.diff] : '!';
+        dt.title=t.diff ? `Table ${t.diff}` : t.lint.map(f=>`${f.rule}: ${f.message}`).join('\n');
+        lbl.appendChild(dt);
+      }
       const lg=logicalName(name);
       if(lg){const lgEl=document.createElement('span');lgEl.className='tlogical';lgEl.textContent=lg;lbl.appendChild(lgEl);}
       const hit=colHit(name);
@@ -4864,7 +5015,10 @@ function showDetails(){
   // global note has no owning table, so it's unaffected and always shown
   // via the legend.
   const anchorVisible = getDisplayTables().includes(name);
-  let h=`<div class="detail-name">${escMark(name)}</div>`;
+  const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
+  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${t.diff}</span>`:''}</div>`+was(t);
+  if(t.lint) h+='<div class="sec-title">Lint</div>'+t.lint.map(f=>
+    `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
   if(t.schema_missing && cols.length===0){
     h+='<div class="sec-title">Columns</div>'
@@ -4879,7 +5033,7 @@ function showDetails(){
       const bt=isPK?'PK':isFK?'FK':'';
       const nullEl=c.nullable?'<span class="col-null">NULL</span>':'';
       const cmtEl=c.comment?`<div class="col-comment">${esc(c.comment)}</div>`:'';
-      h+=`<div class="col-entry"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${cmtEl}</div>`;
+      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}</div>`;
     });
     h+='</div>';
   }
@@ -4888,7 +5042,7 @@ function showDetails(){
     h+='<div class="sec-title">Indexes</div><div class="idx-list">';
     idxs.forEach(ix=>{
       const uq=ix.unique?'<span class="badge-uq">UNIQUE</span>':'';
-      h+=`<div class="idx-entry"><div class="idx-name">${esc(ix.name)}${uq}</div>`
+      h+=`<div class="idx-entry${diffCls(ix)}"><div class="idx-name">${esc(ix.name)}${uq}</div>`
         +`<div class="idx-cols">${ix.columns.map(escMark).join(', ')}</div></div>`;
     });
     h+='</div>';
@@ -4926,7 +5080,7 @@ function showDetails(){
       const relNotesHtml=relNotes.length
         ? '<div class="assoc-notes">'+relNotes.map(noteBlockHtml).join('')+'</div>' : '';
       // plain-language description appears as a tooltip on hover
-      h+=`<div class="assoc-entry ${cls}" title="${esc(desc)}"><div class="atype">${esc(a.type)}${a.inferred?' <span class="badge-inf">inferred</span>':''}${a.db_fk?' <span class="badge-dbfk">DB FK</span>':''}${a.schema_fk?' <span class="badge-schemafk">schema FK</span>':''}${a.manual?' <span class="badge-manual">manual</span>':''}</div><div class="aname">:${escMark(a.name)}</div><div class="atarget">→ ${link}</div>${thr}${relNotesHtml}</div>`;
+      h+=`<div class="assoc-entry ${cls}${diffCls(a)}" title="${esc(desc)}"><div class="atype">${esc(a.type)}${a.inferred?' <span class="badge-inf">inferred</span>':''}${a.db_fk?' <span class="badge-dbfk">DB FK</span>':''}${a.schema_fk?' <span class="badge-schemafk">schema FK</span>':''}${a.manual?' <span class="badge-manual">manual</span>':''}</div><div class="aname">:${escMark(a.name)}</div><div class="atarget">→ ${link}</div>${thr}${relNotesHtml}</div>`;
     });
     h+='</div>';
   }
@@ -5009,7 +5163,7 @@ function noteLinksHtml(links){
 function noteBlockHtml(n){
   const nid = ensureNoteId(n);
   const ttl = n.title ? `<div class="note-title">${escMark(n.title)}</div>` : '';
-  const actions = `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
+  const actions = DIFF ? '' : `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
     <a data-note-edit="${esc(nid)}" style="cursor:pointer;color:#2563eb;font-weight:600;text-decoration:none">✏️ Edit</a>
     <a data-note-delete="${esc(nid)}" style="cursor:pointer;color:#dc2626;font-weight:600;text-decoration:none">🗑 Delete</a>
   </div>`;
@@ -5333,6 +5487,15 @@ const EXPORT_CSS = `
 .er-edge.hl .e-ltxt{fill:#2563eb}
 .er-edge .e-lbg{fill:white;opacity:.88}
 .er-edge .e-ltxt{font-size:10px;font-family:sans-serif;fill:#64748b}
+.er-node .n-diffrow{fill-opacity:.22}
+.er-node .n-diffrow.d-added{fill:#22c55e}.er-node .n-diffrow.d-removed{fill:#ef4444}.er-node .n-diffrow.d-changed{fill:#f59e0b}
+.er-node .n-cn.d-removed{text-decoration:line-through}
+.er-node.d-added .n-bg{stroke:#16a34a;stroke-width:2}.er-node.d-removed .n-bg{stroke:#dc2626;stroke-width:2;stroke-dasharray:5 3}.er-node.d-changed .n-bg{stroke:#d97706;stroke-width:2}
+.n-mark circle{stroke:#fff;stroke-width:1.5}
+.n-mark text{fill:#fff;font-size:12px;font-weight:bold;font-family:sans-serif}
+.n-mark.d-added circle{fill:#16a34a}.n-mark.d-removed circle{fill:#dc2626}.n-mark.d-changed circle{fill:#d97706}
+.n-mark.lint-warning circle{fill:#d97706}.n-mark.lint-info circle{fill:#64748b}
+.er-edge.d-added path{stroke:#16a34a;stroke-width:2;opacity:1}.er-edge.d-removed path{stroke:#dc2626;stroke-width:2;stroke-dasharray:6 4;opacity:.9}.er-edge.d-changed path{stroke:#d97706;stroke-width:2;opacity:1}
 `;
 
 function buildExportSvg(){
@@ -8262,6 +8425,8 @@ document.getElementById('btn-grid-newtab')?.addEventListener('click', openSchema
 
 // ── Init ───────────────────────────────────────────────────────────────────
 loadState();
+initDiffBar();
+if(DIFF) applyDiffScope('near'); // an earlier report's saved checks must not hide new changes
 document.getElementById('auto-expand').checked=autoExpand;
 document.getElementById('ae-label').className=autoExpand?'ae-on':'';
 updateDepthCtrl();
@@ -8304,13 +8469,13 @@ if(location.hash.startsWith('#v=')){
     showToast('Applied the shared view');
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
-isConfigDirty = restorePersistedConfigOnLoad();
+isConfigDirty = DIFF ? false : restorePersistedConfigOnLoad(); // a diff page has nothing to edit or export
 updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
 requestAnimationFrame(fitView);
-showDraftBanner();
+if(!DIFF) showDraftBanner();
 </script>
 </body>
 </html>

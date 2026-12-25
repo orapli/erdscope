@@ -1,0 +1,209 @@
+# ---------------------------------------------------------------------------
+# --lint — schema review findings on the final merged IR.
+#
+# A finding must be worth reading, so each rule only looks at tables whose
+# source can actually answer it: application code rarely states every index or
+# the exact column type, so the index and type rules need a table read from a
+# database or db/schema.rb (`LintScope.physical`). Pure: never mutates tables.
+# ---------------------------------------------------------------------------
+
+LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
+    'missing-primary-key': 'warning',
+    'fk-without-index': 'warning',
+    'fk-type-mismatch': 'warning',
+    'isolated-table': 'info',
+}
+
+
+def lint_scope(layers):
+    """What the source layers can tell the rules:
+    `physical` {table: provider} — read from a database (which wins, as its column
+    types do in the merge) or db/schema.rb;
+    `keyed` {table} — its source states primary keys (everything except a table
+    known only from application code);
+    `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
+    declared, before the merge folds them into the models' relations. A
+    ref_columns entry is '' for "the primary key", None when unknown;
+    `vague_pk` {table} — integer or bigint, the source doesn't say which;
+    `other_key` {(table, column)} — a relation declared to another unique column."""
+    physical, kinds, fks, vague_pk, other_key = {}, {}, {}, set(), set()
+    for layer in layers:
+        kind, provider = layer['source']['kind'], layer['source']['provider']
+        for tname, t in layer['tables'].items():
+            kinds.setdefault(tname, set()).add(kind)
+            if kind == 'db' or (provider == 'rails.schema' and tname not in physical):
+                physical[tname] = provider
+            for fk in t.get('_fks', []):
+                if fk not in fks.setdefault(tname, []):
+                    fks[tname].append(fk)
+            if t.get('_implicit_pk'):
+                vague_pk.add(tname)
+            other_key.update((tname, c) for c in t.get('_other_key_fks', []))
+    keyed = {t for t, ks in kinds.items()
+             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}}
+    return {'physical': physical, 'keyed': keyed, 'fks': fks, 'other_key': other_key,
+            'vague_pk': {t for t in vague_pk if 'db' not in kinds[t]}}
+
+
+def _lint_pk_columns(t):
+    pk = t.get('primary_key')
+    if pk:
+        return [pk] if isinstance(pk, str) else list(pk)
+    return [c['name'] for c in t.get('columns', []) if c.get('primary')]
+
+
+def _lint_has_key(t):
+    """A primary key, or a unique index over NOT NULL columns only."""
+    if _lint_pk_columns(t):
+        return True
+    not_null = {c['name'] for c in t.get('columns', []) if not c.get('nullable')}
+    return any(ix.get('unique') and not ix.get('_partial') and set(ix['columns']) <= not_null
+               for ix in t.get('indexes', []))
+
+
+def _lint_owned_fks(t):
+    """(association, column) for each FK column that lives on this table. A
+    has_one's foreign_key is on the OTHER table unless a database constraint
+    produced it (see mysql_ir)."""
+    cols = {c['name']: c for c in t.get('columns', [])}
+    for a in t.get('associations', []):
+        col = cols.get(a.get('foreign_key'))
+        if col is not None and (a['type'] == 'belongs_to' or (
+                a['type'] == 'has_one' and _assoc_provenance(a) in ('db_fk', 'schema_fk'))):
+            yield a, col
+
+
+def _lint_type_family(type_, provider):
+    type_ = (type_ or '').lower()
+    if type_ in ('string', 'text', 'char', 'citext'):
+        return 'string'
+    if provider == 'sqlite' and type_ in ('integer', 'bigint'):
+        return 'integer'  # one storage class in SQLite
+    return type_
+
+
+def _lint_covered(t, columns):
+    """An index (or the primary key) starts with these columns, in any order."""
+    keys = [ix['columns'] for ix in t.get('indexes', [])]
+    pk = _lint_pk_columns(t)
+    # a composite key's column order is only known from its index, if listed
+    if not any(set(k) == set(pk) for k in keys):
+        keys.append(pk)
+    return any(set(k[:len(columns)]) == set(columns) for k in keys if len(k) >= len(columns))
+
+
+def lint_tables(tables, scope):
+    """Findings as [{rule, severity, table, column?, message}], sorted."""
+    physical, keyed = scope['physical'], scope['keyed']
+    found = {}
+
+    def add(rule, table, message, column=None):
+        item = {'rule': rule, 'severity': LINT_RULES[rule], 'table': table, 'message': message}
+        if column:
+            item['column'] = column
+        found.setdefault((table, rule, column or '', message), item)
+
+    def check_type(tname, name, target, ref):
+        """`ref`: the referenced column, '' = the primary key, None = unknown."""
+        if ref is None or target not in physical:
+            return
+        cols = {c['name']: c for c in tables[target].get('columns', [])}
+        pk = _lint_pk_columns(tables[target])
+        if ref == '':
+            ref = pk[0] if len(pk) == 1 else None
+        if ref not in cols:
+            return
+        ours = next(c for c in tables[tname]['columns'] if c['name'] == name).get('type')
+        theirs = cols[ref].get('type')
+        if not ours or not theirs or (_lint_type_family(ours, physical[tname])
+                                      == _lint_type_family(theirs, physical[target])):
+            return
+        if target in scope.get('vague_pk', ()) and pk == [ref] and {ours, theirs} == {'integer', 'bigint'}:
+            return
+        add('fk-type-mismatch', tname, f'{name} is {ours}, but {target}.{ref} is {theirs}', name)
+
+    linked = set()
+    for tname, t in tables.items():
+        for a in t.get('associations', []):
+            if a.get('polymorphic'):
+                linked.add(tname)
+            elif a.get('target') in tables and a['target'] != tname:
+                linked.update((tname, a['target']))
+            if a['type'] == 'has_and_belongs_to_many':
+                linked.add('_'.join(sorted((tname, a.get('target') or ''))))  # its join table
+
+    for tname, t in tables.items():
+        if tname in keyed and t.get('columns') and not _lint_has_key(t):
+            add('missing-primary-key', tname, 'no primary key')
+        if tname not in linked and len(tables) > 1:
+            add('isolated-table', tname, 'no relation to any other table')
+        if tname not in physical:
+            continue
+        names = {c['name'] for c in t.get('columns', [])}
+        constrained = set()
+        for fk in scope.get('fks', {}).get(tname, []):
+            cols, target = fk['columns'], fk['target']
+            if target not in tables or not set(cols) <= names:
+                continue
+            constrained.update(cols)
+            if not _lint_covered(t, cols):
+                add('fk-without-index', tname, f'{cols[0]} (references {target}) is not the first '
+                    'column of any index' if len(cols) == 1 else
+                    f'({", ".join(cols)}) (references {target}): no index starts with these columns',
+                    cols[0])
+            for name, ref in zip(cols, fk['ref_columns']):
+                check_type(tname, name, target, ref)
+        for a, col in _lint_owned_fks(t):
+            name = col['name']
+            if name in constrained:
+                continue
+            if a.get('polymorphic'):
+                # normally indexed as (type, id)
+                if not (_lint_covered(t, [name]) or any(name in ix['columns'] for ix in t.get('indexes', []))):
+                    add('fk-without-index', tname, f'{name} (polymorphic) is not in any index', name)
+                continue
+            if not _lint_covered(t, [name]):
+                add('fk-without-index', tname,
+                    f'{name} (references {a["target"]}) is not the first column of any index', name)
+            if a.get('target') in tables and (tname, name) not in scope.get('other_key', ()):
+                # a constraint that reached us without its columns: unknown
+                check_type(tname, name, a['target'], None if _assoc_provenance(a) == 'db_fk' else '')
+    return [found[k] for k in sorted(found)]
+
+
+def parse_lint_ignore(entries, fail):
+    """'RULE' or 'RULE:table-glob' (comma-separated lists accepted, RULE may be
+    `*`) -> [(rule, glob)]. `fail(message)` reports an unknown rule, so a typo
+    can't silently ignore nothing."""
+    out = []
+    for entry in entries or []:
+        for part in filter(None, (p.strip() for p in entry.split(','))):
+            rule, _, glob = part.partition(':')
+            if rule != '*' and rule not in LINT_RULES:
+                fail(f'unknown lint rule {rule!r} (known: {", ".join(LINT_RULES)})')
+            out.append((rule, glob or '*'))
+    return out
+
+
+def filter_lint(findings, ignores):
+    return [f for f in findings if not any(
+        rule in ('*', f['rule']) and fnmatchcase(f['table'], glob) for rule, glob in ignores)]
+
+
+def render_lint_text(findings, unchecked=0):
+    warnings = sum(f['severity'] == 'warning' for f in findings)
+    lines = [f'Lint: {warnings} warning(s), {len(findings) - warnings} info']
+    for rule in LINT_RULES:
+        items = [f for f in findings if f['rule'] == rule]
+        if items:
+            lines += ['', f'{rule} ({LINT_RULES[rule]}):']
+            lines += [f'  {f["table"]}: {f["message"]}' for f in items]
+    if unchecked:
+        lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
+                      'need a database or db/schema.rb as the source']
+    return '\n'.join(lines) + '\n'
+
+
+def render_lint_json(findings, unchecked=0):
+    return json.dumps({'findings': findings, 'unchecked_tables': unchecked},
+                      indent=2, sort_keys=True, ensure_ascii=False) + '\n'

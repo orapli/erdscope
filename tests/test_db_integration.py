@@ -98,6 +98,25 @@ def _assert_no_stray_null_strings(tables):
                 '— the mysql CLI NULL-unescaping bug has regressed')
 
 
+def _lint(url):
+    r = subprocess.run([sys.executable, str(ROOT / 'erd.py'), url, '--no-config', '--no-html', '--lint',
+                        '--lint-format', 'json'], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return [(f['rule'], f['table'], f.get('column')) for f in json.loads(r.stdout)['findings']]
+
+
+# composite key (indexed), key to a unique column, key without an index
+_LINT_SQL = '''
+CREATE TABLE users (tenant_id INT NOT NULL, id INT NOT NULL, code VARCHAR(20) NOT NULL UNIQUE,
+                    PRIMARY KEY (tenant_id, id));
+CREATE TABLE posts (id INT PRIMARY KEY, tenant_id INT, user_id INT, user_code VARCHAR(20),
+                    FOREIGN KEY (tenant_id, user_id) REFERENCES users (tenant_id, id),
+                    FOREIGN KEY (user_code) REFERENCES users (code));
+CREATE INDEX i1 ON posts (tenant_id, user_id);
+CREATE INDEX i2 ON posts (user_code);
+'''
+
+
 @unittest.skipUnless(MYSQL_URL, 'set ERDSCOPE_IT_MYSQL_URL to run MySQL integration tests, '
                                 'e.g. mysql://root:root@127.0.0.1:3306/erdscope_it')
 class TestMySQLIntegration(unittest.TestCase):
@@ -116,7 +135,8 @@ class TestMySQLIntegration(unittest.TestCase):
         env = dict(os.environ)
         if u.password:
             env['MYSQL_PWD'] = u.password
-        base = ['mysql', '-h', host, '-P', str(port), '-u', user]
+        cls.env = env
+        cls.base = base = ['mysql', '-h', host, '-P', str(port), '-u', user]
         subprocess.run(base + ['-e', f'DROP DATABASE IF EXISTS {db}; CREATE DATABASE {db};'],
                         check=True, env=env, capture_output=True, text=True)
         fixture_sql = (FIXTURE_DIR / 'demo_mysql.sql').read_text(encoding='utf-8')
@@ -168,6 +188,12 @@ class TestMySQLIntegration(unittest.TestCase):
         addr_idx = {ix['name']: ix for ix in addresses['indexes']}
         self.assertEqual(addr_idx['idx_addresses_user_kind']['columns'], ['user_id', 'kind'])
 
+    def test_lint_reads_whole_constraints(self):
+        db = f'{self.db}_lint'
+        subprocess.run(self.base, input=f'DROP DATABASE IF EXISTS {db}; CREATE DATABASE {db}; USE {db};'
+                       + _LINT_SQL, check=True, env=self.env, capture_output=True, text=True)
+        self.assertEqual(_lint(MYSQL_URL.replace(f'/{self.db}', f'/{db}')), [])
+
     def test_excel_export_generated(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'out.html'
@@ -199,7 +225,8 @@ class TestPostgresIntegration(unittest.TestCase):
         env = dict(os.environ)
         if u.password:
             env['PGPASSWORD'] = u.password
-        base = ['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', host, '-p', str(port), '-U', user]
+        cls.env = env
+        cls.base = base = ['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', host, '-p', str(port), '-U', user]
         subprocess.run(base + ['-d', 'postgres', '-c', f'DROP DATABASE IF EXISTS {db};'],
                         check=True, env=env, capture_output=True, text=True)
         subprocess.run(base + ['-d', 'postgres', '-c', f'CREATE DATABASE {db};'],
@@ -271,6 +298,16 @@ class TestPostgresIntegration(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             data = _load_data(out)
             self.assertEqual(set(data['tables']), {'widgets'})
+
+    def test_lint_reads_whole_constraints(self):
+        subprocess.run(self.base + ['-d', self.db], input=(
+            'CREATE SCHEMA lint_it; SET search_path = lint_it;' + _LINT_SQL
+            + 'CREATE TABLE big (id BIGINT PRIMARY KEY);'
+              'CREATE TABLE refs (id INT PRIMARY KEY, big_id INT REFERENCES big (id));'),
+            check=True, env=self.env, capture_output=True, text=True)
+        sep = '&' if '?' in POSTGRES_URL else '?'
+        self.assertEqual(_lint(f'{POSTGRES_URL}{sep}schema=lint_it'),
+                         [('fk-type-mismatch', 'refs', 'big_id'), ('fk-without-index', 'refs', 'big_id')])
 
     def test_excel_export_generated(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,6 +1,7 @@
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
     'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
+    'lint_ignore': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
 # there's deliberately no password/url field: a single URL is one string
@@ -71,7 +72,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
     'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
-    'relations': list, 'title': str,
+    'relations': list, 'title': str, 'lint_ignore': list,
 }
 
 def load_config(args):
@@ -163,7 +164,7 @@ def _check_config_types(config, path):
         else:
             sys.exit(f'Error: {path} `models` must be a string or a list of strings, '
                      f'got {m!r}')
-    for key in ('only', 'exclude'):
+    for key in ('only', 'exclude', 'lint_ignore'):
         if key in config and any(not isinstance(x, str) for x in config[key]):
             sys.exit(f'Error: {path} `{key}` must be a list of strings')
     # adapters: a single path (str) or a list of paths (str) — custom DB

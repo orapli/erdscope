@@ -473,7 +473,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     table_rows: (TABLE_NAME, TABLE_COMMENT)
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
-    fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
+    fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME
+                 [, CONSTRAINT, SEQ, REFERENCED_COLUMN]) — the optional fields
+                 group a composite key and name the referenced column ('' = the
+                 primary key); kept as the table's private `_fks` for --lint
     index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
                  [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
                  partial (`WHERE ...`) index; it is kept as the private
@@ -539,9 +542,13 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can
     # repeat, but a uniquely-constrained one can't, by definition
-    for tname, col, ref in fk_rows:
+    constraints = {}
+    for row in fk_rows:
+        tname, col, ref = row[:3]
         if tname not in tables or ref not in tables:
             continue
+        if len(row) > 5:
+            constraints.setdefault((tname, ref, row[3]), []).append((int(row[4]), col, row[5]))
         name = col[:-3] if col.endswith('_id') else col
         # has_one here means "this side's column is the FK, but it's 1:1" —
         # same convention parse_django uses for OneToOneField
@@ -549,6 +556,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
         tables[tname]['associations'].append(
             {'type': assoc_type, 'name': name, 'target': ref,
              'foreign_key': col, 'db_fk': True})
+    for (tname, ref, _), cols in constraints.items():
+        cols.sort(key=lambda c: c[0])
+        tables[tname].setdefault('_fks', []).append(
+            {'columns': [c[1] for c in cols], 'target': ref, 'ref_columns': [c[2] for c in cols]})
     return tables
 
 def _unique_single_col(table, col):
@@ -636,7 +647,8 @@ def parse_mysql(url):
         f"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{db}' "
         f"ORDER BY TABLE_NAME, ORDINAL_POSITION")
     fk_rows = mysql_query_rows(url,
-        f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME "
+        f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, "
+        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME "
         f"FROM information_schema.KEY_COLUMN_USAGE "
         f"WHERE TABLE_SCHEMA='{db}' AND REFERENCED_TABLE_NAME IS NOT NULL")
     index_rows = mysql_query_rows(url,
@@ -791,13 +803,15 @@ def parse_postgres(url):
         f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
         f"ORDER BY c.relname, a.attnum")
     fk_rows = postgres_query_rows(url,
-        f"SELECT conrel.relname, a.attname, confrel.relname "
+        f"SELECT conrel.relname, a.attname, confrel.relname, con.conname, k.ord, ra.attname "
         f"FROM pg_constraint con "
         f"JOIN pg_class conrel ON conrel.oid = con.conrelid "
         f"JOIN pg_class confrel ON confrel.oid = con.confrelid "
         f"JOIN pg_namespace n ON n.oid = conrel.relnamespace "
-        f"CROSS JOIN LATERAL unnest(con.conkey) AS k(attnum) "
+        f"CROSS JOIN LATERAL unnest(con.conkey, con.confkey) "
+        f"WITH ORDINALITY AS k(attnum, refattnum, ord) "
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
+        f"JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refattnum "
         f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
         f"ORDER BY conrel.relname, a.attname")
     index_rows = postgres_query_rows(url, postgres_index_sql(schema))
@@ -876,7 +890,7 @@ def parse_sqlite(url):
             composite = {}
             for row in cur.execute(f'PRAGMA foreign_key_list("{q}")'):
                 # (id, seq, referenced_table, from_col, to_col, on_update, ...)
-                fk_rows.append((tname, row[3], row[2]))
+                fk_rows.append((tname, row[3], row[2], row[0], row[1], row[4] or ''))
                 composite.setdefault(row[0], []).append(row[3])
             for cols_ in composite.values():
                 if len(cols_) > 1:  # same id, seq > 0: one multi-column FK
@@ -2703,6 +2717,9 @@ def _parse_rails_models(models_dir, fragment, table_map):
             elif assoc_type == 'belongs_to' and not composite:
                 assoc['foreign_key'] = f'{to_snake(sym)}_id'
             if poly:      assoc['polymorphic'] = True
+            if assoc.get('foreign_key') and re.search(r"(?::primary_key\s*=>|\bprimary_key:)", opts):
+                # private, for --lint: this column doesn't reference the primary key
+                frag.setdefault('_other_key_fks', []).append(assoc['foreign_key'])
             frag['associations'].append(assoc)
 
 @register_overlay
@@ -3600,7 +3617,8 @@ def _handle_reference_stmt(method, args, line_no, table, warn, pending_fks):
         target = fk_opt['to_table'] if isinstance(fk_opt, dict) and 'to_table' in fk_opt \
             else pluralize(name)
         pending_fks.append({'table': table['_name'], 'column': id_col,
-                            'target': target, 'line': line_no})
+                            'target': target, 'line': line_no,
+                            'ref': fk_opt.get('primary_key') if isinstance(fk_opt, dict) else None})
 
 
 def _handle_timestamps_stmt(args, line_no, table, warn):
@@ -3719,6 +3737,7 @@ def _start_create_table(m, line_no, warn):
                 warn(line_no, f'unparseable id: option (create_table {name!r}) — '
                               'assuming bigint')
             pk_type = 'bigint'
+            table['_implicit_pk'] = True  # see _pk_type_is_known
         if 'default' in opts:
             pk_opts.setdefault('default', opts['default'])
         col = {'name': pk_name, 'type': _ir_type(pk_type), 'sql_type': _ir_type(pk_type),
@@ -3766,7 +3785,8 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
                               'supported')
             for c in column:
                 pending_fks.append({'table': table_name, 'column': c, 'target': target,
-                                    'line': line_no})
+                                    'line': line_no, 'group': column,
+                                    'ref': opts.get('primary_key')})
             return
         alts = []
         if not isinstance(column, str):
@@ -3775,7 +3795,7 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
             guesses = _singularize_candidates(target.rsplit('.', 1)[-1])
             column, alts = f'{guesses[0]}_id', [f'{c}_id' for c in guesses[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
-                            'line': line_no, 'alts': alts})
+                            'line': line_no, 'alts': alts, 'ref': opts.get('primary_key')})
         return
     warn(line_no, f"unknown statement {line!r} — skipped")
 
@@ -3815,6 +3835,35 @@ def _resolve_pending_fks(tables, pending_fks, warn):
         table.setdefault('associations', []).append(
             {'type': assoc_type, 'name': name, 'target': target,
              'foreign_key': col, 'schema_fk': True})
+        # private, for --lint: the constraint as written (cf. mysql_ir)
+        cols, ref = fk.get('group') or [col], fk.get('ref')
+        if ref is None:
+            refs = [''] if len(cols) == 1 else [None] * len(cols)
+        else:
+            refs = ref if isinstance(ref, list) else [ref]
+            if len(refs) != len(cols) or not all(isinstance(r, str) for r in refs):
+                refs = [None] * len(cols)
+        entry = {'columns': list(cols), 'target': target, 'ref_columns': list(refs)}
+        if entry not in table.setdefault('_fks', []):
+            table['_fks'].append(entry)
+
+
+def _pk_type_is_known(text, tables):
+    """schema.rb leaves out `id:` when the key has the database's default type:
+    bigint on MySQL/PostgreSQL, but integer on SQLite and before Rails 5.1. The
+    file doesn't name its database, so look for what only the former dump: an
+    explicit integer key, a bigint FK to a table without `id:`, or (with the
+    versioned header of Rails 7+) an extension or a table charset."""
+    if re.search(r'^\s*create_table\b.*\bid: (?::(?:integer|serial)\b|\{ type: :(?:integer|serial)\b)',
+                 text, re.M):
+        return True
+    for t in tables.values():
+        types = {c['name']: c.get('type') for c in t['columns']}
+        if any(types.get(c) == 'bigint' and tables[fk['target']].get('_implicit_pk')
+               for fk in t.get('_fks', []) for c in fk['columns']):
+            return True
+    return bool(re.search(r'^\s*ActiveRecord::Schema\[', text, re.M) and re.search(
+        r'^\s*(?:enable_extension\b|create_table\b.*\b(?:charset|options):)', text, re.M))
 
 
 # ---------------------------------------------------------------------------
@@ -3875,6 +3924,9 @@ def rails_schema_provider(path, given=None):
         warn(len(lines), 'unterminated create_table block at end of file — skipped')
 
     _resolve_pending_fks(tables, pending_fks, warn)
+    if _pk_type_is_known(text, tables):
+        for t in tables.values():
+            t.pop('_implicit_pk', None)
     return make_provider_result('schema', 'rails.schema', tables,
                                 location=display, warnings=warnings)
 # ---------------------------------------------------------------------------
@@ -4902,6 +4954,42 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-siz
   font-size:11px;padding:2px 7px;cursor:pointer;white-space:nowrap}
 .tb-btn:hover{color:#f8fafc;border-color:#94a3b8}
 
+/* ── schema diff (--diff-html) and lint (--lint) marks; EXPORT_CSS has the same
+   rules for exported images ── */
+.er-node .n-diffrow{fill-opacity:.22}
+.er-node .n-diffrow.d-added{fill:#22c55e}.er-node .n-diffrow.d-removed{fill:#ef4444}.er-node .n-diffrow.d-changed{fill:#f59e0b}
+.er-node .n-cn.d-removed{text-decoration:line-through}
+.er-node.d-added .n-bg{stroke:#16a34a;stroke-width:2}.er-node.d-removed .n-bg{stroke:#dc2626;stroke-width:2;stroke-dasharray:5 3}.er-node.d-changed .n-bg{stroke:#d97706;stroke-width:2}
+.n-mark circle{stroke:#fff;stroke-width:1.5}
+.n-mark text{fill:#fff;font-size:12px;font-weight:bold;font-family:sans-serif}
+.n-mark.d-added circle{fill:#16a34a}.n-mark.d-removed circle{fill:#dc2626}.n-mark.d-changed circle{fill:#d97706}
+.n-mark.lint-warning circle{fill:#d97706}.n-mark.lint-info circle{fill:#64748b}
+.er-edge.d-added path{stroke:#16a34a;stroke-width:2;opacity:1}.er-edge.d-removed path{stroke:#dc2626;stroke-width:2;stroke-dasharray:6 4;opacity:.9}.er-edge.d-changed path{stroke:#d97706;stroke-width:2;opacity:1}
+/* a selected edge keeps its diff color and gets thicker */
+.er-edge.hl.d-added path{stroke:#16a34a;stroke-width:4}.er-edge.hl.d-removed path{stroke:#dc2626;stroke-width:4}.er-edge.hl.d-changed path{stroke:#d97706;stroke-width:4}
+body.dark .er-node.d-added:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-added path{stroke:#22c55e}
+body.dark .er-node.d-removed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-removed path{stroke:#f87171}
+body.dark .er-node.d-changed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-changed path{stroke:#f59e0b}
+.diff-tag{font-size:10px;font-weight:700;border-radius:3px;padding:0 5px;color:#fff;flex-shrink:0}
+.diff-tag.d-added{background:#16a34a}.diff-tag.d-removed{background:#dc2626}.diff-tag.d-changed{background:#d97706}
+.diff-tag.lint-warning{background:#d97706}.diff-tag.lint-info{background:#64748b}
+#table-details .col-entry.d-added,#table-details .idx-entry.d-added,#table-details .assoc-entry.d-added{background:rgba(34,197,94,.14)}
+#table-details .col-entry.d-removed,#table-details .idx-entry.d-removed,#table-details .assoc-entry.d-removed{background:rgba(239,68,68,.14)}
+#table-details .col-entry.d-changed{background:rgba(245,158,11,.16)}
+.col-entry.d-removed .col-cn{text-decoration:line-through}
+.diff-was{font-size:10px;color:#b45309;padding:1px 0 2px 26px;overflow-wrap:anywhere}
+body.dark .diff-was{color:#fbbf24}
+.lint-item{font-size:11px;padding:3px 0;line-height:1.4;overflow-wrap:anywhere}
+#diff-bar{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;font-size:12px;
+  background:#fff;border-bottom:1px solid #e2e8f0;position:absolute;top:0;left:0;right:0;z-index:5}
+body.diffmode #diff-bar{display:flex}
+body.dark #diff-bar{background:#0f172a;border-color:#334155}
+#diff-bar .diag-btn{height:24px;font-size:11px;padding:0 8px}
+#diff-bar .sep{flex:1}
+#diff-other{color:#64748b;font-size:11px}
+/* a diff page holds removed items too: nothing that writes a schema back out */
+body.diffmode .schema-out,body.diffmode #config-dirty-badge,body.diffmode #btn-grid-modal,body.diffmode #btn-add-table-note{display:none}
+
 /* ── main layout ── */
 #main{display:flex;flex:1;overflow:hidden;min-height:0}
 
@@ -5050,6 +5138,7 @@ body.dark .tb-sep{background:#334155}
   background:white;border:1px solid #e2e8f0;border-radius:8px;padding:6px;
   box-shadow:0 4px 16px rgba(0,0,0,.15);min-width:220px;z-index:7}
 .tb-popup.open{display:flex}
+.schema-out{display:flex;flex-direction:column;gap:4px}
 .tb-popup .diag-btn{width:100%;justify-content:flex-start;font-size:11px;padding:0 10px}
 body.dark .tb-popup{background:#1e293b;border-color:#334155}
 .tb-popup-caption{font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;
@@ -5389,7 +5478,7 @@ body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
 /* ── print ── */
 @media print{
   #topbar,#left-pane,#right-pane,#diagram-toolbar,.divider,#legend,
-  #focus-bar,.expand-tab,#toast{display:none!important}
+  #focus-bar,.expand-tab,#toast,#diff-bar button{display:none!important}
   #center-pane{box-shadow:none!important;background:#fff!important;background-image:none!important}
   body{background:#fff}
 }
@@ -5825,6 +5914,16 @@ body.dark .badge-proposed {
   <div id="div-l" class="divider"></div>
 
   <div id="center-pane">
+    <div id="diff-bar">
+      <span class="diff-tag d-added" id="diff-n-added"></span>
+      <span class="diff-tag d-removed" id="diff-n-removed"></span>
+      <span class="diff-tag d-changed" id="diff-n-changed"></span>
+      <span id="diff-other"></span>
+      <span class="sep"></span>
+      <button class="diag-btn" data-ds="changes" title="Only added, removed and changed tables">Changes only</button>
+      <button class="diag-btn" data-ds="near" title="Changed tables and the tables directly related to them">+ Neighbors</button>
+      <button class="diag-btn" data-ds="all" title="The whole schema">All tables</button>
+    </div>
     <div id="focus-bar">
       <span id="focus-bar-label"></span>
       <span class="fb-hint">Checkboxes control the overview only (they do not affect this view)</span>
@@ -5943,6 +6042,7 @@ body.dark .badge-proposed {
             <button class="diag-btn" id="btn-export-svg-copy">Copy</button>
             <button class="diag-btn" id="btn-export-svg">Download</button>
           </div>
+          <div class="schema-out">
           <div class="tb-popup-sep"></div>
           <div class="tb-popup-caption">Schema markup</div>
           <div class="tb-export-row">
@@ -5971,6 +6071,7 @@ body.dark .badge-proposed {
             <span class="tb-export-fmt" style="font-size:11px">Updated HTML</span>
             <button class="diag-btn" id="btn-export-html-copy" title="Copy updated self-contained HTML source code to clipboard">Copy</button>
             <button class="diag-btn" id="btn-export-html-download" title="Download updated self-contained HTML file with all changes embedded">Download</button>
+          </div>
           </div>
         </div>
       </div>
@@ -6238,6 +6339,11 @@ const NOTES = DATA.notes || [];
 // (resolve_and_validate_groups in providers.py) — DATA.groups is absent when
 // no groups were configured (demo byte-equality), so default to [] here.
 const GROUPS = DATA.groups || [];
+// --diff-html: {base, added, removed, changed, other}; the marks themselves sit on
+// the tables/columns/indexes/associations as `diff` (diff_viewer_tables in diff.py)
+const DIFF = DATA.diff || null;
+const DIFF_SIGN = {added:'+', removed:'−', changed:'~'};
+const diffCls = x => x?.diff ? ' d-'+x.diff : '';
 // LocalStorage keys are namespaced per project so multiple ERD pages
 // served from the same origin don't share table selections
 const LS = k => `erd:${document.title}:${k}`;
@@ -6662,8 +6768,80 @@ function visibleCols(name) {
   const all = DATA.tables[name]?.columns || [];
   const m = effColMode(name);
   if (m === 0) return all;
-  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name));
+  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name) || c.diff);
   return [];
+}
+
+// ── Schema diff / lint helpers ─────────────────────────────────────────────
+function diffFieldsText(x){
+  const show=v=>v===''||v==null ? '(none)' : String(v);
+  return Object.entries(x.diff_fields||{}).map(([k,v])=>`${k}: ${show(v.old)} → ${show(v.new)}`).join('\n');
+}
+const lintLevel = t => t.lint.some(f=>f.severity==='warning') ? 'warning' : 'info';
+// an edge bundles every relation between two tables: one status if they agree
+function edgeDiff(edge){
+  const st=new Set(edge.assocs.map(a=>a.diff||''));
+  if(st.size===1) return [...st][0];
+  return 'changed';
+}
+// which tables a diff page shows: 'changes' | 'near' (plus direct neighbors) | 'all'
+function diffScopeTables(scope){
+  const changed=allTables().filter(t=>DATA.tables[t].diff);
+  if(!changed.length || scope==='all') return new Set(allTables());
+  const keep=new Set(changed);
+  if(scope==='near') changed.forEach(t=>stepNeighbors(t,'both').forEach(n=>keep.add(n)));
+  return keep;
+}
+// highlight the button that matches what is shown now, however it got there
+function updateDiffBar(displaySet){
+  if(!DIFF || focusedTable) return;
+  let found=false;
+  for(const scope of ['all','near','changes']){
+    const want=diffScopeTables(scope);
+    const on=!found && want.size===displaySet.size && [...want].every(t=>displaySet.has(t));
+    found=found||on;
+    document.querySelector(`#diff-bar [data-ds="${scope}"]`).classList.toggle('active', on);
+  }
+}
+// the focus bar, the diff bar and the legend stack; the diff bar may wrap
+function placeDiffBar(){
+  const bar=document.getElementById('diff-bar');
+  const top=document.getElementById('focus-bar').offsetHeight;
+  bar.style.top=top+'px';
+  document.getElementById('legend').style.top=(top+bar.offsetHeight+10)+'px';
+}
+function applyDiffScope(scope){
+  const keep=diffScopeTables(scope);
+  excludedTables=new Set(allTables().filter(t=>!keep.has(t)));
+  hiddenTables.clear(); retainedExpandedTables.clear(); noAutoExpandRoot.clear();
+  autoExpand=false;
+}
+function initDiffBar(){
+  if(!DIFF) return;
+  document.body.classList.add('diffmode');
+  document.getElementById('legend').classList.add('collapsed'); // leave the changes in view
+  document.getElementById('legend-toggle').textContent='▸';
+  // an earlier report's column mode must not hide changed columns either
+  colMode=0; colOverride={};
+  // tall tables open at their first change
+  for(const [name,t] of Object.entries(DATA.tables)){
+    const at=t.diff==='changed' ? t.columns.findIndex(c=>c.diff) : -1;
+    if(at>=maxRows) colScroll[name]=at-Math.floor(maxRows/2);
+  }
+  for(const k of ['added','removed','changed'])
+    document.getElementById('diff-n-'+k).textContent=`${DIFF_SIGN[k]} ${DIFF[k]} ${k}`;
+  document.getElementById('diff-other').textContent=
+    (DIFF.added+DIFF.removed+DIFF.changed ? 'tables' : 'No table differences')+` vs ${DIFF.base}`
+    +(DIFF.other ? ` · ${DIFF.other} note/group difference(s), see the text report` : '');
+  document.querySelectorAll('#diff-bar [data-ds]').forEach(b=>b.addEventListener('click',()=>{
+    if(focusedTable) clearFocus();
+    applyDiffScope(b.dataset.ds);
+    saveState(); syncControlsUI(); updateHiddenBar();
+    refreshView(true, true); renderTableList(); showDetails();
+  }));
+  placeDiffBar();
+  const ro=new ResizeObserver(placeDiffBar);
+  ro.observe(document.getElementById('diff-bar')); ro.observe(document.getElementById('focus-bar'));
 }
 
 // ── Node size ──────────────────────────────────────────────────────────────
@@ -8081,11 +8259,12 @@ function fitView() {
   });
   if (!isFinite(x0)) return;
   const gW=x1-x0, gH=y1-y0;
+  const top=DIFF ? document.getElementById('diff-bar').offsetHeight : 0; // it covers the canvas
   // Allow more zoom for small focused views
   const maxZoom = tables.length<=3 ? 4.0 : tables.length<=8 ? 2.5 : tables.length<=20 ? 1.8 : 1.4;
-  vs = Math.min(maxZoom, Math.min(R.width/gW, R.height/gH)) * 0.92;
+  vs = Math.min(maxZoom, Math.min(R.width/gW, (R.height-top)/gH)) * 0.92;
   vx = (R.width  - gW*vs)/2 - x0*vs;
-  vy = (R.height - gH*vs)/2 - y0*vs;
+  vy = top + (R.height - top - gH*vs)/2 - y0*vs;
   setTransform();
 }
 
@@ -8334,7 +8513,7 @@ function drawNode(parent, name, displaySet) {
   const g = svgEl('g', {
     class: 'er-node' + (selectedTables.has(name)?' sel':'') + (name===focusedTable?' center':'')
       + (isAuto?' auto':'') + (isKept?' kept':'') + ringCls
-      + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':''),
+      + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':'') + diffCls(t),
     transform: `translate(${lx},${ty})`,
     'data-name': name,
   });
@@ -8487,6 +8666,7 @@ function drawNode(parent, name, displaySet) {
       g.appendChild(svgEl('rect',{x:1,y:ry,width:sz.w-2,height:ROW_H,class:'n-colhit'}));
     if(wordMatcher&&(wordMatcher.test(col.name)||wordMatcher.test(col.comment||'')))
       g.appendChild(svgEl('rect',{x:1,y:ry,width:sz.w-2,height:ROW_H,class:'n-wordhit'}));
+    if(col.diff) g.appendChild(svgEl('rect',{x:1,y:ry,width:sz.w-2,height:ROW_H,class:'n-diffrow'+diffCls(col)}));
     const isPK=col.primary, isFK=!isPK&&isFkCol(name, col.name);
     if(isPK){
       g.appendChild(svgEl('rect',{x:4,y:ry+3,width:20,height:14,rx:2,class:'n-bpk'}));
@@ -8497,10 +8677,11 @@ function drawNode(parent, name, displaySet) {
       const bt=svgEl('text',{x:14,y:ry+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-tfk'});
       bt.textContent='FK'; g.appendChild(bt);
     }
-    const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'});
+    const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'+diffCls(col)});
     cn.textContent=col.name;
-    if(col.comment){
-      const ct2=svgEl('title',{}); ct2.textContent=col.comment; cn.appendChild(ct2);
+    const tip=[diffFieldsText(col), col.comment].filter(Boolean).join('\n');
+    if(tip){
+      const ct2=svgEl('title',{}); ct2.textContent=tip; cn.appendChild(ct2);
     }
     g.appendChild(cn);
     const ct=svgEl('text',{x:sz.w-(scrollable?10:4),y:ry+ROW_H/2+1,'text-anchor':'end','dominant-baseline':'middle',class:'n-ct'});
@@ -8518,7 +8699,8 @@ function drawNode(parent, name, displaySet) {
   const footY=HDR_H+view.length*ROW_H+3;
   if(scrollable){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
-    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length} cols`+(hidden>0?` (+${hidden})`:'');
+    const away=cols.filter((c,i)=>c.diff&&(i<off||i>=off+view.length)).length;
+    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length}`+(away?` · ${away} more changed`:' cols'+(hidden>0?` (+${hidden})`:''));
     g.appendChild(mt);
   } else if(hidden>0){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
@@ -8527,6 +8709,17 @@ function drawNode(parent, name, displaySet) {
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
     mt.textContent='(no schema info)'; g.appendChild(mt);
   }
+
+  // corner marks sit on the border, so they never change a node's size
+  const mark=(x, cls, sign, title)=>{
+    const m=svgEl('g',{class:'n-mark '+cls, transform:`translate(${x},0)`});
+    m.appendChild(svgEl('circle',{r:8}));
+    const tx=svgEl('text',{'text-anchor':'middle','dominant-baseline':'central'}); tx.textContent=sign;
+    const tt=svgEl('title',{}); tt.textContent=title;
+    m.appendChild(tx); m.appendChild(tt); g.appendChild(m);
+  };
+  if(t?.diff) mark(0, 'd-'+t.diff, DIFF_SIGN[t.diff], `Table ${t.diff}`);
+  if(t?.lint) mark(sz.w, 'lint-'+lintLevel(t), '!', t.lint.map(f=>`${f.rule}: ${f.message}`).join('\n'));
 
   if(scrollable){
     g.addEventListener('wheel', e => {
@@ -8587,7 +8780,9 @@ function redrawNode(name){
 function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
-  const direct=edge.assocs.filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
+  // on a diff page the current relations decide; removed ones only if all are
+  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
   if(hm) return {kind:'1n', many:hm.from===edge.source?edge.target:edge.source};
@@ -9251,7 +9446,7 @@ function drawEdge(parent, edge, planned) {
     card.kind==='11' ? 'm-one'  :
     side===card.many ? 'm-many' : 'm-one';
   const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':'')
-    +(edge.assocs.every(a=>a.inferred)?' inf':''),
+    +(edge.assocs.every(a=>a.inferred)?' inf':'')+(edgeDiff(edge)?' d-'+edgeDiff(edge):''),
     'data-source':edge.source, 'data-target':edge.target});
 
   // self-referential association: compact loop (curve is appropriate here)
@@ -9499,6 +9694,7 @@ function renderTableList(){
   // relies on this instead of calling getDisplayTables() itself, which would
   // otherwise make a full list render O(n²) in the table count.
   const displaySet = new Set(getDisplayTables());
+  updateDiffBar(displaySet);
   const colHit = t => filterMatcher && !filterMatcher.test(t)
     ? (DATA.tables[t]?.columns||[]).find(c=>filterMatcher.test(c.name) || filterMatcher.test(c.comment||''))?.name
     : null;
@@ -9628,6 +9824,13 @@ function renderTableList(){
         }[kind];
         lbl.appendChild(kt);
       }
+      if(t.diff||t.lint){
+        const dt=document.createElement('span');
+        dt.className='diff-tag '+(t.diff ? 'd-'+t.diff : 'lint-'+lintLevel(t));
+        dt.textContent=t.diff ? DIFF_SIGN[t.diff] : '!';
+        dt.title=t.diff ? `Table ${t.diff}` : t.lint.map(f=>`${f.rule}: ${f.message}`).join('\n');
+        lbl.appendChild(dt);
+      }
       const lg=logicalName(name);
       if(lg){const lgEl=document.createElement('span');lgEl.className='tlogical';lgEl.textContent=lg;lbl.appendChild(lgEl);}
       const hit=colHit(name);
@@ -9733,7 +9936,10 @@ function showDetails(){
   // global note has no owning table, so it's unaffected and always shown
   // via the legend.
   const anchorVisible = getDisplayTables().includes(name);
-  let h=`<div class="detail-name">${escMark(name)}</div>`;
+  const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
+  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${t.diff}</span>`:''}</div>`+was(t);
+  if(t.lint) h+='<div class="sec-title">Lint</div>'+t.lint.map(f=>
+    `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
   if(t.schema_missing && cols.length===0){
     h+='<div class="sec-title">Columns</div>'
@@ -9748,7 +9954,7 @@ function showDetails(){
       const bt=isPK?'PK':isFK?'FK':'';
       const nullEl=c.nullable?'<span class="col-null">NULL</span>':'';
       const cmtEl=c.comment?`<div class="col-comment">${esc(c.comment)}</div>`:'';
-      h+=`<div class="col-entry"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${cmtEl}</div>`;
+      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}</div>`;
     });
     h+='</div>';
   }
@@ -9757,7 +9963,7 @@ function showDetails(){
     h+='<div class="sec-title">Indexes</div><div class="idx-list">';
     idxs.forEach(ix=>{
       const uq=ix.unique?'<span class="badge-uq">UNIQUE</span>':'';
-      h+=`<div class="idx-entry"><div class="idx-name">${esc(ix.name)}${uq}</div>`
+      h+=`<div class="idx-entry${diffCls(ix)}"><div class="idx-name">${esc(ix.name)}${uq}</div>`
         +`<div class="idx-cols">${ix.columns.map(escMark).join(', ')}</div></div>`;
     });
     h+='</div>';
@@ -9795,7 +10001,7 @@ function showDetails(){
       const relNotesHtml=relNotes.length
         ? '<div class="assoc-notes">'+relNotes.map(noteBlockHtml).join('')+'</div>' : '';
       // plain-language description appears as a tooltip on hover
-      h+=`<div class="assoc-entry ${cls}" title="${esc(desc)}"><div class="atype">${esc(a.type)}${a.inferred?' <span class="badge-inf">inferred</span>':''}${a.db_fk?' <span class="badge-dbfk">DB FK</span>':''}${a.schema_fk?' <span class="badge-schemafk">schema FK</span>':''}${a.manual?' <span class="badge-manual">manual</span>':''}</div><div class="aname">:${escMark(a.name)}</div><div class="atarget">→ ${link}</div>${thr}${relNotesHtml}</div>`;
+      h+=`<div class="assoc-entry ${cls}${diffCls(a)}" title="${esc(desc)}"><div class="atype">${esc(a.type)}${a.inferred?' <span class="badge-inf">inferred</span>':''}${a.db_fk?' <span class="badge-dbfk">DB FK</span>':''}${a.schema_fk?' <span class="badge-schemafk">schema FK</span>':''}${a.manual?' <span class="badge-manual">manual</span>':''}</div><div class="aname">:${escMark(a.name)}</div><div class="atarget">→ ${link}</div>${thr}${relNotesHtml}</div>`;
     });
     h+='</div>';
   }
@@ -9878,7 +10084,7 @@ function noteLinksHtml(links){
 function noteBlockHtml(n){
   const nid = ensureNoteId(n);
   const ttl = n.title ? `<div class="note-title">${escMark(n.title)}</div>` : '';
-  const actions = `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
+  const actions = DIFF ? '' : `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
     <a data-note-edit="${esc(nid)}" style="cursor:pointer;color:#2563eb;font-weight:600;text-decoration:none">✏️ Edit</a>
     <a data-note-delete="${esc(nid)}" style="cursor:pointer;color:#dc2626;font-weight:600;text-decoration:none">🗑 Delete</a>
   </div>`;
@@ -10202,6 +10408,15 @@ const EXPORT_CSS = `
 .er-edge.hl .e-ltxt{fill:#2563eb}
 .er-edge .e-lbg{fill:white;opacity:.88}
 .er-edge .e-ltxt{font-size:10px;font-family:sans-serif;fill:#64748b}
+.er-node .n-diffrow{fill-opacity:.22}
+.er-node .n-diffrow.d-added{fill:#22c55e}.er-node .n-diffrow.d-removed{fill:#ef4444}.er-node .n-diffrow.d-changed{fill:#f59e0b}
+.er-node .n-cn.d-removed{text-decoration:line-through}
+.er-node.d-added .n-bg{stroke:#16a34a;stroke-width:2}.er-node.d-removed .n-bg{stroke:#dc2626;stroke-width:2;stroke-dasharray:5 3}.er-node.d-changed .n-bg{stroke:#d97706;stroke-width:2}
+.n-mark circle{stroke:#fff;stroke-width:1.5}
+.n-mark text{fill:#fff;font-size:12px;font-weight:bold;font-family:sans-serif}
+.n-mark.d-added circle{fill:#16a34a}.n-mark.d-removed circle{fill:#dc2626}.n-mark.d-changed circle{fill:#d97706}
+.n-mark.lint-warning circle{fill:#d97706}.n-mark.lint-info circle{fill:#64748b}
+.er-edge.d-added path{stroke:#16a34a;stroke-width:2;opacity:1}.er-edge.d-removed path{stroke:#dc2626;stroke-width:2;stroke-dasharray:6 4;opacity:.9}.er-edge.d-changed path{stroke:#d97706;stroke-width:2;opacity:1}
 `;
 
 function buildExportSvg(){
@@ -13131,6 +13346,8 @@ document.getElementById('btn-grid-newtab')?.addEventListener('click', openSchema
 
 // ── Init ───────────────────────────────────────────────────────────────────
 loadState();
+initDiffBar();
+if(DIFF) applyDiffScope('near'); // an earlier report's saved checks must not hide new changes
 document.getElementById('auto-expand').checked=autoExpand;
 document.getElementById('ae-label').className=autoExpand?'ae-on':'';
 updateDepthCtrl();
@@ -13173,13 +13390,13 @@ if(location.hash.startsWith('#v=')){
     showToast('Applied the shared view');
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
-isConfigDirty = restorePersistedConfigOnLoad();
+isConfigDirty = DIFF ? false : restorePersistedConfigOnLoad(); // a diff page has nothing to edit or export
 updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
 requestAnimationFrame(fitView);
-showDraftBanner();
+if(!DIFF) showDraftBanner();
 </script>
 </body>
 </html>
@@ -13194,6 +13411,7 @@ showDraftBanner();
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
     'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
+    'lint_ignore': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
 # there's deliberately no password/url field: a single URL is one string
@@ -13264,7 +13482,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
     'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
-    'relations': list, 'title': str,
+    'relations': list, 'title': str, 'lint_ignore': list,
 }
 
 def load_config(args):
@@ -13356,7 +13574,7 @@ def _check_config_types(config, path):
         else:
             sys.exit(f'Error: {path} `models` must be a string or a list of strings, '
                      f'got {m!r}')
-    for key in ('only', 'exclude'):
+    for key in ('only', 'exclude', 'lint_ignore'):
         if key in config and any(not isinstance(x, str) for x in config[key]):
             sys.exit(f'Error: {path} `{key}` must be a list of strings')
     # adapters: a single path (str) or a list of paths (str) — custom DB
@@ -14864,6 +15082,315 @@ def render_text(diff) -> str:
         lines.append('')
 
     return '\n'.join(lines).rstrip('\n') + '\n'
+
+
+_VIEWER_ITEM_KEYS = {
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'indexes': ('name', 'columns', 'unique'),
+    'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
+                     'db_fk', 'schema_fk', 'manual', 'inferred'),
+}
+
+
+def _snapshot_table_for_viewer(t):
+    """A snapshot is a file somebody may have edited: only the keys the viewer
+    knows get into the page, so it can't carry viewer-only ones such as `lint`."""
+    out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
+           for key, keys in _VIEWER_ITEM_KEYS.items()}
+    if t.get('comment'):
+        out['comment'] = t['comment']
+    return out
+
+
+def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, diff,
+                       include_provenance=False):
+    """Tables for the --diff-html viewer: the current tables plus everything the
+    snapshot had and this run doesn't, each difference marked with
+    `diff: 'added' | 'removed' | 'changed'` on the table / column / index /
+    association it belongs to (a changed column or table comment also carries
+    `diff_fields` {field: {old, new}}).
+
+    `left_tables`/`right_tables` are in the serialize_for_viewer shape;
+    `left_schema`/`right_schema` are the canonical schemas `diff` was made from.
+    Pure: returns new dicts."""
+    out = copy.deepcopy(left_tables)
+    old = {name: _snapshot_table_for_viewer(t) for name, t in copy.deepcopy(right_tables).items()}
+    td = diff['tables']
+
+    def fk_columns(t):
+        return sorted({a['foreign_key'] for a in t.get('associations', []) if a.get('foreign_key')})
+
+    def mark_all(t, status):
+        t['diff'] = status
+        for key in ('columns', 'indexes', 'associations'):
+            for item in t.get(key, []):
+                item['diff'] = status
+
+    for name in td['added']:
+        mark_all(out[name], 'added')
+    for name in td['removed']:
+        t = out[name] = old[name]
+        for ix in t['indexes']:
+            ix.setdefault('name', '')
+        t['fk_columns'] = fk_columns(t)
+        mark_all(t, 'removed')
+
+    for name, d in td['changed'].items():
+        t, was = out[name], old[name]
+        t['diff'] = 'changed'
+        if 'comment' in d:
+            t['diff_fields'] = {'comment': d['comment']}
+        cols = d.get('columns', {'added': [], 'removed': [], 'changed': {}})
+        for c in t['columns']:
+            if c['name'] in cols['added']:
+                c['diff'] = 'added'
+            elif c['name'] in cols['changed']:
+                c['diff'] = 'changed'
+                c['diff_fields'] = cols['changed'][c['name']]['fields']
+        # a removed column goes back to where it was: after its old neighbour
+        prev = None
+        for c in was.get('columns', []):
+            if c['name'] in cols['removed']:
+                at = next((i + 1 for i, x in enumerate(t['columns']) if x['name'] == prev), 0)
+                t['columns'].insert(at, {**c, 'diff': 'removed'})
+            prev = c['name']
+        for key, identity in (('indexes', _index_identity),
+                              ('associations', lambda a: _assoc_identity(a, include_provenance))):
+            # identities come from the canonical schemas: the viewer shape has
+            # no provenance left to compare
+            now_ids = {identity(x) for x in left_schema['tables'][name].get(key, [])}
+            old_ids = {identity(x) for x in right_schema['tables'][name].get(key, [])}
+            plain = _index_identity if key == 'indexes' else (lambda a: _assoc_identity(a, False))
+            now_new = {i[:6] if key == 'associations' else i for i in now_ids - old_ids}
+            gone = {i[:6] if key == 'associations' else i for i in old_ids - now_ids}
+            for x in t.get(key, []):
+                if plain(x) in now_new:
+                    x['diff'] = 'added'
+            for x in was.get(key, []):
+                if plain(x) in gone:
+                    x.setdefault('name', '')
+                    t.setdefault(key, []).append({**x, 'diff': 'removed'})
+        t['fk_columns'] = fk_columns(t)
+    return out
+
+
+def diff_viewer_summary(diff, base):
+    """The `diff` key of the --diff-html payload. `other` counts the note and
+    group differences, which only the text/JSON report spells out."""
+    return {'base': base,
+            'added': len(diff['tables']['added']), 'removed': len(diff['tables']['removed']),
+            'changed': len(diff['tables']['changed']),
+            'other': sum(len(diff[s][k]) for s in ('notes', 'groups')
+                         for k in ('added', 'removed', 'changed'))}
+# ---------------------------------------------------------------------------
+# --lint — schema review findings on the final merged IR.
+#
+# A finding must be worth reading, so each rule only looks at tables whose
+# source can actually answer it: application code rarely states every index or
+# the exact column type, so the index and type rules need a table read from a
+# database or db/schema.rb (`LintScope.physical`). Pure: never mutates tables.
+# ---------------------------------------------------------------------------
+
+LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
+    'missing-primary-key': 'warning',
+    'fk-without-index': 'warning',
+    'fk-type-mismatch': 'warning',
+    'isolated-table': 'info',
+}
+
+
+def lint_scope(layers):
+    """What the source layers can tell the rules:
+    `physical` {table: provider} — read from a database (which wins, as its column
+    types do in the merge) or db/schema.rb;
+    `keyed` {table} — its source states primary keys (everything except a table
+    known only from application code);
+    `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
+    declared, before the merge folds them into the models' relations. A
+    ref_columns entry is '' for "the primary key", None when unknown;
+    `vague_pk` {table} — integer or bigint, the source doesn't say which;
+    `other_key` {(table, column)} — a relation declared to another unique column."""
+    physical, kinds, fks, vague_pk, other_key = {}, {}, {}, set(), set()
+    for layer in layers:
+        kind, provider = layer['source']['kind'], layer['source']['provider']
+        for tname, t in layer['tables'].items():
+            kinds.setdefault(tname, set()).add(kind)
+            if kind == 'db' or (provider == 'rails.schema' and tname not in physical):
+                physical[tname] = provider
+            for fk in t.get('_fks', []):
+                if fk not in fks.setdefault(tname, []):
+                    fks[tname].append(fk)
+            if t.get('_implicit_pk'):
+                vague_pk.add(tname)
+            other_key.update((tname, c) for c in t.get('_other_key_fks', []))
+    keyed = {t for t, ks in kinds.items()
+             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}}
+    return {'physical': physical, 'keyed': keyed, 'fks': fks, 'other_key': other_key,
+            'vague_pk': {t for t in vague_pk if 'db' not in kinds[t]}}
+
+
+def _lint_pk_columns(t):
+    pk = t.get('primary_key')
+    if pk:
+        return [pk] if isinstance(pk, str) else list(pk)
+    return [c['name'] for c in t.get('columns', []) if c.get('primary')]
+
+
+def _lint_has_key(t):
+    """A primary key, or a unique index over NOT NULL columns only."""
+    if _lint_pk_columns(t):
+        return True
+    not_null = {c['name'] for c in t.get('columns', []) if not c.get('nullable')}
+    return any(ix.get('unique') and not ix.get('_partial') and set(ix['columns']) <= not_null
+               for ix in t.get('indexes', []))
+
+
+def _lint_owned_fks(t):
+    """(association, column) for each FK column that lives on this table. A
+    has_one's foreign_key is on the OTHER table unless a database constraint
+    produced it (see mysql_ir)."""
+    cols = {c['name']: c for c in t.get('columns', [])}
+    for a in t.get('associations', []):
+        col = cols.get(a.get('foreign_key'))
+        if col is not None and (a['type'] == 'belongs_to' or (
+                a['type'] == 'has_one' and _assoc_provenance(a) in ('db_fk', 'schema_fk'))):
+            yield a, col
+
+
+def _lint_type_family(type_, provider):
+    type_ = (type_ or '').lower()
+    if type_ in ('string', 'text', 'char', 'citext'):
+        return 'string'
+    if provider == 'sqlite' and type_ in ('integer', 'bigint'):
+        return 'integer'  # one storage class in SQLite
+    return type_
+
+
+def _lint_covered(t, columns):
+    """An index (or the primary key) starts with these columns, in any order."""
+    keys = [ix['columns'] for ix in t.get('indexes', [])]
+    pk = _lint_pk_columns(t)
+    # a composite key's column order is only known from its index, if listed
+    if not any(set(k) == set(pk) for k in keys):
+        keys.append(pk)
+    return any(set(k[:len(columns)]) == set(columns) for k in keys if len(k) >= len(columns))
+
+
+def lint_tables(tables, scope):
+    """Findings as [{rule, severity, table, column?, message}], sorted."""
+    physical, keyed = scope['physical'], scope['keyed']
+    found = {}
+
+    def add(rule, table, message, column=None):
+        item = {'rule': rule, 'severity': LINT_RULES[rule], 'table': table, 'message': message}
+        if column:
+            item['column'] = column
+        found.setdefault((table, rule, column or '', message), item)
+
+    def check_type(tname, name, target, ref):
+        """`ref`: the referenced column, '' = the primary key, None = unknown."""
+        if ref is None or target not in physical:
+            return
+        cols = {c['name']: c for c in tables[target].get('columns', [])}
+        pk = _lint_pk_columns(tables[target])
+        if ref == '':
+            ref = pk[0] if len(pk) == 1 else None
+        if ref not in cols:
+            return
+        ours = next(c for c in tables[tname]['columns'] if c['name'] == name).get('type')
+        theirs = cols[ref].get('type')
+        if not ours or not theirs or (_lint_type_family(ours, physical[tname])
+                                      == _lint_type_family(theirs, physical[target])):
+            return
+        if target in scope.get('vague_pk', ()) and pk == [ref] and {ours, theirs} == {'integer', 'bigint'}:
+            return
+        add('fk-type-mismatch', tname, f'{name} is {ours}, but {target}.{ref} is {theirs}', name)
+
+    linked = set()
+    for tname, t in tables.items():
+        for a in t.get('associations', []):
+            if a.get('polymorphic'):
+                linked.add(tname)
+            elif a.get('target') in tables and a['target'] != tname:
+                linked.update((tname, a['target']))
+            if a['type'] == 'has_and_belongs_to_many':
+                linked.add('_'.join(sorted((tname, a.get('target') or ''))))  # its join table
+
+    for tname, t in tables.items():
+        if tname in keyed and t.get('columns') and not _lint_has_key(t):
+            add('missing-primary-key', tname, 'no primary key')
+        if tname not in linked and len(tables) > 1:
+            add('isolated-table', tname, 'no relation to any other table')
+        if tname not in physical:
+            continue
+        names = {c['name'] for c in t.get('columns', [])}
+        constrained = set()
+        for fk in scope.get('fks', {}).get(tname, []):
+            cols, target = fk['columns'], fk['target']
+            if target not in tables or not set(cols) <= names:
+                continue
+            constrained.update(cols)
+            if not _lint_covered(t, cols):
+                add('fk-without-index', tname, f'{cols[0]} (references {target}) is not the first '
+                    'column of any index' if len(cols) == 1 else
+                    f'({", ".join(cols)}) (references {target}): no index starts with these columns',
+                    cols[0])
+            for name, ref in zip(cols, fk['ref_columns']):
+                check_type(tname, name, target, ref)
+        for a, col in _lint_owned_fks(t):
+            name = col['name']
+            if name in constrained:
+                continue
+            if a.get('polymorphic'):
+                # normally indexed as (type, id)
+                if not (_lint_covered(t, [name]) or any(name in ix['columns'] for ix in t.get('indexes', []))):
+                    add('fk-without-index', tname, f'{name} (polymorphic) is not in any index', name)
+                continue
+            if not _lint_covered(t, [name]):
+                add('fk-without-index', tname,
+                    f'{name} (references {a["target"]}) is not the first column of any index', name)
+            if a.get('target') in tables and (tname, name) not in scope.get('other_key', ()):
+                # a constraint that reached us without its columns: unknown
+                check_type(tname, name, a['target'], None if _assoc_provenance(a) == 'db_fk' else '')
+    return [found[k] for k in sorted(found)]
+
+
+def parse_lint_ignore(entries, fail):
+    """'RULE' or 'RULE:table-glob' (comma-separated lists accepted, RULE may be
+    `*`) -> [(rule, glob)]. `fail(message)` reports an unknown rule, so a typo
+    can't silently ignore nothing."""
+    out = []
+    for entry in entries or []:
+        for part in filter(None, (p.strip() for p in entry.split(','))):
+            rule, _, glob = part.partition(':')
+            if rule != '*' and rule not in LINT_RULES:
+                fail(f'unknown lint rule {rule!r} (known: {", ".join(LINT_RULES)})')
+            out.append((rule, glob or '*'))
+    return out
+
+
+def filter_lint(findings, ignores):
+    return [f for f in findings if not any(
+        rule in ('*', f['rule']) and fnmatchcase(f['table'], glob) for rule, glob in ignores)]
+
+
+def render_lint_text(findings, unchecked=0):
+    warnings = sum(f['severity'] == 'warning' for f in findings)
+    lines = [f'Lint: {warnings} warning(s), {len(findings) - warnings} info']
+    for rule in LINT_RULES:
+        items = [f for f in findings if f['rule'] == rule]
+        if items:
+            lines += ['', f'{rule} ({LINT_RULES[rule]}):']
+            lines += [f'  {f["table"]}: {f["message"]}' for f in items]
+    if unchecked:
+        lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
+                      'need a database or db/schema.rb as the source']
+    return '\n'.join(lines) + '\n'
+
+
+def render_lint_json(findings, unchecked=0):
+    return json.dumps({'findings': findings, 'unchecked_tables': unchecked},
+                      indent=2, sort_keys=True, ensure_ascii=False) + '\n'
 # ---------------------------------------------------------------------------
 # --emit-digest — token-efficient Markdown digest of the schema, WITH design
 # notes, for LLM/agent consumption (backlog #3). Reuses emit.py's
@@ -16980,6 +17507,27 @@ def main():
     p.add_argument('--diff-format', choices=('text', 'json'), default='text',
                    help='With --diff, render the difference as human-readable text '
                         '(default) or as deterministic JSON')
+    p.add_argument('--diff-html', metavar='FILE.html', default=None,
+                   help='With --diff, also write the difference as an interactive diagram: '
+                        'added / removed / changed tables, columns and relations are '
+                        'marked, removed ones stay visible. Exit codes are unchanged')
+    p.add_argument('--lint', action='store_true',
+                   help='Also review the schema and print the findings to stdout: tables '
+                        'without a primary key, foreign keys without an index, foreign '
+                        'keys whose type differs from the referenced key, isolated tables. '
+                        'Affected tables are marked in the HTML. Index and type checks '
+                        'need a database or db/schema.rb as the source')
+    p.add_argument('--lint-fail', action='store_true',
+                   help='With --lint, exit 1 when there is at least one warning (after '
+                        'writing all outputs)')
+    p.add_argument('--lint-format', choices=('text', 'json'), default='text',
+                   help='With --lint, print the findings as text (default) or JSON')
+    p.add_argument('--lint-ignore', action='append', metavar='RULE[:TABLE]',
+                   default=argparse.SUPPRESS,
+                   help='With --lint, ignore a rule, optionally only for tables matching a '
+                        'glob (e.g. fk-without-index:legacy_*; `*:audit_*` for every rule). '
+                        'Repeatable; comma-separated lists accepted; also settable as '
+                        'config `lint_ignore`')
     p.add_argument('--max-rows', type=int, default=argparse.SUPPRESS,
                    help='Max column rows shown per table before scrolling (default: 15)')
     p.add_argument('--only', action='append', metavar='PATTERN', default=argparse.SUPPRESS,
@@ -17015,6 +17563,19 @@ def main():
 
     if getattr(args, 'no_html', False) and hasattr(args, 'output'):
         sys.exit('Error: --no-html cannot be combined with -o/--output')
+    if args.diff_html is not None:
+        if args.diff is None:
+            _diff_fail('--diff-html needs --diff SNAPSHOT.json')
+        if args.diff_html in ('', '-'):
+            _diff_fail('--diff-html needs a file path')
+        if Path(args.diff_html).resolve() == Path(args.diff).resolve():
+            _diff_fail('--diff-html would overwrite the --diff snapshot')
+    if args.lint and args.diff is not None:
+        _diff_fail('--lint cannot be combined with --diff')
+    if not args.lint and (args.lint_fail or args.lint_format != 'text'
+                          or hasattr(args, 'lint_ignore')):
+        message = '--lint-fail/--lint-format/--lint-ignore need --lint'
+        _diff_fail(message) if args.diff is not None else sys.exit(f'Error: {message}')
 
     if args.database == 'demo':
         run_demo(args)
@@ -17215,7 +17776,7 @@ def _run_pipeline(args):
     # `_finish` resolves them itself against its own final IR.
     _finish(tables, args, _resolve_title(config, url, fw_root, getattr(args, 'output', None)),
             notes=config_notes, notes_label=cfg_label,
-            groups=config_groups, groups_label=cfg_label)
+            groups=config_groups, groups_label=cfg_label, lint_layers=layers)
 
 def serialize_for_viewer(tables):
     """Convert the internal merged IR to the shape the HTML viewer JSON and the
@@ -17234,6 +17795,7 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        t.pop('_fks', None)  # constraint details for --lint, never output
         for ix in t.get('indexes', []):
             ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):
@@ -17290,6 +17852,16 @@ _EMIT_OUTPUTS = (
 )
 
 
+def _script_json(payload):
+    """JSON for the viewer's data script block. `<` and `>` are escaped as
+    \\u003c/\\u003e (still valid JSON, same rule as the viewer's
+    safeJsonForScript): a comment containing "</script>" or "<!--<script" could
+    otherwise end or hijack the block (comments are free text straight from the
+    database)."""
+    return (json.dumps(payload, ensure_ascii=False)
+            .replace('<', '\\u003c').replace('>', '\\u003e'))
+
+
 def _render_html(max_rows, title, data_json):
     """Fill the viewer template's placeholders in ONE pass, so text substituted
     for one placeholder is never re-scanned for another: a title or a
@@ -17304,7 +17876,7 @@ def _render_html(max_rows, title, data_json):
 
 
 def _finish(tables, args, title_name, notes=None, notes_label='config',
-            groups=None, groups_label='config'):
+            groups=None, groups_label='config', lint_layers=()):
     """Shared tail: FK inference, notes resolution, --only/--exclude filtering,
     HTML generation.
 
@@ -17352,6 +17924,15 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         t['fk_columns'] = sorted({a['foreign_key'] for a in t['associations']
                                   if a.get('foreign_key')})
 
+    # --lint judges the complete schema, before --only/--exclude: a table isn't
+    # isolated just because its neighbour was filtered out of this diagram.
+    lint = getattr(args, 'lint', False)
+    if lint:
+        lint_ignores = parse_lint_ignore(getattr(args, 'lint_ignore', None),
+                                         lambda m: sys.exit(f'Error: {m}'))
+        scope = lint_scope(lint_layers)
+        findings = filter_lint(lint_tables(tables, scope), lint_ignores)
+
     def patterns(args_list):
         return [pat for arg in args_list for pat in arg.split(',') if pat]
 
@@ -17365,6 +17946,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         if not tables:
             sys.exit('Error: no tables left after --only/--exclude filtering')
         print(f'Filtered: {len(tables)} tables', file=sys.stderr)
+    if lint:
+        findings = [f for f in findings if f['table'] in tables]
 
     # Sol finding #1: drop table/relation notes whose table(s) didn't survive
     # --only/--exclude — their design info must not leak into the HTML for a
@@ -17446,8 +18029,27 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
                                           include_provenance=getattr(args, 'diff_provenance', False))
             rendered = (render_json(diff_result) if args.diff_format == 'json'
                        else render_text(diff_result))
+            diff_html = getattr(args, 'diff_html', None)
+            if diff_html:
+                payload = {'tables': diff_viewer_tables(
+                    serialize_for_viewer(tables), serialize_for_viewer(right_schema['tables']),
+                    left_schema, right_schema, diff_result,
+                    include_provenance=getattr(args, 'diff_provenance', False))}
+                if notes_data:
+                    payload['notes'] = notes_data
+                if groups_data:
+                    payload['groups'] = groups_data
+                payload['diff'] = diff_viewer_summary(diff_result, Path(diff_path).name)
+                diff_page = _render_html(args.max_rows, f'{title_name} — schema diff',
+                                         _script_json(payload))
         except Exception as e:
             _diff_fail(f'--diff {diff_path!r}: snapshot is malformed ({e!r})')
+        if diff_html:
+            try:
+                _write_text_lf(Path(diff_html), diff_page)
+            except OSError as e:
+                _diff_fail(f'--diff-html {diff_html!r}: {e.strerror or e}')
+            print(f'Generated: {diff_html}', file=sys.stderr)
         sys.stdout.write(rendered)
         if diff_is_empty(diff_result):
             sys.exit(0)
@@ -17455,10 +18057,10 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
 
     # Guard: --no-html must be accompanied by at least one other output format.
     no_html = getattr(args, 'no_html', False)
-    if no_html and not any(getattr(args, attr, None) is not None for attr in (
+    if no_html and not lint and not any(getattr(args, attr, None) is not None for attr in (
             [a for _, a, _ in _EMIT_OUTPUTS] + ['excel'])):
         sys.exit('Error: --no-html specified but no other output format was requested '
-                 '(use at least one of --emit-* or --excel)')
+                 '(use at least one of --emit-*, --excel or --lint)')
 
     # Guard: two file outputs must not resolve to the same path, or the second
     # write silently clobbers the first — `-o x.json --emit-json x.json` would
@@ -17467,6 +18069,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     # Several outputs sent to stdout ('-') would be concatenated into one
     # stream that no consumer can parse, so at most one may use it.
     _to_stdout = [f for f, a, _ in _EMIT_OUTPUTS if getattr(args, a, None) == '-']
+    if lint:
+        _to_stdout.append('--lint')
     if len(_to_stdout) > 1:
         sys.exit(f'Error: {" and ".join(_to_stdout)} all write to stdout (-); '
                  'at most one output can use stdout')
@@ -17498,20 +18102,21 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
     tables = serialize_for_viewer(tables)
 
     if not no_html:
-        # Escape `<` and `>` as \u003c/\u003e (still valid JSON, same rule as the
-        # viewer's safeJsonForScript): a comment containing "</script>" or
-        # "<!--<script" could otherwise end or hijack the script block
-        # (comments are free text straight from the database).
         # _render_html fills the placeholders in one pass, so a comment
         # containing "__TITLE__" is never rewritten either.
         payload = {'tables': tables}
+        if lint and findings:  # marks for the viewer only; Excel never sees them
+            by_table = {}
+            for f in findings:
+                by_table.setdefault(f['table'], []).append(
+                    {k: v for k, v in f.items() if k != 'table'})
+            payload['tables'] = {k: {**t, 'lint': by_table[k]} if k in by_table else t
+                                 for k, t in tables.items()}
         if notes_data:  # omit the key entirely when empty/None — demo byte-equality (§10.1)
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
-        data_json = (json.dumps(payload, ensure_ascii=False)
-                     .replace('<', '\\u003c').replace('>', '\\u003e'))
-        html = _render_html(args.max_rows, title_name, data_json)
+        html = _render_html(args.max_rows, title_name, _script_json(payload))
 
         out_path = getattr(args, 'output', 'erd.html')
         out = Path(out_path)
@@ -17533,6 +18138,13 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
         print(f'Generated: {args.excel}', file=sys.stderr)
     elif getattr(args, 'excel_template', None):
         print('Warning: --excel-template has no effect without --excel', file=sys.stderr)
+
+    if lint:
+        unchecked = sum(1 for t in tables if t not in scope['physical'])
+        render = render_lint_json if args.lint_format == 'json' else render_lint_text
+        sys.stdout.write(render(findings, unchecked))
+        if args.lint_fail and any(f['severity'] == 'warning' for f in findings):
+            sys.exit(1)
 
 if __name__ == '__main__':
     main()

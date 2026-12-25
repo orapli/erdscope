@@ -200,7 +200,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     table_rows: (TABLE_NAME, TABLE_COMMENT)
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
-    fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
+    fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME
+                 [, CONSTRAINT, SEQ, REFERENCED_COLUMN]) — the optional fields
+                 group a composite key and name the referenced column ('' = the
+                 primary key); kept as the table's private `_fks` for --lint
     index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
                  [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
                  partial (`WHERE ...`) index; it is kept as the private
@@ -266,9 +269,13 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can
     # repeat, but a uniquely-constrained one can't, by definition
-    for tname, col, ref in fk_rows:
+    constraints = {}
+    for row in fk_rows:
+        tname, col, ref = row[:3]
         if tname not in tables or ref not in tables:
             continue
+        if len(row) > 5:
+            constraints.setdefault((tname, ref, row[3]), []).append((int(row[4]), col, row[5]))
         name = col[:-3] if col.endswith('_id') else col
         # has_one here means "this side's column is the FK, but it's 1:1" —
         # same convention parse_django uses for OneToOneField
@@ -276,6 +283,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
         tables[tname]['associations'].append(
             {'type': assoc_type, 'name': name, 'target': ref,
              'foreign_key': col, 'db_fk': True})
+    for (tname, ref, _), cols in constraints.items():
+        cols.sort(key=lambda c: c[0])
+        tables[tname].setdefault('_fks', []).append(
+            {'columns': [c[1] for c in cols], 'target': ref, 'ref_columns': [c[2] for c in cols]})
     return tables
 
 def _unique_single_col(table, col):

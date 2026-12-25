@@ -345,7 +345,8 @@ def _handle_reference_stmt(method, args, line_no, table, warn, pending_fks):
         target = fk_opt['to_table'] if isinstance(fk_opt, dict) and 'to_table' in fk_opt \
             else pluralize(name)
         pending_fks.append({'table': table['_name'], 'column': id_col,
-                            'target': target, 'line': line_no})
+                            'target': target, 'line': line_no,
+                            'ref': fk_opt.get('primary_key') if isinstance(fk_opt, dict) else None})
 
 
 def _handle_timestamps_stmt(args, line_no, table, warn):
@@ -464,6 +465,7 @@ def _start_create_table(m, line_no, warn):
                 warn(line_no, f'unparseable id: option (create_table {name!r}) — '
                               'assuming bigint')
             pk_type = 'bigint'
+            table['_implicit_pk'] = True  # see _pk_type_is_known
         if 'default' in opts:
             pk_opts.setdefault('default', opts['default'])
         col = {'name': pk_name, 'type': _ir_type(pk_type), 'sql_type': _ir_type(pk_type),
@@ -511,7 +513,8 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
                               'supported')
             for c in column:
                 pending_fks.append({'table': table_name, 'column': c, 'target': target,
-                                    'line': line_no})
+                                    'line': line_no, 'group': column,
+                                    'ref': opts.get('primary_key')})
             return
         alts = []
         if not isinstance(column, str):
@@ -520,7 +523,7 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
             guesses = _singularize_candidates(target.rsplit('.', 1)[-1])
             column, alts = f'{guesses[0]}_id', [f'{c}_id' for c in guesses[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
-                            'line': line_no, 'alts': alts})
+                            'line': line_no, 'alts': alts, 'ref': opts.get('primary_key')})
         return
     warn(line_no, f"unknown statement {line!r} — skipped")
 
@@ -560,6 +563,35 @@ def _resolve_pending_fks(tables, pending_fks, warn):
         table.setdefault('associations', []).append(
             {'type': assoc_type, 'name': name, 'target': target,
              'foreign_key': col, 'schema_fk': True})
+        # private, for --lint: the constraint as written (cf. mysql_ir)
+        cols, ref = fk.get('group') or [col], fk.get('ref')
+        if ref is None:
+            refs = [''] if len(cols) == 1 else [None] * len(cols)
+        else:
+            refs = ref if isinstance(ref, list) else [ref]
+            if len(refs) != len(cols) or not all(isinstance(r, str) for r in refs):
+                refs = [None] * len(cols)
+        entry = {'columns': list(cols), 'target': target, 'ref_columns': list(refs)}
+        if entry not in table.setdefault('_fks', []):
+            table['_fks'].append(entry)
+
+
+def _pk_type_is_known(text, tables):
+    """schema.rb leaves out `id:` when the key has the database's default type:
+    bigint on MySQL/PostgreSQL, but integer on SQLite and before Rails 5.1. The
+    file doesn't name its database, so look for what only the former dump: an
+    explicit integer key, a bigint FK to a table without `id:`, or (with the
+    versioned header of Rails 7+) an extension or a table charset."""
+    if re.search(r'^\s*create_table\b.*\bid: (?::(?:integer|serial)\b|\{ type: :(?:integer|serial)\b)',
+                 text, re.M):
+        return True
+    for t in tables.values():
+        types = {c['name']: c.get('type') for c in t['columns']}
+        if any(types.get(c) == 'bigint' and tables[fk['target']].get('_implicit_pk')
+               for fk in t.get('_fks', []) for c in fk['columns']):
+            return True
+    return bool(re.search(r'^\s*ActiveRecord::Schema\[', text, re.M) and re.search(
+        r'^\s*(?:enable_extension\b|create_table\b.*\b(?:charset|options):)', text, re.M))
 
 
 # ---------------------------------------------------------------------------
@@ -620,5 +652,8 @@ def rails_schema_provider(path, given=None):
         warn(len(lines), 'unterminated create_table block at end of file — skipped')
 
     _resolve_pending_fks(tables, pending_fks, warn)
+    if _pk_type_is_known(text, tables):
+        for t in tables.values():
+            t.pop('_implicit_pk', None)
     return make_provider_result('schema', 'rails.schema', tables,
                                 location=display, warnings=warnings)
