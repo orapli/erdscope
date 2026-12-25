@@ -164,7 +164,7 @@ def _check_config_types(config, path):
         else:
             sys.exit(f'Error: {path} `models` must be a string or a list of strings, '
                      f'got {m!r}')
-    for key in ('only', 'exclude'):
+    for key in ('only', 'exclude', 'lint_ignore'):
         if key in config and any(not isinstance(x, str) for x in config[key]):
             sys.exit(f'Error: {path} `{key}` must be a list of strings')
     # adapters: a single path (str) or a list of paths (str) — custom DB

@@ -383,6 +383,24 @@ def render_text(diff) -> str:
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
+_VIEWER_ITEM_KEYS = {
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'indexes': ('name', 'columns', 'unique'),
+    'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
+                     'db_fk', 'schema_fk', 'manual', 'inferred'),
+}
+
+
+def _snapshot_table_for_viewer(t):
+    """A snapshot is a file somebody may have edited: only the keys the viewer
+    knows get into the page, so it can't carry viewer-only ones such as `lint`."""
+    out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
+           for key, keys in _VIEWER_ITEM_KEYS.items()}
+    if t.get('comment'):
+        out['comment'] = t['comment']
+    return out
+
+
 def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, diff,
                        include_provenance=False):
     """Tables for the --diff-html viewer: the current tables plus everything the
@@ -395,7 +413,7 @@ def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, dif
     `left_schema`/`right_schema` are the canonical schemas `diff` was made from.
     Pure: returns new dicts."""
     out = copy.deepcopy(left_tables)
-    old = copy.deepcopy(right_tables)
+    old = {name: _snapshot_table_for_viewer(t) for name, t in copy.deepcopy(right_tables).items()}
     td = diff['tables']
 
     def fk_columns(t):
@@ -411,8 +429,6 @@ def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, dif
         mark_all(out[name], 'added')
     for name in td['removed']:
         t = out[name] = old[name]
-        for key in ('columns', 'indexes', 'associations'):
-            t.setdefault(key, [])
         for ix in t['indexes']:
             ix.setdefault('name', '')
         t['fk_columns'] = fk_columns(t)

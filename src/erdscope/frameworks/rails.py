@@ -194,6 +194,9 @@ def _parse_rails_models(models_dir, fragment, table_map):
             elif assoc_type == 'belongs_to' and not composite:
                 assoc['foreign_key'] = f'{to_snake(sym)}_id'
             if poly:      assoc['polymorphic'] = True
+            if assoc.get('foreign_key') and re.search(r"(?::primary_key\s*=>|\bprimary_key:)", opts):
+                # private, for --lint: this column doesn't reference the primary key
+                frag.setdefault('_other_key_fks', []).append(assoc['foreign_key'])
             frag['associations'].append(assoc)
 
 @register_overlay

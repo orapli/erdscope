@@ -1543,7 +1543,10 @@ Use <code>--no-html</code> for the report alone.</p>
 </table>
 <p>The two foreign-key rules need a database or <code>db/schema.rb</code> as the source, because
 application code rarely states every index and exact type; the report says how many tables they
-skipped. Relations count however they were found, so <code>--infer-fk</code> widens what is checked.
+skipped. <code>missing-primary-key</code> also skips tables known only from application code. A
+<code>schema.rb</code> does not always tell whether an implicit <code>id</code> is <code>integer</code>
+(SQLite, older Rails) or <code>bigint</code>; if not, that difference is not reported. A partial index
+counts as an index. Relations count however they were found, so <code>--infer-fk</code> widens what is checked.
 <code>--only</code>/<code>--exclude</code> limit what is reported, not what is considered.</p>
 <p>To gate CI, add <code>--lint-fail</code> (exit 1 on any warning; info never fails). Accept known
 findings with <code>--lint-ignore</code> or in the config file:</p>

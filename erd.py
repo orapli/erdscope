@@ -473,7 +473,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     table_rows: (TABLE_NAME, TABLE_COMMENT)
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
                  COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
-    fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME)
+    fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME
+                 [, CONSTRAINT, SEQ, REFERENCED_COLUMN]) — the optional fields
+                 group a composite key and name the referenced column ('' = the
+                 primary key); kept as the table's private `_fks` for --lint
     index_rows: (TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
                  [, PARTIAL]) — an optional 6th truthy PARTIAL flag marks a
                  partial (`WHERE ...`) index; it is kept as the private
@@ -539,9 +542,13 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
     # built before fk_rows so DB FKs can tell 1:1 (FK column alone under a
     # unique index) from the default many:1 apart — a naked FK column can
     # repeat, but a uniquely-constrained one can't, by definition
-    for tname, col, ref in fk_rows:
+    constraints = {}
+    for row in fk_rows:
+        tname, col, ref = row[:3]
         if tname not in tables or ref not in tables:
             continue
+        if len(row) > 5:
+            constraints.setdefault((tname, ref, row[3]), []).append((int(row[4]), col, row[5]))
         name = col[:-3] if col.endswith('_id') else col
         # has_one here means "this side's column is the FK, but it's 1:1" —
         # same convention parse_django uses for OneToOneField
@@ -549,6 +556,10 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
         tables[tname]['associations'].append(
             {'type': assoc_type, 'name': name, 'target': ref,
              'foreign_key': col, 'db_fk': True})
+    for (tname, ref, _), cols in constraints.items():
+        cols.sort(key=lambda c: c[0])
+        tables[tname].setdefault('_fks', []).append(
+            {'columns': [c[1] for c in cols], 'target': ref, 'ref_columns': [c[2] for c in cols]})
     return tables
 
 def _unique_single_col(table, col):
@@ -636,7 +647,8 @@ def parse_mysql(url):
         f"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{db}' "
         f"ORDER BY TABLE_NAME, ORDINAL_POSITION")
     fk_rows = mysql_query_rows(url,
-        f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME "
+        f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, "
+        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME "
         f"FROM information_schema.KEY_COLUMN_USAGE "
         f"WHERE TABLE_SCHEMA='{db}' AND REFERENCED_TABLE_NAME IS NOT NULL")
     index_rows = mysql_query_rows(url,
@@ -791,13 +803,15 @@ def parse_postgres(url):
         f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
         f"ORDER BY c.relname, a.attnum")
     fk_rows = postgres_query_rows(url,
-        f"SELECT conrel.relname, a.attname, confrel.relname "
+        f"SELECT conrel.relname, a.attname, confrel.relname, con.conname, k.ord, ra.attname "
         f"FROM pg_constraint con "
         f"JOIN pg_class conrel ON conrel.oid = con.conrelid "
         f"JOIN pg_class confrel ON confrel.oid = con.confrelid "
         f"JOIN pg_namespace n ON n.oid = conrel.relnamespace "
-        f"CROSS JOIN LATERAL unnest(con.conkey) AS k(attnum) "
+        f"CROSS JOIN LATERAL unnest(con.conkey, con.confkey) "
+        f"WITH ORDINALITY AS k(attnum, refattnum, ord) "
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
+        f"JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refattnum "
         f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
         f"ORDER BY conrel.relname, a.attname")
     index_rows = postgres_query_rows(url, postgres_index_sql(schema))
@@ -876,7 +890,7 @@ def parse_sqlite(url):
             composite = {}
             for row in cur.execute(f'PRAGMA foreign_key_list("{q}")'):
                 # (id, seq, referenced_table, from_col, to_col, on_update, ...)
-                fk_rows.append((tname, row[3], row[2]))
+                fk_rows.append((tname, row[3], row[2], row[0], row[1], row[4] or ''))
                 composite.setdefault(row[0], []).append(row[3])
             for cols_ in composite.values():
                 if len(cols_) > 1:  # same id, seq > 0: one multi-column FK
@@ -2703,6 +2717,9 @@ def _parse_rails_models(models_dir, fragment, table_map):
             elif assoc_type == 'belongs_to' and not composite:
                 assoc['foreign_key'] = f'{to_snake(sym)}_id'
             if poly:      assoc['polymorphic'] = True
+            if assoc.get('foreign_key') and re.search(r"(?::primary_key\s*=>|\bprimary_key:)", opts):
+                # private, for --lint: this column doesn't reference the primary key
+                frag.setdefault('_other_key_fks', []).append(assoc['foreign_key'])
             frag['associations'].append(assoc)
 
 @register_overlay
@@ -3600,7 +3617,8 @@ def _handle_reference_stmt(method, args, line_no, table, warn, pending_fks):
         target = fk_opt['to_table'] if isinstance(fk_opt, dict) and 'to_table' in fk_opt \
             else pluralize(name)
         pending_fks.append({'table': table['_name'], 'column': id_col,
-                            'target': target, 'line': line_no})
+                            'target': target, 'line': line_no,
+                            'ref': fk_opt.get('primary_key') if isinstance(fk_opt, dict) else None})
 
 
 def _handle_timestamps_stmt(args, line_no, table, warn):
@@ -3719,6 +3737,7 @@ def _start_create_table(m, line_no, warn):
                 warn(line_no, f'unparseable id: option (create_table {name!r}) — '
                               'assuming bigint')
             pk_type = 'bigint'
+            table['_implicit_pk'] = True  # see _pk_type_is_known
         if 'default' in opts:
             pk_opts.setdefault('default', opts['default'])
         col = {'name': pk_name, 'type': _ir_type(pk_type), 'sql_type': _ir_type(pk_type),
@@ -3766,7 +3785,8 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
                               'supported')
             for c in column:
                 pending_fks.append({'table': table_name, 'column': c, 'target': target,
-                                    'line': line_no})
+                                    'line': line_no, 'group': column,
+                                    'ref': opts.get('primary_key')})
             return
         alts = []
         if not isinstance(column, str):
@@ -3775,7 +3795,7 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
             guesses = _singularize_candidates(target.rsplit('.', 1)[-1])
             column, alts = f'{guesses[0]}_id', [f'{c}_id' for c in guesses[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
-                            'line': line_no, 'alts': alts})
+                            'line': line_no, 'alts': alts, 'ref': opts.get('primary_key')})
         return
     warn(line_no, f"unknown statement {line!r} — skipped")
 
@@ -3815,6 +3835,35 @@ def _resolve_pending_fks(tables, pending_fks, warn):
         table.setdefault('associations', []).append(
             {'type': assoc_type, 'name': name, 'target': target,
              'foreign_key': col, 'schema_fk': True})
+        # private, for --lint: the constraint as written (cf. mysql_ir)
+        cols, ref = fk.get('group') or [col], fk.get('ref')
+        if ref is None:
+            refs = [''] if len(cols) == 1 else [None] * len(cols)
+        else:
+            refs = ref if isinstance(ref, list) else [ref]
+            if len(refs) != len(cols) or not all(isinstance(r, str) for r in refs):
+                refs = [None] * len(cols)
+        entry = {'columns': list(cols), 'target': target, 'ref_columns': list(refs)}
+        if entry not in table.setdefault('_fks', []):
+            table['_fks'].append(entry)
+
+
+def _pk_type_is_known(text, tables):
+    """schema.rb leaves out `id:` when the key has the database's default type:
+    bigint on MySQL/PostgreSQL, but integer on SQLite and before Rails 5.1. The
+    file doesn't name its database, so look for what only the former dump: an
+    explicit integer key, a bigint FK to a table without `id:`, or (with the
+    versioned header of Rails 7+) an extension or a table charset."""
+    if re.search(r'^\s*create_table\b.*\bid: (?::(?:integer|serial)\b|\{ type: :(?:integer|serial)\b)',
+                 text, re.M):
+        return True
+    for t in tables.values():
+        types = {c['name']: c.get('type') for c in t['columns']}
+        if any(types.get(c) == 'bigint' and tables[fk['target']].get('_implicit_pk')
+               for fk in t.get('_fks', []) for c in fk['columns']):
+            return True
+    return bool(re.search(r'^\s*ActiveRecord::Schema\[', text, re.M) and re.search(
+        r'^\s*(?:enable_extension\b|create_table\b.*\b(?:charset|options):)', text, re.M))
 
 
 # ---------------------------------------------------------------------------
@@ -3875,6 +3924,9 @@ def rails_schema_provider(path, given=None):
         warn(len(lines), 'unterminated create_table block at end of file — skipped')
 
     _resolve_pending_fks(tables, pending_fks, warn)
+    if _pk_type_is_known(text, tables):
+        for t in tables.values():
+            t.pop('_implicit_pk', None)
     return make_provider_result('schema', 'rails.schema', tables,
                                 location=display, warnings=warnings)
 # ---------------------------------------------------------------------------
@@ -4913,9 +4965,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-siz
 .n-mark.d-added circle{fill:#16a34a}.n-mark.d-removed circle{fill:#dc2626}.n-mark.d-changed circle{fill:#d97706}
 .n-mark.lint-warning circle{fill:#d97706}.n-mark.lint-info circle{fill:#64748b}
 .er-edge.d-added path{stroke:#16a34a;stroke-width:2;opacity:1}.er-edge.d-removed path{stroke:#dc2626;stroke-width:2;stroke-dasharray:6 4;opacity:.9}.er-edge.d-changed path{stroke:#d97706;stroke-width:2;opacity:1}
-body.dark .er-node.d-added:not(.sel) .n-bg,body.dark .er-edge.d-added:not(.hl) path{stroke:#22c55e}
-body.dark .er-node.d-removed:not(.sel) .n-bg,body.dark .er-edge.d-removed:not(.hl) path{stroke:#f87171}
-body.dark .er-node.d-changed:not(.sel) .n-bg,body.dark .er-edge.d-changed:not(.hl) path{stroke:#f59e0b}
+/* a selected edge keeps its diff color and gets thicker */
+.er-edge.hl.d-added path{stroke:#16a34a;stroke-width:4}.er-edge.hl.d-removed path{stroke:#dc2626;stroke-width:4}.er-edge.hl.d-changed path{stroke:#d97706;stroke-width:4}
+body.dark .er-node.d-added:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-added path{stroke:#22c55e}
+body.dark .er-node.d-removed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-removed path{stroke:#f87171}
+body.dark .er-node.d-changed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-changed path{stroke:#f59e0b}
 .diff-tag{font-size:10px;font-weight:700;border-radius:3px;padding:0 5px;color:#fff;flex-shrink:0}
 .diff-tag.d-added{background:#16a34a}.diff-tag.d-removed{background:#dc2626}.diff-tag.d-changed{background:#d97706}
 .diff-tag.lint-warning{background:#d97706}.diff-tag.lint-info{background:#64748b}
@@ -4929,14 +4983,12 @@ body.dark .diff-was{color:#fbbf24}
 #diff-bar{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;font-size:12px;
   background:#fff;border-bottom:1px solid #e2e8f0;position:absolute;top:0;left:0;right:0;z-index:5}
 body.diffmode #diff-bar{display:flex}
-body.diffmode.focus-mode #diff-bar{top:36px}
-body.diffmode #legend{top:48px}
 body.dark #diff-bar{background:#0f172a;border-color:#334155}
 #diff-bar .diag-btn{height:24px;font-size:11px;padding:0 8px}
 #diff-bar .sep{flex:1}
 #diff-other{color:#64748b;font-size:11px}
 /* a diff page holds removed items too: nothing that writes a schema back out */
-body.diffmode .schema-out,body.diffmode #btn-grid-modal,body.diffmode #btn-add-table-note{display:none}
+body.diffmode .schema-out,body.diffmode #config-dirty-badge,body.diffmode #btn-grid-modal,body.diffmode #btn-add-table-note{display:none}
 
 /* ── main layout ── */
 #main{display:flex;flex:1;overflow:hidden;min-height:0}
@@ -5426,7 +5478,7 @@ body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
 /* ── print ── */
 @media print{
   #topbar,#left-pane,#right-pane,#diagram-toolbar,.divider,#legend,
-  #focus-bar,.expand-tab,#toast{display:none!important}
+  #focus-bar,.expand-tab,#toast,#diff-bar button{display:none!important}
   #center-pane{box-shadow:none!important;background:#fff!important;background-image:none!important}
   body{background:#fff}
 }
@@ -6716,7 +6768,7 @@ function visibleCols(name) {
   const all = DATA.tables[name]?.columns || [];
   const m = effColMode(name);
   if (m === 0) return all;
-  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name));
+  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name) || c.diff);
   return [];
 }
 
@@ -6733,20 +6785,49 @@ function edgeDiff(edge){
   return 'changed';
 }
 // which tables a diff page shows: 'changes' | 'near' (plus direct neighbors) | 'all'
-function applyDiffScope(scope){
+function diffScopeTables(scope){
   const changed=allTables().filter(t=>DATA.tables[t].diff);
-  if(!changed.length) scope='all';
-  const keep=new Set(scope==='all' ? allTables() : changed);
+  if(!changed.length || scope==='all') return new Set(allTables());
+  const keep=new Set(changed);
   if(scope==='near') changed.forEach(t=>stepNeighbors(t,'both').forEach(n=>keep.add(n)));
+  return keep;
+}
+// highlight the button that matches what is shown now, however it got there
+function updateDiffBar(displaySet){
+  if(!DIFF || focusedTable) return;
+  let found=false;
+  for(const scope of ['all','near','changes']){
+    const want=diffScopeTables(scope);
+    const on=!found && want.size===displaySet.size && [...want].every(t=>displaySet.has(t));
+    found=found||on;
+    document.querySelector(`#diff-bar [data-ds="${scope}"]`).classList.toggle('active', on);
+  }
+}
+// the focus bar, the diff bar and the legend stack; the diff bar may wrap
+function placeDiffBar(){
+  const bar=document.getElementById('diff-bar');
+  const top=document.getElementById('focus-bar').offsetHeight;
+  bar.style.top=top+'px';
+  document.getElementById('legend').style.top=(top+bar.offsetHeight+10)+'px';
+}
+function applyDiffScope(scope){
+  const keep=diffScopeTables(scope);
   excludedTables=new Set(allTables().filter(t=>!keep.has(t)));
   hiddenTables.clear(); retainedExpandedTables.clear(); noAutoExpandRoot.clear();
   autoExpand=false;
-  document.querySelectorAll('#diff-bar [data-ds]').forEach(b=>b.classList.toggle('active', b.dataset.ds===scope));
 }
 function initDiffBar(){
   if(!DIFF) return;
   document.body.classList.add('diffmode');
   document.getElementById('legend').classList.add('collapsed'); // leave the changes in view
+  document.getElementById('legend-toggle').textContent='▸';
+  // an earlier report's column mode must not hide changed columns either
+  colMode=0; colOverride={};
+  // tall tables open at their first change
+  for(const [name,t] of Object.entries(DATA.tables)){
+    const at=t.diff==='changed' ? t.columns.findIndex(c=>c.diff) : -1;
+    if(at>=maxRows) colScroll[name]=at-Math.floor(maxRows/2);
+  }
   for(const k of ['added','removed','changed'])
     document.getElementById('diff-n-'+k).textContent=`${DIFF_SIGN[k]} ${DIFF[k]} ${k}`;
   document.getElementById('diff-other').textContent=
@@ -6758,6 +6839,9 @@ function initDiffBar(){
     saveState(); syncControlsUI(); updateHiddenBar();
     refreshView(true, true); renderTableList(); showDetails();
   }));
+  placeDiffBar();
+  const ro=new ResizeObserver(placeDiffBar);
+  ro.observe(document.getElementById('diff-bar')); ro.observe(document.getElementById('focus-bar'));
 }
 
 // ── Node size ──────────────────────────────────────────────────────────────
@@ -8615,7 +8699,8 @@ function drawNode(parent, name, displaySet) {
   const footY=HDR_H+view.length*ROW_H+3;
   if(scrollable){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
-    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length} cols`+(hidden>0?` (+${hidden})`:'');
+    const away=cols.filter((c,i)=>c.diff&&(i<off||i>=off+view.length)).length;
+    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length}`+(away?` · ${away} more changed`:' cols'+(hidden>0?` (+${hidden})`:''));
     g.appendChild(mt);
   } else if(hidden>0){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
@@ -8695,7 +8780,9 @@ function redrawNode(name){
 function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
-  const direct=edge.assocs.filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
+  // on a diff page the current relations decide; removed ones only if all are
+  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
   if(hm) return {kind:'1n', many:hm.from===edge.source?edge.target:edge.source};
@@ -9607,6 +9694,7 @@ function renderTableList(){
   // relies on this instead of calling getDisplayTables() itself, which would
   // otherwise make a full list render O(n²) in the table count.
   const displaySet = new Set(getDisplayTables());
+  updateDiffBar(displaySet);
   const colHit = t => filterMatcher && !filterMatcher.test(t)
     ? (DATA.tables[t]?.columns||[]).find(c=>filterMatcher.test(c.name) || filterMatcher.test(c.comment||''))?.name
     : null;
@@ -9851,7 +9939,7 @@ function showDetails(){
   const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
   let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${t.diff}</span>`:''}</div>`+was(t);
   if(t.lint) h+='<div class="sec-title">Lint</div>'+t.lint.map(f=>
-    `<div class="lint-item"><span class="diff-tag lint-${f.severity}">${f.severity}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
+    `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
   if(t.schema_missing && cols.length===0){
     h+='<div class="sec-title">Columns</div>'
@@ -9996,7 +10084,7 @@ function noteLinksHtml(links){
 function noteBlockHtml(n){
   const nid = ensureNoteId(n);
   const ttl = n.title ? `<div class="note-title">${escMark(n.title)}</div>` : '';
-  const actions = `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
+  const actions = DIFF ? '' : `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
     <a data-note-edit="${esc(nid)}" style="cursor:pointer;color:#2563eb;font-weight:600;text-decoration:none">✏️ Edit</a>
     <a data-note-delete="${esc(nid)}" style="cursor:pointer;color:#dc2626;font-weight:600;text-decoration:none">🗑 Delete</a>
   </div>`;
@@ -13302,13 +13390,13 @@ if(location.hash.startsWith('#v=')){
     showToast('Applied the shared view');
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
-isConfigDirty = restorePersistedConfigOnLoad();
+isConfigDirty = DIFF ? false : restorePersistedConfigOnLoad(); // a diff page has nothing to edit or export
 updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
 requestAnimationFrame(fitView);
-showDraftBanner();
+if(!DIFF) showDraftBanner();
 </script>
 </body>
 </html>
@@ -13486,7 +13574,7 @@ def _check_config_types(config, path):
         else:
             sys.exit(f'Error: {path} `models` must be a string or a list of strings, '
                      f'got {m!r}')
-    for key in ('only', 'exclude'):
+    for key in ('only', 'exclude', 'lint_ignore'):
         if key in config and any(not isinstance(x, str) for x in config[key]):
             sys.exit(f'Error: {path} `{key}` must be a list of strings')
     # adapters: a single path (str) or a list of paths (str) — custom DB
@@ -14996,6 +15084,24 @@ def render_text(diff) -> str:
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
+_VIEWER_ITEM_KEYS = {
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'indexes': ('name', 'columns', 'unique'),
+    'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
+                     'db_fk', 'schema_fk', 'manual', 'inferred'),
+}
+
+
+def _snapshot_table_for_viewer(t):
+    """A snapshot is a file somebody may have edited: only the keys the viewer
+    knows get into the page, so it can't carry viewer-only ones such as `lint`."""
+    out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
+           for key, keys in _VIEWER_ITEM_KEYS.items()}
+    if t.get('comment'):
+        out['comment'] = t['comment']
+    return out
+
+
 def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, diff,
                        include_provenance=False):
     """Tables for the --diff-html viewer: the current tables plus everything the
@@ -15008,7 +15114,7 @@ def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, dif
     `left_schema`/`right_schema` are the canonical schemas `diff` was made from.
     Pure: returns new dicts."""
     out = copy.deepcopy(left_tables)
-    old = copy.deepcopy(right_tables)
+    old = {name: _snapshot_table_for_viewer(t) for name, t in copy.deepcopy(right_tables).items()}
     td = diff['tables']
 
     def fk_columns(t):
@@ -15024,8 +15130,6 @@ def diff_viewer_tables(left_tables, right_tables, left_schema, right_schema, dif
         mark_all(out[name], 'added')
     for name in td['removed']:
         t = out[name] = old[name]
-        for key in ('columns', 'indexes', 'associations'):
-            t.setdefault(key, [])
         for ix in t['indexes']:
             ix.setdefault('name', '')
         t['fk_columns'] = fk_columns(t)
@@ -15096,20 +15200,33 @@ LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
 
 
 def lint_scope(layers):
-    """Which tables each rule may judge, from the provider layers:
-    `physical` {table: provider} — read from a database or db/schema.rb;
+    """What the source layers can tell the rules:
+    `physical` {table: provider} — read from a database (which wins, as its column
+    types do in the merge) or db/schema.rb;
     `keyed` {table} — its source states primary keys (everything except a table
-    known only from application code)."""
-    physical, kinds = {}, {}
+    known only from application code);
+    `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
+    declared, before the merge folds them into the models' relations. A
+    ref_columns entry is '' for "the primary key", None when unknown;
+    `vague_pk` {table} — integer or bigint, the source doesn't say which;
+    `other_key` {(table, column)} — a relation declared to another unique column."""
+    physical, kinds, fks, vague_pk, other_key = {}, {}, {}, set(), set()
     for layer in layers:
         kind, provider = layer['source']['kind'], layer['source']['provider']
-        for tname in layer['tables']:
+        for tname, t in layer['tables'].items():
             kinds.setdefault(tname, set()).add(kind)
-            if kind == 'db' or provider == 'rails.schema':
+            if kind == 'db' or (provider == 'rails.schema' and tname not in physical):
                 physical[tname] = provider
+            for fk in t.get('_fks', []):
+                if fk not in fks.setdefault(tname, []):
+                    fks[tname].append(fk)
+            if t.get('_implicit_pk'):
+                vague_pk.add(tname)
+            other_key.update((tname, c) for c in t.get('_other_key_fks', []))
     keyed = {t for t, ks in kinds.items()
              if ks & {'db', 'schema', 'sketch'} or ks == {'config'}}
-    return {'physical': physical, 'keyed': keyed}
+    return {'physical': physical, 'keyed': keyed, 'fks': fks, 'other_key': other_key,
+            'vague_pk': {t for t in vague_pk if 'db' not in kinds[t]}}
 
 
 def _lint_pk_columns(t):
@@ -15149,6 +15266,16 @@ def _lint_type_family(type_, provider):
     return type_
 
 
+def _lint_covered(t, columns):
+    """An index (or the primary key) starts with these columns, in any order."""
+    keys = [ix['columns'] for ix in t.get('indexes', [])]
+    pk = _lint_pk_columns(t)
+    # a composite key's column order is only known from its index, if listed
+    if not any(set(k) == set(pk) for k in keys):
+        keys.append(pk)
+    return any(set(k[:len(columns)]) == set(columns) for k in keys if len(k) >= len(columns))
+
+
 def lint_tables(tables, scope):
     """Findings as [{rule, severity, table, column?, message}], sorted."""
     physical, keyed = scope['physical'], scope['keyed']
@@ -15160,6 +15287,25 @@ def lint_tables(tables, scope):
             item['column'] = column
         found.setdefault((table, rule, column or '', message), item)
 
+    def check_type(tname, name, target, ref):
+        """`ref`: the referenced column, '' = the primary key, None = unknown."""
+        if ref is None or target not in physical:
+            return
+        cols = {c['name']: c for c in tables[target].get('columns', [])}
+        pk = _lint_pk_columns(tables[target])
+        if ref == '':
+            ref = pk[0] if len(pk) == 1 else None
+        if ref not in cols:
+            return
+        ours = next(c for c in tables[tname]['columns'] if c['name'] == name).get('type')
+        theirs = cols[ref].get('type')
+        if not ours or not theirs or (_lint_type_family(ours, physical[tname])
+                                      == _lint_type_family(theirs, physical[target])):
+            return
+        if target in scope.get('vague_pk', ()) and pk == [ref] and {ours, theirs} == {'integer', 'bigint'}:
+            return
+        add('fk-type-mismatch', tname, f'{name} is {ours}, but {target}.{ref} is {theirs}', name)
+
     linked = set()
     for tname, t in tables.items():
         for a in t.get('associations', []):
@@ -15167,6 +15313,8 @@ def lint_tables(tables, scope):
                 linked.add(tname)
             elif a.get('target') in tables and a['target'] != tname:
                 linked.update((tname, a['target']))
+            if a['type'] == 'has_and_belongs_to_many':
+                linked.add('_'.join(sorted((tname, a.get('target') or ''))))  # its join table
 
     for tname, t in tables.items():
         if tname in keyed and t.get('columns') and not _lint_has_key(t):
@@ -15175,33 +15323,35 @@ def lint_tables(tables, scope):
             add('isolated-table', tname, 'no relation to any other table')
         if tname not in physical:
             continue
-        pk = _lint_pk_columns(t)
+        names = {c['name'] for c in t.get('columns', [])}
+        constrained = set()
+        for fk in scope.get('fks', {}).get(tname, []):
+            cols, target = fk['columns'], fk['target']
+            if target not in tables or not set(cols) <= names:
+                continue
+            constrained.update(cols)
+            if not _lint_covered(t, cols):
+                add('fk-without-index', tname, f'{cols[0]} (references {target}) is not the first '
+                    'column of any index' if len(cols) == 1 else
+                    f'({", ".join(cols)}) (references {target}): no index starts with these columns',
+                    cols[0])
+            for name, ref in zip(cols, fk['ref_columns']):
+                check_type(tname, name, target, ref)
         for a, col in _lint_owned_fks(t):
             name = col['name']
-            # a polymorphic id is normally indexed as (type, id)
-            covered = pk[:1] == [name] or any(
-                name in ix['columns'] if a.get('polymorphic') else ix['columns'][:1] == [name]
-                for ix in t.get('indexes', []))
-            if not covered:
-                to = '' if a.get('polymorphic') else f' (references {a["target"]})'
-                add('fk-without-index', tname, f'{name}{to} is not the first column of any index'
-                    if not a.get('polymorphic') else f'{name} (polymorphic) is not in any index', name)
-            target = tables.get(a.get('target'))
-            if a.get('polymorphic') or target is None or a['target'] not in physical:
+            if name in constrained:
                 continue
-            target_pk = _lint_pk_columns(target)
-            ref = next((c for c in target.get('columns', []) if [c['name']] == target_pk), None)
-            if ref is None:
+            if a.get('polymorphic'):
+                # normally indexed as (type, id)
+                if not (_lint_covered(t, [name]) or any(name in ix['columns'] for ix in t.get('indexes', []))):
+                    add('fk-without-index', tname, f'{name} (polymorphic) is not in any index', name)
                 continue
-            ours, theirs = col.get('type'), ref.get('type')
-            if ours and theirs and (_lint_type_family(ours, physical[tname])
-                                    != _lint_type_family(theirs, physical[a['target']])):
-                # A FK constraint may reference another unique column, whose
-                # type we don't know; the database already enforces that match.
-                if _assoc_provenance(a) == 'db_fk' and physical[tname] != 'sqlite':
-                    continue
-                add('fk-type-mismatch', tname,
-                    f'{name} is {ours}, but {a["target"]}.{ref["name"]} is {theirs}', name)
+            if not _lint_covered(t, [name]):
+                add('fk-without-index', tname,
+                    f'{name} (references {a["target"]}) is not the first column of any index', name)
+            if a.get('target') in tables and (tname, name) not in scope.get('other_key', ()):
+                # a constraint that reached us without its columns: unknown
+                check_type(tname, name, a['target'], None if _assoc_provenance(a) == 'db_fk' else '')
     return [found[k] for k in sorted(found)]
 
 
@@ -17424,7 +17574,8 @@ def main():
         _diff_fail('--lint cannot be combined with --diff')
     if not args.lint and (args.lint_fail or args.lint_format != 'text'
                           or hasattr(args, 'lint_ignore')):
-        sys.exit('Error: --lint-fail/--lint-format/--lint-ignore need --lint')
+        message = '--lint-fail/--lint-format/--lint-ignore need --lint'
+        _diff_fail(message) if args.diff is not None else sys.exit(f'Error: {message}')
 
     if args.database == 'demo':
         run_demo(args)
@@ -17644,6 +17795,7 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        t.pop('_fks', None)  # constraint details for --lint, never output
         for ix in t.get('indexes', []):
             ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):

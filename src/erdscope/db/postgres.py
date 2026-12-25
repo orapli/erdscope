@@ -134,13 +134,15 @@ def parse_postgres(url):
         f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
         f"ORDER BY c.relname, a.attnum")
     fk_rows = postgres_query_rows(url,
-        f"SELECT conrel.relname, a.attname, confrel.relname "
+        f"SELECT conrel.relname, a.attname, confrel.relname, con.conname, k.ord, ra.attname "
         f"FROM pg_constraint con "
         f"JOIN pg_class conrel ON conrel.oid = con.conrelid "
         f"JOIN pg_class confrel ON confrel.oid = con.confrelid "
         f"JOIN pg_namespace n ON n.oid = conrel.relnamespace "
-        f"CROSS JOIN LATERAL unnest(con.conkey) AS k(attnum) "
+        f"CROSS JOIN LATERAL unnest(con.conkey, con.confkey) "
+        f"WITH ORDINALITY AS k(attnum, refattnum, ord) "
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
+        f"JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refattnum "
         f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
         f"ORDER BY conrel.relname, a.attname")
     index_rows = postgres_query_rows(url, postgres_index_sql(schema))

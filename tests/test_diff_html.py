@@ -123,6 +123,16 @@ class TestDiffHtml(Base):
         erd.diff_viewer_tables(*args)
         self.assertEqual(args, before)
 
+    def test_only_known_keys_leave_the_snapshot(self):
+        doc = json.loads((self.dir / 'old.json').read_text(encoding='utf-8'))
+        evil = [{'severity': '"><img src=x onerror=window.X=3>', 'rule': 'r', 'message': 'm'}]
+        doc['schema']['tables']['old_carts']['lint'] = evil
+        doc['schema']['tables']['old_carts']['columns'][0]['junk'] = evil
+        doc['schema']['tables']['users']['columns'][1]['junk'] = evil
+        (self.dir / 'evil.json').write_text(json.dumps(doc), encoding='utf-8')
+        run('demo', '--diff', self.dir / 'evil.json', '--diff-html', self.dir / 'evil.html')
+        self.assertNotIn('onerror=window.X', (self.dir / 'evil.html').read_text(encoding='utf-8'))
+
 
 @unittest.skipUnless(HAVE_PLAYWRIGHT, 'playwright not installed')
 class TestDiffPage(Base):
@@ -179,7 +189,100 @@ class TestDiffPage(Base):
     def test_exported_svg_keeps_the_colors(self):
         svg = self.open(self.html).evaluate('buildSVGText()')
         self.assertIn('n-mark d-removed', svg)
-        self.assertIn('.er-edge.d-removed path', svg)
+        self.assertIn('er-edge d-removed', svg)
+
+    def make(self, name, new, change, **config):
+        """A diff page: config tables `new` against themselves after change(tables)."""
+        cfg, snap, out = (self.dir / f'{name}{x}' for x in ('.json', '.snap.json', '.html'))
+        cfg.write_text(json.dumps({'tables': new, **config}), encoding='utf-8')
+        self.assertEqual(run('--config', cfg, '--no-html', '--emit-json', snap)[0], 0)
+        doc = json.loads(snap.read_text(encoding='utf-8'))
+        change(doc['schema']['tables'])
+        snap.write_text(json.dumps(doc), encoding='utf-8')
+        self.assertEqual(run('--config', cfg, '--diff', snap, '--diff-html', out)[0], 1)
+        return out
+
+    @staticmethod
+    def cols(*names):
+        return [{'name': n, 'type': 'integer', 'primary': n == 'id'} for n in names]
+
+    def test_edge_shows_the_current_cardinality(self):
+        def was_one_to_one(t):
+            t['ships']['associations'][0]['type'] = 'has_one'
+        page = self.open(self.make('card', {
+            'users': {'columns': self.cols('id')},
+            'ships': {'columns': self.cols('id', 'user_id'), 'associations': [
+                {'type': 'belongs_to', 'name': 'user', 'target': 'users', 'foreign_key': 'user_id'}]},
+        }, was_one_to_one))
+        self.assertIn('m-many', page.locator('.er-edge.d-changed').inner_html())
+
+    def tall(self):
+        return self.make('tall', {'tall': {'columns': self.cols('id', *(f'c{i}' for i in range(30)))}},
+                         lambda t: t['tall'].update(columns=[c for c in t['tall']['columns']
+                                                             if c['name'] not in ('c12', 'c29')]))
+
+    def test_tall_table_leads_to_its_changes(self):
+        page = self.open(self.make('tall2', {'tall': {'columns': self.cols('id', *(f'c{i}' for i in range(30)))}},
+                                   lambda t: t['tall']['columns'].pop()))
+        self.assertEqual(page.locator('.n-diffrow').count(), 1)
+        page = self.open(self.tall())
+        self.assertIn('1 more changed', page.locator('.n-more').text_content())
+
+    def test_stored_column_mode_does_not_hide_changes(self):
+        page = self.open(self.tall())
+        page.click('[data-cm="2"]')
+        self.assertEqual(page.locator('.n-diffrow').count(), 0)
+        page.reload()
+        page.wait_for_selector('.n-diffrow')
+        page.click('[data-cm="1"]')  # PK/FK keeps changed columns
+        self.assertEqual(page.locator('.n-diffrow').count(), 2)
+
+    def test_notes_are_read_only(self):
+        page = self.open(self.make(
+            'notes', {'users': {'columns': self.cols('id', 'x')}},
+            lambda t: t['users']['columns'].pop(),
+            notes=[{'id': 'n', 'target': {'type': 'table', 'table': 'users'}, 'text': 'hello'}]))
+        page.evaluate("selectOnly('users')")
+        self.assertIn('hello', page.inner_text('#table-details'))
+        self.assertEqual(page.locator('[data-note-edit],[data-note-delete]').count(), 0)
+
+    def test_scope_button_follows_what_is_shown(self):
+        page = self.open(self.html)
+        active = lambda: page.evaluate(
+            "[...document.querySelectorAll('#diff-bar .active')].map(b=>b.dataset.ds)")
+        self.assertEqual(active(), ['near'])
+        page.click('#btn-none')
+        self.assertEqual(active(), [])
+        page.click('#btn-all')
+        self.assertEqual(active(), ['all'])
+
+    def test_selected_edge_keeps_its_color(self):
+        page = self.open(self.html)
+        color = """getComputedStyle(document.querySelector('.er-edge.d-added[data-source="orders"] path,'
+          + '.er-edge.d-added[data-target="orders"] path')).stroke"""
+        before = page.evaluate(color)
+        page.evaluate("selectOnly('orders')")
+        self.assertEqual(page.locator('.er-edge.d-added.hl').count(), 1)
+        self.assertEqual(page.evaluate(color), before)
+
+    def test_bars_and_legend_do_not_overlap(self):
+        page = self.open(self.html)
+        rects = """['focus-bar','diff-bar','legend'].map(i=>document.getElementById(i))
+          .filter(e=>e.offsetHeight).map(e=>{const r=e.getBoundingClientRect();return [r.top,r.bottom]})"""
+        for width, focus in ((1400, False), (820, False), (1400, True), (820, True)):
+            page.set_viewport_size({'width': width, 'height': 800})
+            if focus and not page.evaluate('focusedTable'):
+                page.evaluate("focusTable('orders')")
+            page.wait_for_timeout(100)
+            r = page.evaluate(rects)
+            self.assertEqual(len(r), 3 if focus else 2)
+            self.assertTrue(all(a[1] <= b[0] + 1 for a, b in zip(r, r[1:])), (width, focus, r))
+
+    def test_print_hides_the_buttons(self):
+        page = self.open(self.html)
+        page.emulate_media(media='print')
+        self.assertFalse(page.is_visible('#diff-bar button'))
+        self.assertTrue(page.is_visible('#diff-n-added'))
 
     def test_identical_schema_shows_everything(self):
         run('demo', '--diff', self.dir / 'same.json', '--diff-html', self.dir / 'same.html')

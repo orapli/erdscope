@@ -44,9 +44,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-siz
 .n-mark.d-added circle{fill:#16a34a}.n-mark.d-removed circle{fill:#dc2626}.n-mark.d-changed circle{fill:#d97706}
 .n-mark.lint-warning circle{fill:#d97706}.n-mark.lint-info circle{fill:#64748b}
 .er-edge.d-added path{stroke:#16a34a;stroke-width:2;opacity:1}.er-edge.d-removed path{stroke:#dc2626;stroke-width:2;stroke-dasharray:6 4;opacity:.9}.er-edge.d-changed path{stroke:#d97706;stroke-width:2;opacity:1}
-body.dark .er-node.d-added:not(.sel) .n-bg,body.dark .er-edge.d-added:not(.hl) path{stroke:#22c55e}
-body.dark .er-node.d-removed:not(.sel) .n-bg,body.dark .er-edge.d-removed:not(.hl) path{stroke:#f87171}
-body.dark .er-node.d-changed:not(.sel) .n-bg,body.dark .er-edge.d-changed:not(.hl) path{stroke:#f59e0b}
+/* a selected edge keeps its diff color and gets thicker */
+.er-edge.hl.d-added path{stroke:#16a34a;stroke-width:4}.er-edge.hl.d-removed path{stroke:#dc2626;stroke-width:4}.er-edge.hl.d-changed path{stroke:#d97706;stroke-width:4}
+body.dark .er-node.d-added:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-added path{stroke:#22c55e}
+body.dark .er-node.d-removed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-removed path{stroke:#f87171}
+body.dark .er-node.d-changed:not(.sel):not(.word-hit) .n-bg,body.dark .er-edge.d-changed path{stroke:#f59e0b}
 .diff-tag{font-size:10px;font-weight:700;border-radius:3px;padding:0 5px;color:#fff;flex-shrink:0}
 .diff-tag.d-added{background:#16a34a}.diff-tag.d-removed{background:#dc2626}.diff-tag.d-changed{background:#d97706}
 .diff-tag.lint-warning{background:#d97706}.diff-tag.lint-info{background:#64748b}
@@ -60,14 +62,12 @@ body.dark .diff-was{color:#fbbf24}
 #diff-bar{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;font-size:12px;
   background:#fff;border-bottom:1px solid #e2e8f0;position:absolute;top:0;left:0;right:0;z-index:5}
 body.diffmode #diff-bar{display:flex}
-body.diffmode.focus-mode #diff-bar{top:36px}
-body.diffmode #legend{top:48px}
 body.dark #diff-bar{background:#0f172a;border-color:#334155}
 #diff-bar .diag-btn{height:24px;font-size:11px;padding:0 8px}
 #diff-bar .sep{flex:1}
 #diff-other{color:#64748b;font-size:11px}
 /* a diff page holds removed items too: nothing that writes a schema back out */
-body.diffmode .schema-out,body.diffmode #btn-grid-modal,body.diffmode #btn-add-table-note{display:none}
+body.diffmode .schema-out,body.diffmode #config-dirty-badge,body.diffmode #btn-grid-modal,body.diffmode #btn-add-table-note{display:none}
 
 /* ── main layout ── */
 #main{display:flex;flex:1;overflow:hidden;min-height:0}
@@ -557,7 +557,7 @@ body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
 /* ── print ── */
 @media print{
   #topbar,#left-pane,#right-pane,#diagram-toolbar,.divider,#legend,
-  #focus-bar,.expand-tab,#toast{display:none!important}
+  #focus-bar,.expand-tab,#toast,#diff-bar button{display:none!important}
   #center-pane{box-shadow:none!important;background:#fff!important;background-image:none!important}
   body{background:#fff}
 }
@@ -1847,7 +1847,7 @@ function visibleCols(name) {
   const all = DATA.tables[name]?.columns || [];
   const m = effColMode(name);
   if (m === 0) return all;
-  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name));
+  if (m === 1) return all.filter(c => c.primary || isFkCol(name, c.name) || c.diff);
   return [];
 }
 
@@ -1864,20 +1864,49 @@ function edgeDiff(edge){
   return 'changed';
 }
 // which tables a diff page shows: 'changes' | 'near' (plus direct neighbors) | 'all'
-function applyDiffScope(scope){
+function diffScopeTables(scope){
   const changed=allTables().filter(t=>DATA.tables[t].diff);
-  if(!changed.length) scope='all';
-  const keep=new Set(scope==='all' ? allTables() : changed);
+  if(!changed.length || scope==='all') return new Set(allTables());
+  const keep=new Set(changed);
   if(scope==='near') changed.forEach(t=>stepNeighbors(t,'both').forEach(n=>keep.add(n)));
+  return keep;
+}
+// highlight the button that matches what is shown now, however it got there
+function updateDiffBar(displaySet){
+  if(!DIFF || focusedTable) return;
+  let found=false;
+  for(const scope of ['all','near','changes']){
+    const want=diffScopeTables(scope);
+    const on=!found && want.size===displaySet.size && [...want].every(t=>displaySet.has(t));
+    found=found||on;
+    document.querySelector(`#diff-bar [data-ds="${scope}"]`).classList.toggle('active', on);
+  }
+}
+// the focus bar, the diff bar and the legend stack; the diff bar may wrap
+function placeDiffBar(){
+  const bar=document.getElementById('diff-bar');
+  const top=document.getElementById('focus-bar').offsetHeight;
+  bar.style.top=top+'px';
+  document.getElementById('legend').style.top=(top+bar.offsetHeight+10)+'px';
+}
+function applyDiffScope(scope){
+  const keep=diffScopeTables(scope);
   excludedTables=new Set(allTables().filter(t=>!keep.has(t)));
   hiddenTables.clear(); retainedExpandedTables.clear(); noAutoExpandRoot.clear();
   autoExpand=false;
-  document.querySelectorAll('#diff-bar [data-ds]').forEach(b=>b.classList.toggle('active', b.dataset.ds===scope));
 }
 function initDiffBar(){
   if(!DIFF) return;
   document.body.classList.add('diffmode');
   document.getElementById('legend').classList.add('collapsed'); // leave the changes in view
+  document.getElementById('legend-toggle').textContent='▸';
+  // an earlier report's column mode must not hide changed columns either
+  colMode=0; colOverride={};
+  // tall tables open at their first change
+  for(const [name,t] of Object.entries(DATA.tables)){
+    const at=t.diff==='changed' ? t.columns.findIndex(c=>c.diff) : -1;
+    if(at>=maxRows) colScroll[name]=at-Math.floor(maxRows/2);
+  }
   for(const k of ['added','removed','changed'])
     document.getElementById('diff-n-'+k).textContent=`${DIFF_SIGN[k]} ${DIFF[k]} ${k}`;
   document.getElementById('diff-other').textContent=
@@ -1889,6 +1918,9 @@ function initDiffBar(){
     saveState(); syncControlsUI(); updateHiddenBar();
     refreshView(true, true); renderTableList(); showDetails();
   }));
+  placeDiffBar();
+  const ro=new ResizeObserver(placeDiffBar);
+  ro.observe(document.getElementById('diff-bar')); ro.observe(document.getElementById('focus-bar'));
 }
 
 // ── Node size ──────────────────────────────────────────────────────────────
@@ -3746,7 +3778,8 @@ function drawNode(parent, name, displaySet) {
   const footY=HDR_H+view.length*ROW_H+3;
   if(scrollable){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
-    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length} cols`+(hidden>0?` (+${hidden})`:'');
+    const away=cols.filter((c,i)=>c.diff&&(i<off||i>=off+view.length)).length;
+    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length}`+(away?` · ${away} more changed`:' cols'+(hidden>0?` (+${hidden})`:''));
     g.appendChild(mt);
   } else if(hidden>0){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
@@ -3826,7 +3859,9 @@ function redrawNode(name){
 function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
-  const direct=edge.assocs.filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
+  // on a diff page the current relations decide; removed ones only if all are
+  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
   if(hm) return {kind:'1n', many:hm.from===edge.source?edge.target:edge.source};
@@ -4738,6 +4773,7 @@ function renderTableList(){
   // relies on this instead of calling getDisplayTables() itself, which would
   // otherwise make a full list render O(n²) in the table count.
   const displaySet = new Set(getDisplayTables());
+  updateDiffBar(displaySet);
   const colHit = t => filterMatcher && !filterMatcher.test(t)
     ? (DATA.tables[t]?.columns||[]).find(c=>filterMatcher.test(c.name) || filterMatcher.test(c.comment||''))?.name
     : null;
@@ -4982,7 +5018,7 @@ function showDetails(){
   const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
   let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${t.diff}</span>`:''}</div>`+was(t);
   if(t.lint) h+='<div class="sec-title">Lint</div>'+t.lint.map(f=>
-    `<div class="lint-item"><span class="diff-tag lint-${f.severity}">${f.severity}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
+    `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
   if(t.schema_missing && cols.length===0){
     h+='<div class="sec-title">Columns</div>'
@@ -5127,7 +5163,7 @@ function noteLinksHtml(links){
 function noteBlockHtml(n){
   const nid = ensureNoteId(n);
   const ttl = n.title ? `<div class="note-title">${escMark(n.title)}</div>` : '';
-  const actions = `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
+  const actions = DIFF ? '' : `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
     <a data-note-edit="${esc(nid)}" style="cursor:pointer;color:#2563eb;font-weight:600;text-decoration:none">✏️ Edit</a>
     <a data-note-delete="${esc(nid)}" style="cursor:pointer;color:#dc2626;font-weight:600;text-decoration:none">🗑 Delete</a>
   </div>`;
@@ -8433,13 +8469,13 @@ if(location.hash.startsWith('#v=')){
     showToast('Applied the shared view');
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
-isConfigDirty = restorePersistedConfigOnLoad();
+isConfigDirty = DIFF ? false : restorePersistedConfigOnLoad(); // a diff page has nothing to edit or export
 updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
 requestAnimationFrame(fitView);
-showDraftBanner();
+if(!DIFF) showDraftBanner();
 </script>
 </body>
 </html>

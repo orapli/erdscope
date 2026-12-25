@@ -183,6 +183,139 @@ class TestCli(unittest.TestCase):
             self.assertIn(text, str(self.run_cli(*args)[0]))
         self.assertEqual(self.run_cli('--lint', '--diff', 'x.json')[0], 2)
 
+    def test_ignore_entries_must_be_strings(self):
+        # `- fk-without-index: legacy_*` is a mapping in YAML
+        Path('.erdscope.json').write_text('{"lint_ignore": [{"fk-without-index": "legacy_*"}]}')
+        self.assertIn('`lint_ignore` must be a list of strings', str(self.run_cli('--lint', '--no-html')[0]))
+
+    def test_lint_options_with_diff_exit_2(self):
+        self.assertEqual(self.run_cli('--diff', 'x.json', '--lint-fail')[0], 2)
+
+
+class TestSources(unittest.TestCase):
+    """Real source -> layers -> merge -> findings."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def lint(self, *layers):
+        merged = erd.merge_ir(list(layers), quiet=True)
+        return [(f['rule'], f['table'], f.get('column')) for f in
+                erd.lint_tables(merged, erd.lint_scope(layers)) if f['rule'] != 'isolated-table']
+
+    def sqlite(self, sql):
+        path = self.dir / 'x.db'
+        path.unlink(missing_ok=True)
+        db = sqlite3.connect(path)
+        db.executescript(sql)
+        db.close()
+        with contextlib.redirect_stderr(io.StringIO()):
+            return erd.make_provider_result('db', 'sqlite', erd.parse_sqlite(f'sqlite:///{path}'))
+
+    def schema_rb(self, body, header='ActiveRecord::Schema[8.0].define(version: 1) do'):
+        path = self.dir / 'schema.rb'
+        path.write_text(f'{header}\n{body}\nend\n')
+        return erd.rails_schema_provider(path)
+
+    def models(self, **files):
+        d = self.dir / 'models'
+        d.mkdir(exist_ok=True)
+        for name, body in files.items():
+            (d / f'{name}.rb').write_text(body)
+        return erd.rails_provider(d)
+
+    USERS_POSTS = '''
+      create_table "users", force: :cascade do |t|
+        t.string "code"
+        t.index ["code"], name: "c", unique: true
+      end
+      create_table "posts", force: :cascade do |t|
+        t.%s "%s"
+        t.index ["%s"], name: "i"
+      end
+      add_foreign_key "posts", "users"%s'''
+    MISMATCH = [('fk-type-mismatch', 'posts', 'user_id')]
+
+    def test_schema_rb_implicit_id_may_be_integer(self):
+        body = self.USERS_POSTS % ('integer', 'user_id', 'user_id', '')
+        self.assertEqual(self.lint(self.schema_rb(body)), [])  # SQLite
+        # Rails 5.0 and earlier, any database
+        self.assertEqual(self.lint(self.schema_rb('enable_extension "plpgsql"' + body,
+                                                  'ActiveRecord::Schema.define(version: 1) do')), [])
+
+    def test_schema_rb_implicit_id_known_to_be_bigint(self):
+        body = self.USERS_POSTS % ('integer', 'user_id', 'user_id', '')
+        for extra in ('enable_extension "plpgsql"',
+                      'create_table "old", id: :integer, force: :cascade do |t|\nend',
+                      'create_table "my", charset: "utf8mb4", force: :cascade do |t|\nend'):
+            self.assertEqual(self.lint(self.schema_rb(extra + body)), self.MISMATCH, extra)
+
+    def test_schema_rb_fk_to_another_unique_column(self):
+        body = 'enable_extension "plpgsql"' + self.USERS_POSTS % (
+            'string', 'user_code', 'user_code', ', column: "user_code", primary_key: "code"')
+        self.assertEqual(self.lint(self.schema_rb(body)), [])
+
+    def test_sqlite_fk_to_another_unique_column(self):
+        sql = ('CREATE TABLE users(id INTEGER PRIMARY KEY, code TEXT UNIQUE);'
+               'CREATE TABLE posts(id INTEGER PRIMARY KEY, u %s REFERENCES users(code));'
+               'CREATE INDEX i ON posts(u);')
+        self.assertEqual(self.lint(self.sqlite(sql % 'TEXT')), [])
+        self.assertEqual(self.lint(self.sqlite(sql % 'INTEGER')), [('fk-type-mismatch', 'posts', 'u')])
+
+    def test_model_relation_to_another_unique_column(self):
+        db = self.sqlite('CREATE TABLE users(id INTEGER PRIMARY KEY, code TEXT UNIQUE);'
+                         'CREATE TABLE posts(id INTEGER PRIMARY KEY, user_code TEXT);'
+                         'CREATE INDEX i ON posts(user_code);')
+        post = 'class Post < ApplicationRecord\n  belongs_to :user, foreign_key: :user_code%s\nend\n'
+        user = 'class User < ApplicationRecord\nend\n'
+        self.assertEqual(self.lint(db, self.models(user=user, post=post % ', primary_key: :code')), [])
+        self.assertEqual(self.lint(db, self.models(user=user, post=post % '')),
+                         [('fk-type-mismatch', 'posts', 'user_code')])
+
+    def test_composite_foreign_key(self):
+        sql = ('CREATE TABLE users(tenant_id INT, id INT, PRIMARY KEY(tenant_id, id));'
+               'CREATE TABLE posts(id INTEGER PRIMARY KEY, tenant_id INT, user_id INT,'
+               ' FOREIGN KEY(tenant_id, user_id) REFERENCES users(tenant_id, id));')
+        self.assertEqual(self.lint(self.sqlite(sql)), [('fk-without-index', 'posts', 'tenant_id')])
+        self.assertEqual(self.lint(self.sqlite(sql + 'CREATE INDEX i ON posts(tenant_id, user_id);')), [])
+
+    def test_composite_primary_key_in_another_order(self):
+        sql = ('CREATE TABLE a(id INTEGER PRIMARY KEY); CREATE TABLE b(id INTEGER PRIMARY KEY);'
+               'CREATE TABLE ab(a_id INT REFERENCES a(id), b_id INT REFERENCES b(id), PRIMARY KEY(%s));')
+        self.assertEqual(self.lint(self.sqlite(sql % 'b_id, a_id')), [('fk-without-index', 'ab', 'a_id')])
+        self.assertEqual(self.lint(self.sqlite(sql % 'a_id, b_id')), [('fk-without-index', 'ab', 'b_id')])
+
+    def test_has_many_alone_does_not_hide_the_constraint(self):
+        db = self.sqlite('CREATE TABLE users(id INTEGER PRIMARY KEY);'
+                         'CREATE TABLE posts(id INTEGER PRIMARY KEY, user_id INT REFERENCES users(id));')
+        models = self.models(user='class User < ApplicationRecord\n  has_many :posts\nend\n',
+                             post='class Post < ApplicationRecord\nend\n')
+        self.assertEqual(self.lint(db, models), [('fk-without-index', 'posts', 'user_id')])
+
+    def test_postgres_accepts_what_we_report(self):
+        def c(t, name, type_, key=''):
+            return (t, name, type_, type_, 'NO', key, '', '', '')
+        tables = erd.mysql_ir(
+            [('users', ''), ('posts', '')],
+            [c('users', 'id', 'bigint', 'PRI'), c('posts', 'id', 'bigint', 'PRI'),
+             c('posts', 'user_id', 'integer')],
+            [('posts', 'user_id', 'users', 'fk1', 1, 'id')], [('posts', 'i', 1, 1, 'user_id')])
+        self.assertEqual(self.lint(erd.make_provider_result('db', 'postgres', tables)), self.MISMATCH)
+
+    def test_database_types_win_over_schema_rb(self):
+        db = self.sqlite('CREATE TABLE users(id INTEGER PRIMARY KEY);'
+                         'CREATE TABLE posts(id INTEGER PRIMARY KEY, user_id BIGINT REFERENCES users(id));'
+                         'CREATE INDEX i ON posts(user_id);')
+        rb = self.schema_rb(self.USERS_POSTS % ('bigint', 'user_id', 'user_id', ''))
+        self.assertEqual(self.lint(db, rb), [])
+
+    def test_habtm_join_table_is_not_isolated(self):
+        t = {'users': table(ID, associations=[
+            {'type': 'has_and_belongs_to_many', 'name': 'roles', 'target': 'roles'}]),
+            'roles': table(ID), 'roles_users': table(col('role_id'), col('user_id'))}
+        self.assertNotIn('isolated-table', [x[0] for x in lint(t)])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -78,7 +78,8 @@ def parse_mysql(url):
         f"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{db}' "
         f"ORDER BY TABLE_NAME, ORDINAL_POSITION")
     fk_rows = mysql_query_rows(url,
-        f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME "
+        f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, "
+        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME "
         f"FROM information_schema.KEY_COLUMN_USAGE "
         f"WHERE TABLE_SCHEMA='{db}' AND REFERENCED_TABLE_NAME IS NOT NULL")
     index_rows = mysql_query_rows(url,

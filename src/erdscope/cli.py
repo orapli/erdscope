@@ -162,7 +162,8 @@ def main():
         _diff_fail('--lint cannot be combined with --diff')
     if not args.lint and (args.lint_fail or args.lint_format != 'text'
                           or hasattr(args, 'lint_ignore')):
-        sys.exit('Error: --lint-fail/--lint-format/--lint-ignore need --lint')
+        message = '--lint-fail/--lint-format/--lint-ignore need --lint'
+        _diff_fail(message) if args.diff is not None else sys.exit(f'Error: {message}')
 
     if args.database == 'demo':
         run_demo(args)
@@ -382,6 +383,7 @@ def serialize_for_viewer(tables):
     deep copy, never mutates the input."""
     out = copy.deepcopy(tables)
     for t in out.values():
+        t.pop('_fks', None)  # constraint details for --lint, never output
         for ix in t.get('indexes', []):
             ix.pop('_partial', None)  # internal 1:1-detection marker, never output
         for a in t.get('associations', []):

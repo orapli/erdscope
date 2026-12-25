@@ -1514,7 +1514,10 @@ PNG と SVG は通常どおり使えます。</p>
 </table>
 <p>外部キーの2つのルールには、データベースまたは <code>db/schema.rb</code> の入力が必要です。アプリケーション
 コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
-表示されます。関連は検出方法を問わず対象になるので、<code>--infer-fk</code> を付けると点検範囲が広がります。
+表示されます。<code>missing-primary-key</code> も、アプリケーションコードにしか現れないテーブルは対象外です。
+<code>schema.rb</code> では、省略された <code>id</code> が <code>integer</code>（SQLite や古い Rails）か
+<code>bigint</code> かを判別できない場合があり、そのときはこの違いを報告しません。部分インデックスも
+インデックスとして数えます。関連は検出方法を問わず対象になるので、<code>--infer-fk</code> を付けると点検範囲が広がります。
 <code>--only</code>/<code>--exclude</code> は報告する範囲だけを絞り、判定はスキーマ全体で行います。</p>
 <p>CI で止めるには <code>--lint-fail</code> を付けます（警告が1件でもあれば終了コード 1。info では失敗しません）。
 許容する指摘は <code>--lint-ignore</code> または設定ファイルで除外できます:</p>
