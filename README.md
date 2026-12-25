@@ -142,6 +142,7 @@ for reviews, audits, onboarding, and documentation deliverables.
 - Focus on dependencies or dependents and control traversal depth.
 - Hide tables, rearrange the layout, and move domain groups together.
 - Inspect DB FKs, schema FKs, declared associations, and inferred relations.
+- See `--lint` findings and `--diff-html` schema changes marked on the diagram itself.
 - Save named views and share a link to the current view.
 - Export the current canvas as PNG or SVG, or print it cleanly.
 - Switch to dark mode; everything runs locally in the generated HTML.

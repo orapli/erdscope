@@ -527,6 +527,20 @@ jobs:
 The connection URL CI uses should be a read-only user (same as <a href="#r1">Recipe 1</a>).
 Always store it as a secret and keep it out of logs.</div>
 
+<h3>The schema review gate</h3>
+<p><code>--lint</code> looks for tables without a primary key, foreign keys without an index, foreign
+keys whose type differs from the referenced key, and isolated tables. With <code>--lint-fail</code>
+the job fails (exit 1) on any warning; isolated tables are only reported.</p>
+
+<pre><code># Print the findings; exit 1 when there is a warning
+erdscope "$DB_URL" --lint --lint-fail --no-html
+
+# Accept known findings, here in legacy tables
+erdscope "$DB_URL" --lint --lint-fail --no-html --lint-ignore "fk-without-index:legacy_*"</code></pre>
+
+<p>Leave out <code>--no-html</code> to also get a diagram with the affected tables marked. All rules:
+<a href="manual.html#lint">Schema lint</a>.</p>
+
 <h3>Details that matter</h3>
 <ul>
   <li>Want the report without failing the job? <code>--diff-exit-zero</code>. Machine-processing the result? <code>--diff-format json</code>.</li>

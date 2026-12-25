@@ -525,6 +525,20 @@ jobs:
 CI から渡す接続URLも読み取り専用ユーザーで（<a href="#r1">Recipe 1</a> と同じ）。
 URL は必ず secrets に入れ、ログに出さないでください。</div>
 
+<h3>スキーマ点検ゲート</h3>
+<p><code>--lint</code> は、主キーのないテーブル、インデックスのない外部キー、参照先と型が違う外部キー、
+孤立したテーブルを見つけます。<code>--lint-fail</code> を付けると、警告が1件でもあればジョブが落ちます
+（exit 1）。孤立したテーブルは報告だけで、ジョブは落ちません。</p>
+
+<pre><code># 指摘を表示し、警告があれば exit 1
+erdscope "$DB_URL" --lint --lint-fail --no-html
+
+# 既知の指摘は除外できる（例: 古いテーブル）
+erdscope "$DB_URL" --lint --lint-fail --no-html --lint-ignore "fk-without-index:legacy_*"</code></pre>
+
+<p><code>--no-html</code> を外すと、該当テーブルに印を付けた図も生成されます。ルールの一覧は
+<a href="manual.ja.html#lint">マニュアル</a>にあります。</p>
+
 <h3>ポイント</h3>
 <ul>
   <li>レポートだけ欲しい（落としたくない）ときは <code>--diff-exit-zero</code>。機械処理するなら <code>--diff-format json</code>。</li>
