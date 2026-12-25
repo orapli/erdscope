@@ -7,17 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **Viewer: large diagrams lay out and redraw faster.** Layouts and lines come
-  out the same; only the time spent computing them is lower.
-
-### Fixed
-
-- **Viewer: lines keep their distance in two rare cases.** Where a line ran
-  exactly along a table's margin (and was then needlessly re-routed after an
-  unrelated drag), and where another table touches the one a line attaches to.
-
 ## [0.14.0] - 2026-12-26
 
 ### Changed
@@ -37,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Viewer: horizontal layouts wrap.** Branches form several stacks on each side
   of the central table when that fits the screen better, instead of one
   ever-taller column.
+- **Viewer: dragging and redrawing large diagrams is faster.** Lines are
+  recomputed with less work while dragging, and reused when no table has moved.
 
 ## [0.13.1] - 2026-12-25
 
