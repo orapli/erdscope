@@ -141,15 +141,13 @@ class TestColumnTypes(_ParserTestCase):
     def test_unknown_column_option_warns_once_per_option_name(self):
         result = self._parse('''
           create_table "widgets", force: :cascade do |t|
-            t.string "a", array: true
-            t.string "b", array: true
-            t.string "c", unsigned: true
+            t.string "a", bogus: true
+            t.string "b", bogus: true
+            t.string "c", other: true
           end
         ''')
-        array_warnings = [w for w in result['warnings'] if "'array'" in w]
-        unsigned_warnings = [w for w in result['warnings'] if "'unsigned'" in w]
-        self.assertEqual(len(array_warnings), 1)
-        self.assertEqual(len(unsigned_warnings), 1)
+        self.assertEqual(len([w for w in result['warnings'] if "'bogus'" in w]), 1)
+        self.assertEqual(len([w for w in result['warnings'] if "'other'" in w]), 1)
         # parsing continues — every column still lands, just without the option
         self.assertEqual([c['name'] for c in result['tables']['widgets']['columns']],
                          ['id', 'a', 'b', 'c'])
@@ -496,12 +494,12 @@ class TestTableLevel(_ParserTestCase):
     def test_unsupported_t_methods_warn_and_skip(self):
         result = self._parse('''
           create_table "widgets", force: :cascade do |t|
-            t.check_constraint "a > 0", name: "check_a"
-            t.virtual "computed", type: :integer, as: "1"
+            t.geometry "shape"
+            t.frobnicate "x"
           end
         ''')
-        self.assertTrue(any("t.check_constraint" in w for w in result['warnings']))
-        self.assertTrue(any("t.virtual" in w for w in result['warnings']))
+        self.assertTrue(any("t.geometry" in w for w in result['warnings']))
+        self.assertTrue(any("t.frobnicate" in w for w in result['warnings']))
 
     def test_comment_stripping_preserves_hash_inside_string(self):
         result = self._parse('''
@@ -517,6 +515,133 @@ class TestTableLevel(_ParserTestCase):
         result = self._parse('create_table "widgets", force: :cascade do |t|\nend\n')
         self.assertEqual(result['source']['kind'], 'schema')
         self.assertEqual(result['source']['provider'], 'rails.schema')
+
+
+class TestRails7And8Dumps(_ParserTestCase):
+    """Statements as written by the real ActiveRecord 7.0-8.1 schema dumpers
+    (PostgreSQL 16, MySQL 8.4)."""
+
+    def _cols(self, result, table):
+        return {c['name']: c for c in result['tables'][table]['columns']}
+
+    def test_postgres_columns(self):
+        result = self._parse('''
+          ActiveRecord::Schema[8.1].define(version: 0) do
+            enable_extension "pg_catalog.plpgsql"
+            create_enum "mood", ["happy", "sad"]
+
+            create_table "kinds", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+              t.enum "mood", default: "happy", null: false, enum_type: "mood"
+              t.string "tags", default: [], array: true
+              t.timestamptz "seen_at"
+              t.citext "email"
+              t.tsvector "doc"
+              t.daterange "rng"
+              t.vector "embedding", limit: 3
+              t.virtual "up", type: :string, as: "upper((email)::text)", stored: true
+              t.bigserial "ser", null: false
+              t.check_constraint "ser > 0", name: "chk"
+              t.exclusion_constraint "rng WITH &&", using: :gist, name: "ex_rng"
+            end
+          end
+        ''')
+        self.assertEqual(result['warnings'], [])
+        c = self._cols(result, 'kinds')
+        self.assertEqual(list(c), ['id', 'mood', 'tags', 'seen_at', 'email', 'doc', 'rng',
+                                   'embedding', 'up', 'ser'])
+        self.assertEqual((c['id']['type'], c['id']['default']), ('uuid', 'gen_random_uuid()'))
+        self.assertEqual((c['mood']['type'], c['mood']['sql_type'], c['mood']['default'],
+                          c['mood']['nullable']), ('enum', 'mood', 'happy', False))
+        self.assertEqual(c['tags']['sql_type'], 'string[]')
+        self.assertEqual(c['seen_at']['type'], 'datetime')
+        self.assertEqual(c['embedding']['sql_type'], 'vector(3)')
+        self.assertEqual((c['up']['type'], c['up']['extra']), ('string', 'STORED GENERATED'))
+        self.assertEqual(c['ser']['type'], 'bigint')
+
+    def test_mysql_columns(self):
+        result = self._parse('''
+          create_table "kinds", id: { type: :bigint, unsigned: true }, charset: "utf8mb4", force: :cascade do |t|
+            t.integer "u", unsigned: true
+            t.text "mt", size: :medium
+            t.column "st", "enum('a','b')", default: "a"
+            t.string "low", collation: "utf8mb4_bin"
+            t.virtual "up", type: :string, as: "upper(`low`)"
+            t.datetime "cur", default: -> { "CURRENT_TIMESTAMP(6)" }
+            t.index ["low"], name: "ft", type: :fulltext
+            t.index ["mt"], name: "ix_mt", length: 10
+          end
+        ''')
+        self.assertEqual(result['warnings'], [])
+        c = self._cols(result, 'kinds')
+        self.assertEqual(c['id']['sql_type'], 'bigint unsigned')
+        self.assertEqual(c['u']['sql_type'], 'integer unsigned')
+        self.assertEqual((c['st']['type'], c['st']['sql_type'], c['st']['default']),
+                         ('enum', "enum('a','b')", 'a'))
+        self.assertEqual(c['up']['extra'], 'VIRTUAL GENERATED')
+        self.assertEqual(c['cur']['default'], 'CURRENT_TIMESTAMP(6)')
+
+    def test_id_hash_keeps_the_real_key_type(self):
+        # used to come out as bigint, without a warning
+        result = self._parse('create_table "codes", id: { type: :string, limit: 36 }, '
+                             'force: :cascade do |t|\nend\n')
+        col = self._cols(result, 'codes')['id']
+        self.assertEqual((col['type'], col['sql_type'], col['primary'], col['nullable']),
+                         ('string', 'string(36)', True, False))
+        self.assertEqual(result['warnings'], [])
+
+    def _user_fk_type(self, index_line):
+        result = self._parse(f'''
+          create_table "users", force: :cascade do |t|
+          end
+          create_table "profiles", force: :cascade do |t|
+            t.bigint "user_id"
+            {index_line}
+          end
+          add_foreign_key "profiles", "users"
+        ''')
+        self.assertEqual(result['warnings'], [])
+        return result['tables']['profiles']['associations'][0]['type']
+
+    def test_unique_constraint_makes_has_one(self):
+        self.assertEqual(self._user_fk_type(
+            't.unique_constraint ["user_id"], name: "uq"'), 'has_one')
+
+    def test_partial_unique_index_does_not_make_has_one(self):
+        self.assertEqual(self._user_fk_type(
+            't.index ["user_id"], name: "ix", unique: true, where: "(active)"'), 'belongs_to')
+
+    def test_composite_foreign_key_is_one_edge_per_column_with_warning(self):
+        result = self._parse('''
+          create_table "orders", primary_key: ["shop_id", "id"], force: :cascade do |t|
+            t.bigint "shop_id", null: false
+            t.bigint "id", null: false
+          end
+          create_table "items", force: :cascade do |t|
+            t.bigint "shop_id"
+            t.bigint "order_id"
+          end
+          add_foreign_key "items", "orders", column: ["shop_id", "order_id"], primary_key: ["shop_id", "id"]
+        ''')
+        self.assertEqual([a['foreign_key'] for a in result['tables']['items']['associations']],
+                         ['shop_id', 'order_id'])
+        self.assertEqual(len(result['warnings']), 1)
+        self.assertIn('composite foreign key', result['warnings'][0])
+
+    def test_schema_qualified_foreign_key_default_column(self):
+        # Rails 8.1 prefixes names when it dumps several PostgreSQL schemas
+        result = self._parse('''
+          create_schema "audit"
+          create_table "public.users", force: :cascade do |t|
+          end
+          add_check_constraint "users", "id > 0", name: "zz", validate: false
+          create_table "audit.things", force: :cascade do |t|
+            t.bigint "user_id"
+          end
+          add_foreign_key "audit.things", "public.users"
+        ''')
+        self.assertEqual(result['warnings'], [])
+        a, = result['tables']['audit.things']['associations']
+        self.assertEqual((a['foreign_key'], a['target']), ('user_id', 'public.users'))
 
 
 # ---------------------------------------------------------------------------

@@ -180,6 +180,57 @@ end
         self.assertEqual(a['editor']['foreign_key'], 'editor_ref')
 
 
+    def _tables(self, base_body):
+        """Three models on an ApplicationRecord with the given class body."""
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, 'application_record.rb',
+                   'class ApplicationRecord < ActiveRecord::Base' + base_body)
+            _write(d, 'user.rb', 'class User < ApplicationRecord\n  has_many :posts\nend\n')
+            _write(d, 'post.rb', 'class Post < ApplicationRecord\n  belongs_to :user\nend\n')
+            _write(d, 'admin.rb', 'class Admin < User\nend\n')
+            return set(erd.rails_provider(Path(d))['tables'])
+
+    def test_primary_abstract_class_is_not_a_model(self):
+        # `rails new` has generated `primary_abstract_class` (not
+        # `self.abstract_class = true`) since Rails 7. Missing it made
+        # ApplicationRecord look like a concrete STI root, so every model
+        # collapsed into one `application_records` table with no warning.
+        for body in ('\n  primary_abstract_class\nend\n',
+                     '\n  self.primary_abstract_class\nend\n',
+                     '; primary_abstract_class; end\n',
+                     '\n  self.abstract_class = true\nend\n'):
+            with self.subTest(body=body):
+                self.assertEqual(self._tables(body), {'users', 'posts'})
+
+    def test_primary_abstract_class_must_be_a_real_call(self):
+        # a comment or a longer identifier must not mark the class abstract
+        for body in ('\n  # primary_abstract_class\nend\n',
+                     '\n  primary_abstract_class_name = 1\nend\n'):
+            with self.subTest(body=body):
+                self.assertEqual(self._tables(body), {'application_records'})
+
+    def _assocs(self, name, body):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, f'{name}.rb',
+                   f'class {name.capitalize()} < ApplicationRecord\n  {body}\nend\n')
+            t, = erd.rails_provider(Path(d))['tables'].values()
+            return t['associations']
+
+    def test_delegated_type_is_a_polymorphic_belongs_to(self):
+        a, = self._assocs('entry', 'delegated_type :entryable, types: %w[ Message Note ], '
+                                   'dependent: :destroy')
+        self.assertEqual((a['type'], a['name'], a['foreign_key'], a['polymorphic']),
+                         ('belongs_to', 'entryable', 'entryable_id', True))
+
+    def test_composite_foreign_key_does_not_invent_a_column(self):
+        for opt in ('foreign_key: [:shop_id, :old_order_id]',
+                    'foreign_key: %i[shop_id old_order_id]',
+                    'query_constraints: [:shop_id, :old_order_id]'):
+            with self.subTest(opt=opt):
+                a, = self._assocs('item', f'belongs_to :order, {opt}')
+                self.assertEqual(a['target'], 'orders')
+                self.assertNotIn('foreign_key', a)
+
 # 7. Laravel -----------------------------------------------------------------
 class LaravelFixes(unittest.TestCase):
     def _run(self, files):
