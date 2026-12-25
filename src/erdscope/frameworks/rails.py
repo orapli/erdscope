@@ -162,14 +162,21 @@ def _parse_rails_models(models_dir, fragment, table_map):
         # (a derived value merge_ir computes for tables with no columns).
         frag = fragment.setdefault(table_name, {'associations': []})
         for m2 in re.finditer(
-            r'(has_many|has_one|belongs_to|has_and_belongs_to_many)\s+:(\w+)((?:[^#\n]|,[ \t]*\n)*)',
+            r'\b(has_many|has_one|belongs_to|has_and_belongs_to_many|delegated_type)\s+:(\w+)((?:[^#\n]|,[ \t]*\n)*)',
             body
         ):
             assoc_type, sym, opts = m2.group(1), m2.group(2), m2.group(3)
             through_m = re.search(r'through:\s*:(\w+)', opts)
             class_m   = re.search(r"(?::class_name\s*=>|\bclass_name:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
             fk_m      = re.search(r"(?::foreign_key\s*=>|\bforeign_key:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
+            # Rails 7.1+ composite key: foreign_key: [:a, :b] / %i[a b], or
+            # query_constraints: — no single column to name
+            composite = re.search(r'\b(?:foreign_key|query_constraints):\s*(?:\[|%[iIwW])',
+                                  opts) is not None
             poly      = re.search(r'polymorphic:\s*true', opts) is not None
+            if assoc_type == 'delegated_type':
+                # sugar for `belongs_to role, polymorphic: true`
+                assoc_type, poly = 'belongs_to', True
             if class_m:
                 target_table = class_to_table(class_m.group(1) or class_m.group(2))
             elif assoc_type in ('belongs_to', 'has_one'):
@@ -184,7 +191,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
             # foreign_key: option Rails defaults to the convention column —
             # backfill it so FK badges/inference have a real column to point
             # to instead of only working when the option happens to be given
-            elif assoc_type == 'belongs_to':
+            elif assoc_type == 'belongs_to' and not composite:
                 assoc['foreign_key'] = f'{to_snake(sym)}_id'
             if poly:      assoc['polymorphic'] = True
             frag['associations'].append(assoc)

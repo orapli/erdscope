@@ -2671,14 +2671,21 @@ def _parse_rails_models(models_dir, fragment, table_map):
         # (a derived value merge_ir computes for tables with no columns).
         frag = fragment.setdefault(table_name, {'associations': []})
         for m2 in re.finditer(
-            r'(has_many|has_one|belongs_to|has_and_belongs_to_many)\s+:(\w+)((?:[^#\n]|,[ \t]*\n)*)',
+            r'\b(has_many|has_one|belongs_to|has_and_belongs_to_many|delegated_type)\s+:(\w+)((?:[^#\n]|,[ \t]*\n)*)',
             body
         ):
             assoc_type, sym, opts = m2.group(1), m2.group(2), m2.group(3)
             through_m = re.search(r'through:\s*:(\w+)', opts)
             class_m   = re.search(r"(?::class_name\s*=>|\bclass_name:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
             fk_m      = re.search(r"(?::foreign_key\s*=>|\bforeign_key:)\s*(?:['\"]([^'\"]+)['\"]|:(\w+))", opts)
+            # Rails 7.1+ composite key: foreign_key: [:a, :b] / %i[a b], or
+            # query_constraints: — no single column to name
+            composite = re.search(r'\b(?:foreign_key|query_constraints):\s*(?:\[|%[iIwW])',
+                                  opts) is not None
             poly      = re.search(r'polymorphic:\s*true', opts) is not None
+            if assoc_type == 'delegated_type':
+                # sugar for `belongs_to role, polymorphic: true`
+                assoc_type, poly = 'belongs_to', True
             if class_m:
                 target_table = class_to_table(class_m.group(1) or class_m.group(2))
             elif assoc_type in ('belongs_to', 'has_one'):
@@ -2693,7 +2700,7 @@ def _parse_rails_models(models_dir, fragment, table_map):
             # foreign_key: option Rails defaults to the convention column —
             # backfill it so FK badges/inference have a real column to point
             # to instead of only working when the option happens to be given
-            elif assoc_type == 'belongs_to':
+            elif assoc_type == 'belongs_to' and not composite:
                 assoc['foreign_key'] = f'{to_snake(sym)}_id'
             if poly:      assoc['polymorphic'] = True
             frag['associations'].append(assoc)
@@ -3263,12 +3270,31 @@ _SCHEMA_COLUMN_TYPES = {
     'string', 'text', 'integer', 'bigint', 'float', 'decimal', 'numeric',
     'datetime', 'timestamp', 'time', 'date', 'boolean', 'binary', 'blob',
     'json', 'jsonb', 'uuid', 'inet',
+    # PostgreSQL adapter (ActiveRecord's own define_column_methods list)
+    'bigserial', 'serial', 'bit', 'bit_varying', 'cidr', 'citext', 'daterange',
+    'hstore', 'interval', 'int4range', 'int8range', 'ltree', 'macaddr', 'money',
+    'numrange', 'oid', 'point', 'line', 'lseg', 'box', 'path', 'polygon',
+    'circle', 'tsrange', 'tstzrange', 'tsvector', 'xml', 'timestamptz', 'enum',
+    # MySQL adapter
+    'tinyblob', 'mediumblob', 'longblob', 'tinytext', 'mediumtext', 'longtext',
+    'unsigned_integer', 'unsigned_bigint',
+    # pgvector (registered by the `neighbor` gem)
+    'vector', 'halfvec', 'sparsevec',
 }
-_COLUMN_RECOGNIZED_OPTS = {'null', 'default', 'comment', 'limit', 'precision', 'scale'}
+# rails type -> IR type, for DSL names SQL_TYPES (DB type names) doesn't know
+_RAILS_ONLY_TYPES = {
+    'timestamptz': 'datetime', 'tinytext': 'text', 'tinyblob': 'binary',
+    'mediumblob': 'binary', 'unsigned_integer': 'integer', 'unsigned_bigint': 'bigint',
+}
+_COLUMN_IGNORED_OPTS = {'collation', 'charset', 'size', 'enum_type', 'type', 'as', 'stored'}
+_COLUMN_RECOGNIZED_OPTS = {'null', 'default', 'comment', 'limit', 'precision', 'scale',
+                           'array', 'unsigned'} | _COLUMN_IGNORED_OPTS
 _CREATE_TABLE_IGNORED_OPTS = {'force', 'charset', 'collation', 'options', 'if_not_exists'}
-_CREATE_TABLE_RECOGNIZED_OPTS = {'id', 'primary_key', 'comment'} | _CREATE_TABLE_IGNORED_OPTS
+_CREATE_TABLE_RECOGNIZED_OPTS = {'id', 'primary_key', 'comment', 'default'} | _CREATE_TABLE_IGNORED_OPTS
 _REFERENCE_RECOGNIZED_OPTS = {'type', 'null', 'polymorphic', 'index', 'foreign_key'}
-_INDEX_RECOGNIZED_OPTS = {'name', 'unique'}
+_INDEX_RECOGNIZED_OPTS = {'name', 'unique', 'where', 'using', 'order', 'opclass', 'include',
+                          'nulls_not_distinct', 'length', 'type', 'comment', 'enabled',
+                          'deferrable'}
 _ADD_FK_IGNORED_OPTS = {'primary_key', 'name', 'on_delete', 'on_update', 'validate', 'deferrable'}
 _ADD_FK_RECOGNIZED_OPTS = {'column'} | _ADD_FK_IGNORED_OPTS
 
@@ -3277,7 +3303,9 @@ _CREATE_TABLE_RE = re.compile(r'^create_table\s+(?P<args>.+?)\s+do\s*\|\s*t\s*\|
 _T_CALL_RE = re.compile(r'^t\.(?P<method>\w+)\b\s*(?P<args>.*)$')
 _ADD_INDEX_RE = re.compile(r'^add_index\s+(?P<args>.+)$')
 _ADD_FK_RE = re.compile(r'^add_foreign_key\s+(?P<args>.+)$')
-_IGNORED_TOP_LEVEL_RE = re.compile(r'^(enable_extension|create_schema)\b')
+_IGNORED_TOP_LEVEL_RE = re.compile(r'^(enable_extension|create_schema|create_enum|add_check_constraint)\b')
+# `default: -> { "now()" }` — how the dumper writes a SQL-expression default
+_SQL_LAMBDA_RE = re.compile(r'^->\s*\{\s*("(?:[^"\\]|\\.)*")\s*\}$', re.S)
 _OPT_KEY_RE = re.compile(r'^([A-Za-z_]\w*):\s*(.*)$', re.S)
 
 _DYNAMIC = object()  # sentinel: this token couldn't be parsed as a Ruby literal
@@ -3403,6 +3431,9 @@ def _parse_ruby_value(tok):
         if re.fullmatch(r'\w+', rest):
             return rest
         return _DYNAMIC
+    sql = _SQL_LAMBDA_RE.match(tok)
+    if sql:
+        return _unescape_ruby_string(sql.group(1)[1:-1], '"')
     if re.fullmatch(r'-?\d+', tok):
         return int(tok)
     if re.fullmatch(r'-?\d+\.\d+', tok):
@@ -3464,9 +3495,13 @@ def _format_default(value):
 # ---------------------------------------------------------------------------
 # create_table body — column / reference / timestamps / index statements
 # ---------------------------------------------------------------------------
+def _ir_type(rails_type):
+    return _RAILS_ONLY_TYPES.get(rails_type) or SQL_TYPES.get(rails_type, rails_type)
+
+
 def _apply_column_opts(col, opts, ctx, line_no, warn, seen_unknown_opts):
-    """Apply the recognized {null, default, comment, limit, precision, scale}
-    options onto `col` (mutated), building `sql_type` modifiers as it goes.
+    """Apply the recognized {null, default, comment, limit, precision, scale,
+    unsigned, array} options onto `col` (mutated), building `sql_type` modifiers as it goes.
     Any other option name warns (deduped per option name per file — D7)."""
     if opts.get('null') is False:
         col['nullable'] = False
@@ -3488,6 +3523,10 @@ def _apply_column_opts(col, opts, ctx, line_no, warn, seen_unknown_opts):
             mods.append(str(opts['precision']))
     if mods:
         col['sql_type'] = f"{col['sql_type']}({','.join(mods)})"
+    if opts.get('unsigned') is True:
+        col['sql_type'] += ' unsigned'
+    if opts.get('array') is True:
+        col['sql_type'] += '[]'
     for key in opts:
         if key not in _COLUMN_RECOGNIZED_OPTS and key not in seen_unknown_opts:
             seen_unknown_opts.add(key)
@@ -3501,8 +3540,26 @@ def _handle_column_stmt(rails_type, args, line_no, table, warn, seen_unknown_opt
         return
     name = positionals[0]
     nullable = opts.get('null') is not False
-    col = {'name': name, 'type': SQL_TYPES.get(rails_type, rails_type),
-          'sql_type': rails_type, 'nullable': nullable}
+    sql_type, extra = rails_type, None
+    if rails_type == 'column':
+        # t.column "status", "enum('a','b')" — a type with no DSL method of its
+        # own is dumped as its raw SQL type
+        if len(positionals) < 2 or not isinstance(positionals[1], str):
+            warn(line_no, f'unparseable type for t.column {name!r} — column skipped')
+            return
+        sql_type = positionals[1]
+        rails_type = re.split(r'[\s(]', sql_type.strip(), maxsplit=1)[0].lower()
+    elif rails_type == 'virtual':
+        # generated column: its real type is the type: option
+        extra = 'STORED GENERATED' if opts.get('stored') is True else 'VIRTUAL GENERATED'
+        if isinstance(opts.get('type'), str):
+            sql_type = rails_type = opts['type']
+    elif rails_type == 'enum' and isinstance(opts.get('enum_type'), str):
+        sql_type = opts['enum_type']
+    col = {'name': name, 'type': _ir_type(rails_type),
+          'sql_type': sql_type, 'nullable': nullable}
+    if extra:
+        col['extra'] = extra
     _apply_column_opts(col, opts, f'{rails_type}: {name!r}', line_no, warn, seen_unknown_opts)
     table['columns'].append(col)
 
@@ -3557,8 +3614,11 @@ def _handle_timestamps_stmt(args, line_no, table, warn):
                                  'sql_type': 'datetime', 'nullable': nullable})
 
 
-def _handle_index_stmt(args, line_no, table, warn, top_level_table_name=None):
-    """Shared by `t.index` (table param is the enclosing create_table) and
+def _handle_index_stmt(args, line_no, table, warn, top_level_table_name=None,
+                       always_unique=False):
+    """Shared by `t.index`, `t.unique_constraint` (Rails 7.1+; backed by a
+    unique index, which the dumper then omits from t.index — hence
+    `always_unique`) (table param is the enclosing create_table) and
     `add_index` (table param is None; caller resolves `top_level_table_name`
     against the already-parsed tables and passes the fragment, or None if
     unknown)."""
@@ -3575,13 +3635,21 @@ def _handle_index_stmt(args, line_no, table, warn, top_level_table_name=None):
             warn(line_no, f'unknown option {key!r} (index on {cols}) — ignored')
     tname = top_level_table_name if top_level_table_name is not None else table['_name']
     name = opts.get('name') if isinstance(opts.get('name'), str) else _default_index_name(tname, cols)
-    unique = opts.get('unique') is True
-    table['indexes'].append({'name': name, 'columns': cols, 'unique': unique})
+    unique = always_unique or opts.get('unique') is True
+    index = {'name': name, 'columns': cols, 'unique': unique}
+    if unique and opts.get('where') is not None:
+        index['_partial'] = True  # same private marker as mysql_ir: never makes an FK 1:1
+    table['indexes'].append(index)
 
 
 _TABLE_STATEMENT_HANDLERS = {
     'timestamps': 'timestamps',
     'index': 'index',
+    'unique_constraint': 'unique_constraint',
+    # recognized, but the IR has nowhere to put them (nor do the live-DB
+    # adapters report them) — not worth a warning per constraint
+    'check_constraint': 'ignored',
+    'exclusion_constraint': 'ignored',
     'references': 'references',
     'belongs_to': 'references',
 }
@@ -3600,7 +3668,7 @@ def _handle_table_body_line(line, line_no, table, warn, pending_fks, seen_unknow
     if args.startswith('(') and args.endswith(')'):
         args = args[1:-1]
     kind = _TABLE_STATEMENT_HANDLERS.get(method)
-    if method in _SCHEMA_COLUMN_TYPES:
+    if method in _SCHEMA_COLUMN_TYPES or method in ('column', 'virtual'):
         _handle_column_stmt(method, args, line_no, table, warn, seen_unknown_opts)
     elif kind == 'references':
         _handle_reference_stmt(method, args, line_no, table, warn, pending_fks)
@@ -3608,6 +3676,10 @@ def _handle_table_body_line(line, line_no, table, warn, pending_fks, seen_unknow
         _handle_timestamps_stmt(args, line_no, table, warn)
     elif kind == 'index':
         _handle_index_stmt(args, line_no, table, warn)
+    elif kind == 'unique_constraint':
+        _handle_index_stmt(args, line_no, table, warn, always_unique=True)
+    elif kind == 'ignored':
+        pass
     else:
         warn(line_no, f"unsupported column type 't.{method}' — column skipped")
     return False
@@ -3638,10 +3710,21 @@ def _start_create_table(m, line_no, warn):
         table['primary_key'] = pk_opt   # composite PK — its columns are defined in the body
     elif id_opt is not False:
         pk_name = pk_opt if isinstance(pk_opt, str) else 'id'
-        pk_type = id_opt if isinstance(id_opt, str) else 'bigint'
-        table['columns'].append({'name': pk_name, 'type': SQL_TYPES.get(pk_type, pk_type),
-                                 'sql_type': SQL_TYPES.get(pk_type, pk_type),
-                                 'nullable': False, 'primary': True})
+        # id: :uuid, or id: { type: :string, limit: 36 } when the key column
+        # needs more than a type
+        pk_opts = dict(id_opt) if isinstance(id_opt, dict) else {'type': id_opt}
+        pk_type = pk_opts.pop('type', None)
+        if not isinstance(pk_type, str):
+            if pk_type is _DYNAMIC or id_opt is _DYNAMIC:
+                warn(line_no, f'unparseable id: option (create_table {name!r}) — '
+                              'assuming bigint')
+            pk_type = 'bigint'
+        if 'default' in opts:
+            pk_opts.setdefault('default', opts['default'])
+        col = {'name': pk_name, 'type': _ir_type(pk_type), 'sql_type': _ir_type(pk_type),
+               'nullable': False, 'primary': True}
+        _apply_column_opts(col, pk_opts, f'primary key of {name!r}', line_no, warn, set())
+        table['columns'].append(col)
         table['primary_key'] = pk_name
     return table
 
@@ -3674,10 +3757,23 @@ def _handle_top_level_line(line, line_no, tables, pending_fks, warn):
             if key not in _ADD_FK_RECOGNIZED_OPTS:
                 warn(line_no, f'unknown option {key!r} (add_foreign_key {table_name!r}, '
                               f'{target!r}) — ignored')
-        column = opts.get('column') if isinstance(opts.get('column'), str) \
-            else f'{_singularize(target)}_id'
-        alts = [] if isinstance(opts.get('column'), str) else \
-            [f'{c}_id' for c in _singularize_candidates(target)[1:]]
+        column = opts.get('column')
+        if isinstance(column, list) and column and all(isinstance(c, str) for c in column):
+            # composite FK (Rails 7.1+) — same treatment as the live-DB adapters
+            if len(column) > 1:
+                warn(line_no, f"composite foreign key on {table_name!r} ({', '.join(column)}) "
+                              'is shown as one edge per column; composite FKs are not yet '
+                              'supported')
+            for c in column:
+                pending_fks.append({'table': table_name, 'column': c, 'target': target,
+                                    'line': line_no})
+            return
+        alts = []
+        if not isinstance(column, str):
+            # Rails 8.1 schema-qualifies names when dumping several PostgreSQL
+            # schemas; the default column ignores that prefix
+            guesses = _singularize_candidates(target.rsplit('.', 1)[-1])
+            column, alts = f'{guesses[0]}_id', [f'{c}_id' for c in guesses[1:]]
         pending_fks.append({'table': table_name, 'column': column, 'target': target,
                             'line': line_no, 'alts': alts})
         return

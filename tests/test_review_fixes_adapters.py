@@ -209,6 +209,28 @@ end
             with self.subTest(body=body):
                 self.assertEqual(self._tables(body), {'application_records'})
 
+    def _assocs(self, name, body):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, f'{name}.rb',
+                   f'class {name.capitalize()} < ApplicationRecord\n  {body}\nend\n')
+            t, = erd.rails_provider(Path(d))['tables'].values()
+            return t['associations']
+
+    def test_delegated_type_is_a_polymorphic_belongs_to(self):
+        a, = self._assocs('entry', 'delegated_type :entryable, types: %w[ Message Note ], '
+                                   'dependent: :destroy')
+        self.assertEqual((a['type'], a['name'], a['foreign_key'], a['polymorphic']),
+                         ('belongs_to', 'entryable', 'entryable_id', True))
+
+    def test_composite_foreign_key_does_not_invent_a_column(self):
+        for opt in ('foreign_key: [:shop_id, :old_order_id]',
+                    'foreign_key: %i[shop_id old_order_id]',
+                    'query_constraints: [:shop_id, :old_order_id]'):
+            with self.subTest(opt=opt):
+                a, = self._assocs('item', f'belongs_to :order, {opt}')
+                self.assertEqual(a['target'], 'orders')
+                self.assertNotIn('foreign_key', a)
+
 # 7. Laravel -----------------------------------------------------------------
 class LaravelFixes(unittest.TestCase):
     def _run(self, files):

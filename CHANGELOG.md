@@ -13,6 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by Rails 7+ mark `ApplicationRecord` with `primary_abstract_class` instead of
   `self.abstract_class = true`. It was taken for a concrete STI root, so every
   model collapsed into a single `application_records` table without a warning.
+- **Rails `schema.rb`: columns written by Rails 7/8 are no longer dropped.**
+  PostgreSQL types (`enum`, `timestamptz`, `citext`, `hstore`, `tsvector`,
+  ranges, `serial`, …), pgvector's `vector`, generated columns (`t.virtual`) and
+  raw-typed columns (`t.column "st", "enum('a','b')"`) are read. `array:`,
+  `unsigned:` and SQL defaults (`-> { "now()" }`) are kept, and routine options
+  and constraints no longer produce a warning each.
+- **Rails `schema.rb`: wrong keys fixed.** `id: { type: :string, … }` was shown as
+  `bigint`; a composite foreign key became one guessed column (it is now one edge
+  per column, with a warning, as for live databases); foreign keys to
+  schema-qualified tables (`"public.users"`, Rails 8.1) were lost; a
+  `t.unique_constraint` on a foreign key now makes it 1:1, and a partial unique
+  index no longer does.
+- **Rails models:** `delegated_type` is read as a polymorphic `belongs_to`, and a
+  composite `foreign_key: [...]` no longer invents a `<name>_id` column.
 
 ## [0.13.0] - 2026-12-11
 
