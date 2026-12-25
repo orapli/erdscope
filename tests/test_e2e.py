@@ -6240,6 +6240,68 @@ class TestLaneRouting(unittest.TestCase):
         }""")
         self.assertEqual(n[0], n[1])
 
+    def _layout_stats(self, orientation):
+        return self.page.evaluate("""o => {
+            const ts = getDisplayTables();
+            layoutOrientation = o;
+            gridLayout(ts, undefined, false);
+            const pos = JSON.stringify(ts.map(t => nodePos[t]));
+            gridLayout(ts, undefined, false);
+            const b = layoutBBoxOf(ts), es = getDisplayEdges(ts).filter(e => e.source !== e.target);
+            let cross = 0;
+            const p = t => nodePos[t];
+            const side = (a, b, c) => (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
+            es.forEach((e, i) => es.slice(i+1).forEach(f => {
+                if ([f.source, f.target].some(t => t === e.source || t === e.target)) return;
+                const [q, r, u, v] = [e.source, e.target, f.source, f.target].map(p);
+                if (side(q,r,u)*side(q,r,v) < 0 && side(u,v,q)*side(u,v,r) < 0) cross++;
+            }));
+            return {cross, w: b.w, h: b.h, overlap: anyNodeOverlap(ts),
+                    same: pos === JSON.stringify(ts.map(t => nodePos[t]))};
+        }""", orientation)
+
+    def test_ordering_reduces_crossings_and_is_deterministic(self):
+        res = self._layout_stats('vertical')
+        self.assertFalse(res['overlap'])
+        self.assertTrue(res['same'], 'same input must give the same layout')
+        # baseline: the same slots filled in alphabetical order
+        base = self.page.evaluate("""() => {
+            const ts = getDisplayTables().filter(t => t !== 'hub').sort();
+            const slots = ts.map(t => ({...nodePos[t]})).sort((a, b) => a.y - b.y || a.x - b.x);
+            ts.forEach((t, i) => { nodePos[t] = slots[i]; });
+            const es = getDisplayEdges(getDisplayTables()).filter(e => e.source !== e.target);
+            const side = (a, b, c) => (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
+            let n = 0;
+            es.forEach((e, i) => es.slice(i+1).forEach(f => {
+                if ([f.source, f.target].some(t => t === e.source || t === e.target)) return;
+                const [q, r, u, v] = [e.source, e.target, f.source, f.target].map(t => nodePos[t]);
+                if (side(q,r,u)*side(q,r,v) < 0 && side(u,v,q)*side(u,v,r) < 0) n++;
+            }));
+            return n;
+        }""")
+        self.assertLess(res['cross'], base)
+
+    def test_horizontal_wraps_into_stacks_only_when_it_fits_better(self):
+        wide = self._layout_stats('horizontal')
+        self.assertFalse(wide['overlap'])
+        self.assertTrue(wide['same'])
+        # right-hand side: branches start at several distances from the hub, and
+        # the diagram is much shorter than those tables in a single column
+        stacks = lambda: self.page.evaluate("""() => {
+            const right = getDisplayTables().filter(t => nodePos[t].x > nodePos.hub.x);
+            return {starts: new Set(right.map(t => Math.round(nodePos[t].x - nodeSize[t].w/2))).size,
+                    column: right.reduce((s, t) => s + nodeSize[t].h + 60, -60)};
+        }""")
+        many = stacks()
+        self.assertGreater(many['starts'], 1)
+        self.assertLess(wide['h'], many['column'] * 0.7)
+        # with only a few branches there is nothing to gain: one stack
+        self.page.evaluate("""() => getDisplayTables().forEach(t => {
+            if (!['hub', 'spoke_01', 'spoke_02', 'spoke_04', 'spoke_05'].includes(t)) excludedTables.add(t);
+        })""")
+        self._layout_stats('horizontal')
+        self.assertEqual(stacks()['starts'], 1)
+
     def test_row_gaps_are_closed_without_overlap(self):
         res = self.page.evaluate("""() => {
             const ts = getDisplayTables().filter(t => t !== 'hub'), hub = nodePos.hub, loose = [];

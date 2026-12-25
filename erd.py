@@ -6768,6 +6768,13 @@ function calcSize(name) {
 // zoom on a typical viewport. Both the overview's sub-row wrap and the
 // incremental group placement break rows up at this width.
 const MAX_ROW_W=1700;
+// Horizontal: up to this many stacks of branches per side, and only when that
+// makes the diagram's limiting dimension at least 10% smaller
+const HORIZONTAL_MAX_STACKS=8, HORIZONTAL_WRAP_GAIN=0.9;
+// table-order improvement (gridLayout's reduceCrossings)
+const ORDER_CROSS=200;      // one crossing weighs as much as this much line length
+const ORDER_PASSES=4;
+const ORDER_WORK=4000000;   // counted, not timed, so layouts stay deterministic
 
 // ── Layout candidate scoring (pure helpers) ──────────────────────────────────
 // gridLayout evaluates a small bounded set of row-width policies (see below)
@@ -7056,9 +7063,6 @@ function pickBestLayoutCandidate(results){
 function gridLayout(tables, preferredHub, adaptive) {
   const gapX=40, gapY=60, gap=90;
   const tset=new Set(tables);
-  // small views: order rows by neighbor position for short, near-vertical
-  // edges; large views: skip it (alphabetical) to stay cheap
-  const small=tables.length<=40;
   // Overview Horizontal uses a real left/right branch engine (not an X/Y
   // swap). Focus always keeps the Vertical hub-spoke path via preferredHub.
   // Auto evaluates a bounded set of Vertical + Horizontal finals and picks
@@ -7134,7 +7138,9 @@ function gridLayout(tables, preferredHub, adaptive) {
     const rowTargetW=widthPolicy==='max' ? MAX_ROW_W : Math.min(MAX_ROW_W, baseTargetW*widthPolicy);
 
     const xc=new Map(); // placed x-centers, feeds the next row's ordering
-    const placeRow=(sr, rowY)=>{
+    const rows=[];      // every physical row as {d, ts}, for reduceCrossings()
+    const placeRow=(sr, rowY, d)=>{
+      rows.push({d, ts:sr});
       const rw=sr.reduce((s,t)=>s+(nodeSize[t]||calcSize(t)).w+gapX,0)-gapX;
       // shift the row so members sit under their already-placed neighbors
       // (mean offset) instead of centering every row on the component axis:
@@ -7144,7 +7150,7 @@ function gridLayout(tables, preferredHub, adaptive) {
       // rows (a star's children around the hub) get shift ≈ 0, so the
       // common case stays visually centered.
       let shift=0;
-      if(small){
+      {
         const deltas=[]; let x=-rw/2;
         sr.forEach(t=>{
           const s=nodeSize[t]||calcSize(t);
@@ -7166,7 +7172,7 @@ function gridLayout(tables, preferredHub, adaptive) {
     let y=0, hubH=0;
     Object.keys(byDepth).map(Number).sort((a,b)=>a-b).forEach(d=>{
       let row=byDepth[d];
-      if(small && d>0){
+      if(d>0){
         // preferred x = mean x of this row's already-placed (row d-1) neighbors
         // — keeps a table under its parent, minimizing zigzag and edge length.
         // Siblings that share a parent all get the same preference (it's the
@@ -7276,19 +7282,20 @@ function gridLayout(tables, preferredHub, adaptive) {
         let yUp=-(hubH/2+gapY);
         subRows.forEach((sr,i)=>{
           const rh=Math.max(...sr.map(t=>(nodeSize[t]||calcSize(t)).h));
-          if(i%2===0){ placeRow(sr, y+rh/2); y+=rh+gapY; }
-          else       { placeRow(sr, yUp-rh/2); yUp-=rh+gapY; }
+          if(i%2===0){ placeRow(sr, y+rh/2, d); y+=rh+gapY; }
+          else       { placeRow(sr, yUp-rh/2, d); yUp-=rh+gapY; }
         });
         return;
       }
       subRows.forEach(sr=>{
         const rh=Math.max(...sr.map(t=>(nodeSize[t]||calcSize(t)).h));
-        placeRow(sr, y+rh/2);
+        placeRow(sr, y+rh/2, d);
         if(d===0) hubH=rh;
         y+=rh+gapY;
       });
     });
 
+    reduceCrossings(comp, rows);
     closeRowGaps(comp, hub);
 
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
@@ -7298,6 +7305,80 @@ function gridLayout(tables, preferredHub, adaptive) {
       x1=Math.max(x1,p.x+s.w/2); y1=Math.max(y1,p.y+s.h/2);
     });
     return {comp, x0, y0, w:x1-x0, h:y1-y0};
+  }
+
+  // The rows above are ordered one at a time, each only looking back at the rows
+  // before it. Improve on that by swapping tables of the same depth while that
+  // makes lines cross less or run shorter (straight lines between centers — the
+  // routed lines aren't known yet, but follow the same shape).
+  function reduceCrossings(comp, rows){
+    const edges=[], incident=new Map(comp.map(t=>[t,[]]));
+    comp.slice().sort().forEach(a=>[...adj.get(a)].sort().forEach(b=>{
+      if(a>=b) return;
+      const i=edges.push([a,b])-1; incident.get(a).push(i); incident.get(b).push(i);
+    }));
+    const byDepth=new Map();
+    rows.forEach(r=>r.ts.forEach((t,i)=>{
+      if(!byDepth.has(r.d)) byDepth.set(r.d,[]);
+      byDepth.get(r.d).push({r,i});
+    }));
+    let work=ORDER_WORK;
+    const cross=(p,q,u,v)=>{
+      const o=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+      return o(p,q,u)*o(p,q,v)<0 && o(u,v,p)*o(u,v,q)<0;
+    };
+    const cost=(a,b)=>{ // of every edge touching a or b, against all edges
+      const own=new Set([...incident.get(a), ...incident.get(b)]);
+      let c=0;
+      own.forEach(i=>{
+        const [s,t]=edges[i], p=nodePos[s], q=nodePos[t];
+        c+=Math.hypot(p.x-q.x, p.y-q.y);
+        const x0=Math.min(p.x,q.x), x1=Math.max(p.x,q.x), y0=Math.min(p.y,q.y), y1=Math.max(p.y,q.y);
+        for(let j=0;j<edges.length;j++){
+          if(own.has(j) && j<=i) continue;
+          const [k,l]=edges[j]; if(k===s||k===t||l===s||l===t) continue;
+          const u=nodePos[k], v=nodePos[l];
+          if((u.x<x0&&v.x<x0)||(u.x>x1&&v.x>x1)||(u.y<y0&&v.y<y0)||(u.y>y1&&v.y>y1)) continue;
+          if(cross(p,q,u,v)) c+=ORDER_CROSS;
+        }
+      });
+      work-=own.size*edges.length;
+      return c;
+    };
+    const swap=(m,n)=>{
+      const a=m.r.ts[m.i], b=n.r.ts[n.i], p=nodePos[a];
+      m.r.ts[m.i]=b; n.r.ts[n.i]=a;
+      nodePos[a]=nodePos[b]; nodePos[b]=p;
+    };
+    for(let pass=0; pass<ORDER_PASSES && work>0; pass++){
+      let better=false;
+      for(const slots of byDepth.values()){
+        for(let i=0;i<slots.length && work>0;i++) for(let j=i+1;j<slots.length && work>0;j++){
+          const a=slots[i].r.ts[slots[i].i], b=slots[j].r.ts[slots[j].i], was=cost(a,b);
+          swap(slots[i],slots[j]);
+          if(cost(a,b)<was-1) better=true; else swap(slots[i],slots[j]);
+        }
+      }
+      // tables differ in width: re-space each row, keeping it centered where it was
+      rows.forEach(r=>{
+        const w=t=>(nodeSize[t]||calcSize(t)).w;
+        const mid=r.ts.reduce((s,t)=>s+nodePos[t].x,0)/r.ts.length;
+        let x=mid-(r.ts.reduce((s,t)=>s+w(t)+gapX,0)-gapX)/2;
+        r.ts.forEach(t=>{ nodePos[t]={x:x+w(t)/2, y:nodePos[t].y}; x+=w(t)+gapX; });
+      });
+      if(!better) break;
+    }
+    // rows follow their neighbors sideways and can drift apart; pull each one
+    // back inside the span of the widest, so none of them adds width
+    const span=r=>{
+      const w=t=>(nodeSize[t]||calcSize(t)).w, a=r.ts[0], b=r.ts[r.ts.length-1];
+      return [nodePos[a].x-w(a)/2, nodePos[b].x+w(b)/2];
+    };
+    const [lo,hi]=rows.map(span).reduce((m,x)=>x[1]-x[0]>m[1]-m[0] ? x : m);
+    rows.forEach(r=>{
+      const [a,b]=span(r), dx=a<lo ? lo-a : b>hi ? hi-b : 0;
+      if(dx) r.ts.forEach(t=>{ nodePos[t]={x:nodePos[t].x+dx, y:nodePos[t].y}; });
+    });
   }
 
   // A row is as tall as its tallest table, which leaves a hole over/under every
@@ -7420,44 +7501,68 @@ function gridLayout(tables, preferredHub, adaptive) {
     const hubS=nodeSize[hub]||calcSize(hub);
     nodePos[hub]={x:0, y:0};
 
-    function placeSide(roots, sign){
-      if(!roots.length) return;
-      const ordered=roots.slice().sort((a,b)=>a.localeCompare(b));
-      const measured=ordered.map(root=>{
-        const members=branchMembers.get(root)||[root];
-        const byD={};
-        members.forEach(t=>{ const d=depMap.get(t); (byD[d]=byD[d]||[]).push(t); });
-        const depths=Object.keys(byD).map(Number).sort((a,b)=>a-b);
-        const colMeta=depths.map(d=>{
-          const nodes=byD[d].slice().sort();
-          const colH=nodes.reduce((s,t)=>s+(nodeSize[t]||calcSize(t)).h+gapY,0)-gapY;
-          const colW=Math.max(...nodes.map(t=>(nodeSize[t]||calcSize(t)).w));
-          return {d, nodes, colH, colW};
-        });
-        const branchH=Math.max(...colMeta.map(c=>c.colH), 0);
-        return {root, colMeta, branchH};
+    // One side of the hub for a given height limit: a branch column taller than
+    // `maxH` splits into several, and branches that don't fit under one another
+    // start a new stack further out.
+    const h=t=>(nodeSize[t]||calcSize(t)).h, w=t=>(nodeSize[t]||calcSize(t)).w;
+    const stackH=hs=>hs.reduce((s,x)=>s+x+gapY,0)-gapY;
+    function split(items, height, maxH){ // greedy, order-preserving
+      const out=[];
+      let cur=null, used=0;
+      items.forEach(it=>{
+        if(!cur || used+gapY+height(it)>maxH){ out.push(cur=[]); used=-gapY; }
+        cur.push(it); used+=gapY+height(it);
       });
-      const totalH=measured.reduce((s,m)=>s+m.branchH,0)+gapY*Math.max(0,measured.length-1);
-      let yCursor=-totalH/2;
-      measured.forEach(m=>{
-        const blockMid=yCursor+m.branchH/2;
-        let xEdge=sign*(hubS.w/2+gapX);
-        m.colMeta.forEach(col=>{
-          const cx=sign>0 ? xEdge+col.colW/2 : xEdge-col.colW/2;
-          let y=blockMid-col.colH/2;
-          col.nodes.forEach(t=>{
-            const s=nodeSize[t]||calcSize(t);
-            nodePos[t]={x:cx, y:y+s.h/2};
-            y+=s.h+gapY;
+      return out;
+    }
+    function planSide(roots, maxH){
+      const branches=roots.slice().sort((a,b)=>a.localeCompare(b)).map(root=>{
+        const byD={};
+        (branchMembers.get(root)||[root]).forEach(t=>{ const d=depMap.get(t); (byD[d]=byD[d]||[]).push(t); });
+        const cols=Object.keys(byD).map(Number).sort((a,b)=>a-b)
+          .flatMap(d=>split(byD[d].slice().sort(), h, maxH))
+          .map(nodes=>({nodes, h:stackH(nodes.map(h)), w:Math.max(...nodes.map(w))}));
+        return {cols, h:Math.max(...cols.map(c=>c.h)), w:cols.reduce((s,c)=>s+c.w+gapX,0)-gapX};
+      });
+      const stacks=split(branches, b=>b.h, maxH)
+        .map(bs=>({branches:bs, h:stackH(bs.map(b=>b.h)), w:Math.max(...bs.map(b=>b.w))}));
+      return {stacks, h:Math.max(0,...stacks.map(s=>s.h)),
+              w:stacks.reduce((s,x,i)=>s+x.w+(i?gap:gapX),0)};
+    }
+    // Pick the height limit whose overall shape fits the viewport best. One stack
+    // per side reads best, so wrapping has to earn its place.
+    const planBoth=maxH=>{
+      const L=planSide(left,maxH), R=planSide(right,maxH);
+      return {L, R, size:Math.max((L.w+hubS.w+R.w)/viewAspect(), L.h, R.h, hubS.h)};
+    };
+    let plan=planBoth(Infinity);
+    const fullH=Math.max(plan.L.h, plan.R.h), oneStack=plan.size;
+    for(let k=2; k<=HORIZONTAL_MAX_STACKS; k++){
+      const p=planBoth(fullH/k);
+      if(p.size<oneStack*HORIZONTAL_WRAP_GAIN && p.size<plan.size) plan=p;
+    }
+    function placeSide(side, sign){
+      let xStack=sign*(hubS.w/2+gapX);
+      side.stacks.forEach(st=>{
+        let top=-st.h/2;
+        st.branches.forEach(b=>{
+          let xEdge=xStack;
+          b.cols.forEach(col=>{
+            let y=top+(b.h-col.h)/2;
+            col.nodes.forEach(t=>{
+              nodePos[t]={x:xEdge+sign*col.w/2, y:y+h(t)/2};
+              y+=h(t)+gapY;
+            });
+            xEdge+=sign*(col.w+gapX);
           });
-          xEdge+=sign*(col.colW+gapX);
+          top+=b.h+gapY;
         });
-        yCursor+=m.branchH+gapY;
+        xStack+=sign*(st.w+gap); // wider than gapX: lines to the outer stacks run here
       });
     }
 
-    placeSide(left, -1);
-    placeSide(right, 1);
+    placeSide(plan.L, -1);
+    placeSide(plan.R, 1);
 
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
     comp.forEach(t=>{
@@ -9003,7 +9108,21 @@ function routeLanes(edges, fixed, routes){
   // state = cell*2 + axis (0 horizontal, 1 vertical)
   const dist=new Int32Array(N*2), prev=new Int32Array(N*2), stamp=new Int32Array(N*2);
   let run=0, pops=0;
+  // An edge keeps out of the port-leg strip around its own two tables; otherwise
+  // it could step back toward the table and bend under the end marker.
   function search(edge){
+    const strip=[];
+    [edge.source, edge.target].forEach(t=>{
+      const p=nodePos[t], s=nodeSize[t], dx=s.w/2+LANE_PORT_LEG, dy=s.h/2+LANE_PORT_LEG;
+      for(let j=Math.floor((p.y-dy-Y0)/G)+1; Y0+j*G<p.y+dy; j++)
+        for(let i=Math.floor((p.x-dx-X0)/G)+1; X0+i*G<p.x+dx; i++)
+          if(!blocked[j*W+i]){ blocked[j*W+i]=1; strip.push(j*W+i); }
+    });
+    const found=searchPath(edge);
+    strip.forEach(c=>{ blocked[c]=0; });
+    return found;
+  }
+  function searchPath(edge){
     const starts=portsOf(edge.source), goals=portsOf(edge.target);
     if(!starts.length||!goals.length) return null;
     run++;
