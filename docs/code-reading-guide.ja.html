@@ -573,8 +573,8 @@
         <aside class="snapshot" aria-label="この文書の基準点">
           <strong>CURRENT SNAPSHOT</strong>
           <dl>
-            <dt>確認日</dt><dd>2026-07-26</dd>
-            <dt>HEAD</dt><dd>b2ce0c3</dd>
+            <dt>確認日</dt><dd>2026-12-26</dd>
+            <dt>HEAD</dt><dd>9934707</dd>
             <dt>release</dt><dd>0.15.0</dd>
             <dt>focus</dt><dd>pipeline + viewer</dd>
           </dl>
@@ -629,10 +629,10 @@
           <div class="card">
             <h3>現在地について</h3>
             <p>
-              OpenWikiは現行HEADに更新され、最近のSchema Grid、提案スキーマ編集、Layout orientation、straight-first routingも概説しています。
-              実装の細かな挙動と境界条件は引き続き
-              <a href="../src/erdscope/viewer.html">viewer.html</a> と
-              <a href="../tests/test_e2e.py">test_e2e.py</a> を正としてください。
+              OpenWikiの内容は2026年7月時点のもので、0.14.0の配線・レイアウト変更と、0.15.0の<code>--lint</code>・<code>--diff-html</code>はまだ載っていません。
+              実装の細かな挙動と境界条件は
+              <a href="https://github.com/orapli/erdscope/blob/main/src/erdscope/viewer.html">viewer.html</a> と
+              <a href="https://github.com/orapli/erdscope/blob/main/tests/test_e2e.py">test_e2e.py</a> を正としてください。
             </p>
           </div>
         </div>
@@ -655,7 +655,7 @@
 
         <div class="grid-3">
           <article class="card file-card">
-            <a class="file" href="../README.ja.md">README.ja.md</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/README.ja.md">README.ja.md</a>
             <p class="why">対応入力、代表ユースケース、Viewerで何ができるかを把握します。</p>
             <div class="question">「この製品は何を統合し、何を出すのか」を一文で言える。</div>
           </article>
@@ -665,7 +665,7 @@
             <div class="question">Layoutと関係探索Directionの違いを説明できる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../examples/README.md">examples/README.md</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/examples/README.md">examples/README.md</a>
             <p class="why">SQLiteのコミット済み例で、ゼロセットアップの入出力を確認します。</p>
             <div class="question">生成HTMLがサーバー不要の自己完結ファイルだと分かる。</div>
           </article>
@@ -687,17 +687,17 @@ python3 erd.py sqlite:///examples/demo_shop.db -o /tmp/erdscope-reading.html</co
 
         <div class="grid-3">
           <article class="card file-card">
-            <a class="file" href="../tools/build_single_file.py">tools/build_single_file.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/tools/build_single_file.py">tools/build_single_file.py</a>
             <p class="why"><code>MODULES</code> がPython断片の実行順です。ディレクトリは <code>base.py</code> を先頭に展開されます。</p>
             <div class="question">分割ファイル同士がimportせず、同一モジュールのglobalを共有する理由が分かる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/exporters.py">src/erdscope/exporters.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/exporters.py">src/erdscope/exporters.py</a>
             <p class="why"><code>HTML_TEMPLATE</code> sentinelがviewer埋め込み位置です。Excel出力もここにあります。</p>
             <div class="question">viewer.htmlがどこでPython文字列になるかを指せる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../pyproject.toml">pyproject.toml</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/pyproject.toml">pyproject.toml</a>
             <p class="why">配布対象が <code>erd</code> という単一py-moduleであることを確認します。</p>
             <div class="question">なぜ <code>src/erdscope</code> が通常のPython packageではないか説明できる。</div>
           </article>
@@ -725,22 +725,22 @@ python3 docs/gen_demo.py                    # docs/index.htmlを再生成</code>
 
         <div class="grid-2">
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/ir.py">src/erdscope/ir.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/ir.py">src/erdscope/ir.py</a>
             <p class="why"><code>ProviderResult</code>、association provenance、viewer向けlegacy flagの最小契約です。短いので全読します。</p>
             <div class="question"><code>db_fk</code> / <code>declared</code> / <code>manual</code> / <code>inferred</code> の由来を説明できる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../openwiki/domain/schema-merge.md">openwiki/domain/schema-merge.md</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/openwiki/domain/schema-merge.md">openwiki/domain/schema-merge.md</a>
             <p class="why">physicalとlogicalの権限、疎なfragment、関連の同一性、config操作の意図を先に言葉で読みます。</p>
             <div class="question">「後から来た入力が常に全部勝つ」わけではない理由が分かる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/merge.py">src/erdscope/merge.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/merge.py">src/erdscope/merge.py</a>
             <p class="why"><code>merge_ir()</code>、<code>association_key()</code>、DB FK reconciliationが実際の契約です。</p>
             <div class="question">Phase Aの同一性マージとPhase BのDB FK吸収を分けて説明できる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../tests/test_merge_ir.py">tests/test_merge_ir.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/tests/test_merge_ir.py">tests/test_merge_ir.py</a>
             <p class="why">文章では曖昧になりやすい同率・欠落・drop・重複関連の境界例をテストから学びます。</p>
             <div class="question">変更するフィールドに対応する既存テストを見つけられる。</div>
           </article>
@@ -768,32 +768,32 @@ python3 docs/gen_demo.py                    # docs/index.htmlを再生成</code>
 
         <div class="grid-3">
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/db/base.py">db/base.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/db/base.py">db/base.py</a>
             <p class="why"><code>DBAdapter</code> registry、plugin seam、共通IR builderを読みます。</p>
             <div class="question">URL schemeからadapter classへ到達する流れを追える。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/frameworks/base.py">frameworks/base.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/frameworks/base.py">frameworks/base.py</a>
             <p class="why"><code>FrameworkOverlay</code>、priority付き自動検出、FK推論の基礎です。</p>
             <div class="question">untyped <code>--models</code> のfirst-match規則を説明できる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/sources.py">sources.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/sources.py">sources.py</a>
             <p class="why">legacy modelsとtyped sourcesを一つのInputSpec列へ正規化します。</p>
             <div class="question"><code>rails.project</code> macroが何へ展開されるか追える。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/providers.py">providers.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/providers.py">providers.py</a>
             <p class="why">DB provider、config layer、notes/groupsの意味検証が集まります。</p>
             <div class="question">構文検証とfinal IRに対する意味検証の違いが分かる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/db/sqlite.py">db/sqlite.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/db/sqlite.py">db/sqlite.py</a>
             <p class="why">最小で追いやすいDB adapterの代表として先に読みます。</p>
             <div class="question">adapterが最終形ではなくProviderResult用tablesを返すと分かる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/frameworks/sqlalchemy.py">frameworks/sqlalchemy.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/frameworks/sqlalchemy.py">frameworks/sqlalchemy.py</a>
             <p class="why">AST検出、base除外、列と関連の両方を持つ複合的なoverlay例です。</p>
             <div class="question">静的解析の限界をwarning/configで補う設計が分かる。</div>
           </article>
@@ -817,24 +817,34 @@ python3 docs/gen_demo.py                    # docs/index.htmlを再生成</code>
 
         <div class="grid-2">
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/cli.py">src/erdscope/cli.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/cli.py">src/erdscope/cli.py</a>
             <p class="why">まず <code>_run_pipeline()</code>、次に <code>serialize_for_viewer()</code>、最後に <code>_finish()</code> の順で読みます。argparse全体は後回しで構いません。</p>
             <div class="question">config読み込みから最終HTML書き込みまでを7段階ほどで説明できる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/config.py">src/erdscope/config.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/config.py">src/erdscope/config.py</a>
             <p class="why">CLI overrideとconfig default、厳格なshape検証、URL組み立てを担当します。</p>
             <div class="question">argparseの<code>SUPPRESS</code>が明示指定を区別する理由が分かる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/exporters.py">src/erdscope/exporters.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/exporters.py">src/erdscope/exporters.py</a>
             <p class="why">HTML template境界とstdlibだけのXLSX writerを確認します。</p>
             <div class="question">HTMLへJSONを安全に埋める責任がどこにあるか分かる。</div>
           </article>
           <article class="card file-card">
-            <a class="file" href="../src/erdscope/emit.py">emit.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/emit.py">emit.py</a>
             <p class="why">canonical snapshotと再入力可能configという、目的の異なる2投影があります。</p>
             <div class="question">canonical JSONとconfig round-tripがbyte-identicalを目指さない理由が分かる。</div>
+          </article>
+          <article class="card file-card">
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/diff.py">diff.py</a>
+            <p class="why">snapshotとの差分を計算し、text・JSON・Viewer用データ（<code>--diff-html</code>）の3通りに出します。</p>
+            <div class="question">削除されたテーブルが差分の図に残る仕組みを説明できる。</div>
+          </article>
+          <article class="card file-card">
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/lint.py">lint.py</a>
+            <p class="why">マージ後のIRを点検します。入力元が答えられないルールは、<code>lint_scope()</code>の情報をもとに対象から外します。</p>
+            <div class="question">indexと型のルールが、DBか<code>db/schema.rb</code>由来のテーブルだけを見る理由が分かる。</div>
           </article>
         </div>
 
@@ -851,7 +861,7 @@ python3 -m unittest tests.test_build -v</code></pre>
           <span class="station">06</span>
           <div>
             <h2>Viewerの内部</h2>
-            <p>7,000行を超えるファイルを上から通読せず、状態 → 表示集合 → 配置 → 描画 → 編集・操作の順で分割します。</p>
+            <p>8,000行を超えるファイルを上から通読せず、状態 → 表示集合 → 配置 → 描画 → 編集・操作の順で分割します。</p>
           </div>
           <label class="done"><input type="checkbox" data-progress="viewer"> 読了</label>
         </div>
@@ -867,7 +877,7 @@ python3 -m unittest tests.test_build -v</code></pre>
             <tr><td>6-A</td><td><code>DATA</code>〜<code>getDisplayEdges()</code></td><td>永続状態、ROOT/AUTO/KEPT、focus、表示集合。</td></tr>
             <tr><td>6-B</td><td><code>calcSize()</code>〜<code>layoutAll()</code></td><td>実ノード寸法、Vertical/Horizontal、Auto候補評価、衝突補正。</td></tr>
             <tr><td>6-C</td><td><code>refreshView()</code>〜<code>drawNode()</code></td><td>再配置条件、fit、SVG描画、group frame。</td></tr>
-            <tr><td>6-D</td><td><code>edgeCard()</code>〜<code>drawEdge()</code></td><td>straight-first routing、marker、through label、self loop。</td></tr>
+            <tr><td>6-D</td><td><code>edgeCard()</code>〜<code>routeAllEdges()</code>〜<code>drawEdge()</code></td><td>straight-first routing、図全体のlane routing、marker、through label、self loop。</td></tr>
             <tr><td>6-E</td><td>selection〜details/undo</td><td>選択、focus、ban/promote、notes、undo/redo。</td></tr>
             <tr><td>6-F</td><td><code>buildExportSvg()</code>〜PNG</td><td>画面とexportの経路・marker・group再利用。</td></tr>
             <tr><td>6-G</td><td>Schema Grid〜proposed schema / config export</td><td>表形式の探索、notes、ToBe編集、永続化、Discard、Config/HTML export。</td></tr>
@@ -879,11 +889,11 @@ python3 -m unittest tests.test_build -v</code></pre>
         <div class="grid-3">
           <div class="card">
             <h3>Vertical</h3>
-            <p>互換デフォルト。BFS depth row、branch順、isolated shelfを維持します。</p>
+            <p>互換デフォルト。BFS depth rowとisolated shelfが基本です。同じ階層の並びは線の長さと交差が減るように入れ替え、上の行の空きへテーブルを詰めます。</p>
           </div>
           <div class="card">
             <h3>Horizontal</h3>
-            <p>hubの左右へdepth-1 branchを負荷分割し、子孫をowner側に保ちます。</p>
+            <p>hubの左右へdepth-1 branchを負荷分割し、子孫をowner側に保ちます。画面に収まりやすくなる場合は、片側を複数の列に折り返します。</p>
           </div>
           <div class="card">
             <h3>Auto</h3>
@@ -892,6 +902,7 @@ python3 -m unittest tests.test_build -v</code></pre>
         </div>
 
         <h3>現在のEdge routingモデル</h3>
+        <p>通常の描画では<code>routeAllEdges()</code>が全体を決めます。まっすぐ引ける線はそのまま残し、残りを<code>routeLanes()</code>がまとめて、テーブルを避けた別々のlaneへ通します。次の流れは1本だけを見る<code>routeEdge()</code>のもので、drag中と、lane routingで置けなかった線（作業量の上限を超えた場合など）に使います。</p>
         <div class="flow" aria-label="エッジ候補の優先順">
           <div><b>1 straight</b>clearなら必ず優先</div>
           <div><b>2 one bend</b>H→V / V→H</div>
@@ -905,7 +916,7 @@ python3 -m unittest tests.test_build -v</code></pre>
         <ul class="danger-list">
           <li>multi-association数を線の曲がりで表現しません。</li>
           <li>self relationだけは従来のcompact loopです。</li>
-          <li>drag中はincident edgeだけを差し替えます。</li>
+          <li>drag中はincident edgeだけを差し替え、dropした時点で影響する線だけをlane routingし直します。</li>
           <li>group frameは通常のtable obstacleとは別扱いで、新しく自動配置するtableに対してだけ障害物になります。</li>
           <li>Layout変更はoverviewだけ。Focus配置は別契約です。</li>
           <li>同じ入力・寸法・viewportなら決定的である必要があります。</li>
@@ -924,15 +935,15 @@ python3 -m unittest tests.test_build -v</code></pre>
 
         <div class="grid-3">
           <article class="card file-card">
-            <a class="file" href="../tests/test_characterization.py">test_characterization.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/tests/test_characterization.py">test_characterization.py</a>
             <p class="why">既存出力のshapeと決定性。大きな変更前の土台です。</p>
           </article>
           <article class="card file-card">
-            <a class="file" href="../tests/test_pipeline.py">test_pipeline.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/tests/test_pipeline.py">test_pipeline.py</a>
             <p class="why">入力レイヤーからviewer payloadまでの統合境界です。</p>
           </article>
           <article class="card file-card">
-            <a class="file" href="../tests/test_e2e.py">test_e2e.py</a>
+            <a class="file" href="https://github.com/orapli/erdscope/blob/main/tests/test_e2e.py">test_e2e.py</a>
             <p class="why">実際の生成HTMLをChromiumで操作します。Viewerの挙動仕様として読みます。</p>
           </article>
         </div>
@@ -943,16 +954,19 @@ python3 -m unittest tests.test_build -v</code></pre>
           <li><code>TestHorizontalLayout</code> — branch ownershipと左右負荷分割</li>
           <li><code>TestAutoLayoutOrientation</code> — viewport別選択とtie-break</li>
           <li><code>TestEdgeRouting</code> — 直線、dogleg、障害物、label、drag、export</li>
+          <li><code>TestLaneRouting</code> — 図全体の配線、laneの分離、作業量の上限</li>
           <li><code>TestAutoTidyLayoutQuality</code> — groupとresidual overlapの難所</li>
           <li><code>TestClientJS</code> — 選択、drag、align、viewportの横断回帰</li>
           <li><code>TestSchemaGridModal</code> と <code>test_schema_grid</code> / <code>test_notes</code> / <code>test_proposed_schema</code> — 表形式UI、編集、永続化、export</li>
+          <li><code>test_diff_html</code> の <code>TestDiffPage</code> — 差分の図の表示範囲と操作</li>
         </ol>
 
         <pre><code>python3 -m unittest \
   tests.test_e2e.TestLayoutOrientation \
   tests.test_e2e.TestHorizontalLayout \
   tests.test_e2e.TestAutoLayoutOrientation \
-  tests.test_e2e.TestEdgeRouting -v</code></pre>
+  tests.test_e2e.TestEdgeRouting \
+  tests.test_e2e.TestLaneRouting -v</code></pre>
 
         <div class="callout test">
           <strong>Optional dependencyを見落とさない</strong>
@@ -977,7 +991,8 @@ python3 -m unittest tests.test_build -v</code></pre>
             <tr><td>Framework parser</td><td><code>frameworks/base.py</code> + parser</td><td>fixture + provider contract</td><td><code>erd.py</code></td></tr>
             <tr><td>merge/config</td><td><code>ir.py</code>, <code>merge.py</code>, <code>config.py</code></td><td>merge + config + pipeline</td><td><code>erd.py</code></td></tr>
             <tr><td>Viewer/layout</td><td><code>viewer.html</code></td><td>focused Playwright + full E2E</td><td><code>erd.py</code>, <code>docs/index.html</code></td></tr>
-            <tr><td>Export projection</td><td>対応する<code>emit_*.py</code></td><td>対応する<code>test_emit_*</code></td><td><code>erd.py</code></td></tr>
+            <tr><td>Export projection</td><td><code>digest.py</code>, <code>dbml.py</code>, <code>mermaid.py</code>, <code>plantuml.py</code></td><td>対応する<code>test_emit_*</code></td><td><code>erd.py</code></td></tr>
+            <tr><td>diff / lint</td><td><code>diff.py</code>, <code>lint.py</code></td><td><code>test_diff</code>, <code>test_diff_html</code>, <code>test_lint</code></td><td><code>erd.py</code></td></tr>
             <tr><td>Demo</td><td><code>demo.py</code>, <code>docs/gen_demo.py</code></td><td>demo + determinism</td><td>demo DB / docs</td></tr>
           </tbody>
         </table>
@@ -1023,7 +1038,7 @@ git diff --check</code></pre>
             <li><strong>共通基礎</strong><span>00 → 01 → 02</span></li>
             <li><strong>状態と表示</strong><span><code>DATA</code> → <code>getDisplayTables()</code> / <code>getDisplayEdges()</code></span></li>
             <li><strong>配置</strong><span><code>calcSize()</code> → <code>layoutAll()</code> → Layout 3クラスのE2E</span></li>
-            <li><strong>経路</strong><span><code>edgeCard()</code> → <code>drawEdge()</code> → <code>TestEdgeRouting</code></span></li>
+            <li><strong>経路</strong><span><code>edgeCard()</code> → <code>routeAllEdges()</code> → <code>drawEdge()</code> → <code>TestEdgeRouting</code> / <code>TestLaneRouting</code></span></li>
             <li><strong>編集UI</strong><span>Schema Grid / notes / proposed schema → 専用contract tests</span></li>
             <li><strong>回帰</strong><span>drag / groups / export / persistence / discard E2E</span></li>
           </ul>
@@ -1049,7 +1064,7 @@ git diff --check</code></pre>
         <div id="track-release" class="mode-panel" role="tabpanel" aria-labelledby="tab-release" hidden>
           <ul class="compact-list">
             <li><strong>共通基礎</strong><span>00 → 01 → 02 → 05</span></li>
-            <li><strong>運用</strong><span><a href="../openwiki/operations-and-testing.md">operations-and-testing.md</a></span></li>
+            <li><strong>運用</strong><span><a href="https://github.com/orapli/erdscope/blob/main/openwiki/operations-and-testing.md">operations-and-testing.md</a></span></li>
             <li><strong>履歴</strong><span><code>CHANGELOG.md</code> とrelease workflow</span></li>
             <li><strong>成果物</strong><span>erd.py / docs demo / wheelの決定性</span></li>
             <li><strong>任意依存</strong><span>Playwright / openpyxl / PyYAML込みで再実行</span></li>
