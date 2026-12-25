@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Viewer: relation lines no longer hide behind tables or each other.** Lines
+  that can't run straight are now planned together: they go around tables, keep
+  to separate parallel lanes, attach at separate points along a table's side and
+  avoid crossings where they can. Clear straight lines are unchanged. After a
+  drag, only the affected lines are redrawn. On very large diagrams, lines beyond
+  a fixed work budget keep the previous routing.
+- **Viewer: vertical layouts are more compact.** Tables move up into the space
+  left by shorter neighbours in the row above, instead of every row being as tall
+  as its tallest table.
+
 ## [0.13.1] - 2026-12-25
 
 ### Fixed
