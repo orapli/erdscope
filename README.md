@@ -192,6 +192,8 @@ explicit CLI argument wins.
 | `--emit-json FILE.json` | Also write a canonical JSON schema snapshot with a content fingerprint (`-` for stdout) |
 | `--emit-config FILE.yml\|.json` | Also write the schema as a config-authoring file, re-importable via `--config` (`-` for stdout, always JSON) — the viewer's own "Download Config JSON" export ([viewer guide](https://orapli.github.io/erdscope/manual.html#viewer-save-changes)) writes the same shape |
 | `--diff SNAPSHOT.json` | Compare this run against a saved `--emit-json` snapshot and exit 0/1/2 instead of generating output (CI drift gate) |
+| `--diff-html FILE.html` | With `--diff`, also write the difference as a diagram: added, removed and changed tables, columns and relations are marked |
+| `--lint` | Review the schema: missing primary keys, unindexed or mistyped foreign keys, isolated tables (`--lint-fail` to gate CI) |
 | `--emit-digest FILE.md` | Also write a token-efficient Markdown digest of the schema, with design notes, for LLMs/agents (`-` for stdout; `--digest-verbose` adds nullable/default/sql_type) |
 | `--emit-dbml FILE.dbml` | Also write a minimal DBML export of the schema — tables/columns/indexes/single-column-FK relations/table comments (`-` for stdout; no notes/groups/`TableGroup`) |
 | `--emit-mermaid FILE.mmd` | Also write a Mermaid `erDiagram` export of the schema — tables/columns/PK-FK markers/relationships (`-` for stdout; no notes/groups) |

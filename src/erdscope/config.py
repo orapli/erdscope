@@ -1,6 +1,7 @@
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
     'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
+    'lint_ignore': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
 # there's deliberately no password/url field: a single URL is one string
@@ -71,7 +72,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
     'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
-    'relations': list, 'title': str,
+    'relations': list, 'title': str, 'lint_ignore': list,
 }
 
 def load_config(args):

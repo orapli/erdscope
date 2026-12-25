@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--diff-html FILE.html`: see a schema diff as a diagram.** With `--diff`,
+  added, removed and changed tables, columns, indexes and relations are marked;
+  removed ones stay visible. Opens on the changes and their direct neighbors.
+  The text/JSON report and exit codes of `--diff` are unchanged.
+- **`--lint`: schema review.** Reports tables without a primary key, foreign keys
+  without an index, foreign keys whose type differs from the referenced key, and
+  isolated tables, and marks them in the HTML. `--lint-fail` exits 1 on warnings,
+  `--lint-format json` is for scripts, and `--lint-ignore` / config `lint_ignore`
+  accept known findings. Index and type checks need a database or `db/schema.rb`.
+
 ## [0.14.0] - 2026-12-26
 
 ### Changed

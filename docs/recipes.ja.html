@@ -528,6 +528,7 @@ URL は必ず secrets に入れ、ログに出さないでください。</div>
 <h3>ポイント</h3>
 <ul>
   <li>レポートだけ欲しい（落としたくない）ときは <code>--diff-exit-zero</code>。機械処理するなら <code>--diff-format json</code>。</li>
+  <li>図で確認したいときは <code>--diff-html schema-diff.html</code>。差分を図として書き出すので、ビルドの成果物として保存できます。</li>
   <li>「意図した変更」はマイグレーションと同じ PR で <code>schema.lock.json</code> を更新する運用にすると、
   基準を動かせるのはレビューを通った変更だけになります。</li>
 </ul>

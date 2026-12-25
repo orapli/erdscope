@@ -944,6 +944,11 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>--diff-provenance</code></td><td><code>--diff</code> で、association の provenance/sources も比較する（デフォルトでは無視）</td></tr>
 <tr><td><code>--diff-exit-zero</code></td><td><code>--diff</code> で、差分があっても終了コード 0 にする</td></tr>
 <tr><td><code>--diff-format text|json</code></td><td><code>--diff</code> の出力形式を人間可読テキスト（デフォルト）または決定論的な JSON にする</td></tr>
+<tr><td><code>--diff-html FILE.html</code></td><td><code>--diff</code> で、差分をインタラクティブな図としても書き出す — <a href="#diff-html">差分の図</a>参照</td></tr>
+<tr><td><code>--lint</code></td><td>スキーマを点検し、結果を表示する — <a href="#lint">スキーマの点検</a>参照</td></tr>
+<tr><td><code>--lint-fail</code></td><td><code>--lint</code> で、警告が1件以上あれば終了コード 1 にする</td></tr>
+<tr><td><code>--lint-format text|json</code></td><td><code>--lint</code> の出力をテキスト（デフォルト）または JSON にする</td></tr>
+<tr><td><code>--lint-ignore RULE[:TABLE]</code></td><td><code>--lint</code> で、ルールを無視する。glob に一致するテーブルだけに限定も可能。複数指定可。config キーは <code>lint_ignore</code></td></tr>
 <tr><td><code>--emit-digest FILE.md</code></td><td>HTML と並べて、設計メモ付きの、LLM/エージェント向けトークン効率の良い Markdown ダイジェストも書き出します — <a href="#emit-digest">エクスポート</a>参照。<code>-</code> で標準出力へ。HTML も生成されます（<code>--no-html</code> 指定時を除く）</td></tr>
 <tr><td><code>--digest-verbose</code></td><td><code>--emit-digest</code> で、各カラムに nullable/default/sql_type も含める（デフォルトでは省略）</td></tr>
 <tr><td><code>--emit-dbml FILE.dbml</code></td><td>スキーマの最小限の DBML エクスポート（テーブル/カラム/インデックス/単一カラム FK のリレーション/テーブルコメント）も書き出します — <a href="#emit-dbml">エクスポート</a>参照。<code>-</code> で標準出力へ。notes/groups/<code>TableGroup</code>（後回し）は含みません。HTML も生成されます（<code>--no-html</code> 指定時を除く）</td></tr>
@@ -1484,6 +1489,39 @@ retarget（またはそのフラグ下での provenance のみの変更）は「
 出力します。<code>--emit-config</code> と同様に、空文字列のカラム default とデフォルト値なしを
 区別できるプロバイダは存在しないため、<code>--diff</code> もその変更だけは検出できません —
 これは既知の level1 の限界であり、特別扱いする価値のあるものではありません。</p>
+
+<h4 id="diff-html">差分の図</h4>
+<p><code>--diff-html FILE.html</code> を付けると、差分を図としても書き出します。テキストの報告と終了コードは
+変わらないため、CI の1ステップで判定と確認用ページの生成を同時に行えます:</p>
+<pre><code>erdscope "$DB_URL" --diff schema.lock.json --diff-html schema-diff.html</code></pre>
+<p>追加されたテーブル・カラム・関連は緑、削除されたものは赤（取り消し線や破線で図に残ります）、変更された
+ものは橙で表示されます。テーブルを選択すると変更前後の値を確認できます。最初は変更のあったテーブルと、
+それに直接つながるテーブルを表示し、上部のバーで「変更のみ」や「すべて」に切り替えられます。notes と groups の
+差分はバーに件数だけを表示し、内容はテキストの報告に出力します。このページには削除済みの項目も含まれるため、
+スキーマの書き出し（Mermaid、PlantUML、DBML、Config JSON）とデータディクショナリはありません。
+PNG と SVG は通常どおり使えます。</p>
+
+<h3 id="lint">スキーマの点検</h3>
+<p><code>--lint</code> はスキーマを点検し、結果を標準出力に表示します。HTML も通常どおり書き出され、該当する
+テーブルには図と一覧で印が付き、Details ペインに理由が表示されます。結果だけが必要なら
+<code>--no-html</code> を付けてください。</p>
+<table>
+<tr><th>ルール</th><th>重要度</th><th>検出する内容</th></tr>
+<tr><td><code>missing-primary-key</code></td><td>warning</td><td>主キーも、NOT NULL カラムだけのユニークインデックスもないテーブル</td></tr>
+<tr><td><code>fk-without-index</code></td><td>warning</td><td>どのインデックスの先頭カラムにもなっていない外部キーカラム</td></tr>
+<tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>参照先の主キーと型が違う外部キーカラム（例: <code>integer</code> → <code>bigint</code>）</td></tr>
+<tr><td><code>isolated-table</code></td><td>info</td><td>ほかのどのテーブルとも関連がないテーブル</td></tr>
+</table>
+<p>外部キーの2つのルールには、データベースまたは <code>db/schema.rb</code> の入力が必要です。アプリケーション
+コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
+表示されます。関連は検出方法を問わず対象になるので、<code>--infer-fk</code> を付けると点検範囲が広がります。
+<code>--only</code>/<code>--exclude</code> は報告する範囲だけを絞り、判定はスキーマ全体で行います。</p>
+<p>CI で止めるには <code>--lint-fail</code> を付けます（警告が1件でもあれば終了コード 1。info では失敗しません）。
+許容する指摘は <code>--lint-ignore</code> または設定ファイルで除外できます:</p>
+<pre><code>lint_ignore:
+  - isolated-table
+  - fk-without-index:legacy_*
+  - "*:audit_*"</code></pre>
 
 <h3 id="emit-digest">LLM/エージェント向け Markdown ダイジェスト</h3>
 <p><code>--emit-digest FILE.md</code>（<code>-</code> で標準出力）は、最終スキーマを HTML と
