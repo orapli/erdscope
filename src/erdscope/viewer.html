@@ -14,24 +14,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-siz
   padding:0 14px;gap:14px;flex-shrink:0;user-select:none}
 #topbar h1{font-size:14px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
 #topbar .sep{flex:1}
-#topbar label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:#94a3b8}
-#topbar label input[type=checkbox]{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer}
-#topbar label:hover{color:#f8fafc}
-#topbar .ae-on{color:#93c5fd}
-#depth-ctrl{display:none;align-items:center;gap:4px;font-size:11px;color:#64748b}
-#depth-ctrl.visible{display:flex}
-#depth-ctrl span,#dir-ctrl span{color:#94a3b8;font-size:11px}
-#dir-ctrl{display:flex;align-items:center;gap:4px;font-size:11px;color:#64748b}
-.dep-btn{padding:2px 7px;font-size:11px;border:1px solid #334155;background:transparent;
-  color:#94a3b8;border-radius:4px;cursor:pointer}
-.dep-btn:hover{border-color:#94a3b8;color:#f8fafc}
-.dep-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
 #info-bar{font-size:11px;color:#94a3b8;white-space:nowrap}
-#view-sel{background:#0f172a;color:#cbd5e1;border:1px solid #334155;border-radius:4px;
-  font-size:11px;padding:2px 4px;max-width:150px}
-.tb-btn{background:transparent;color:#94a3b8;border:1px solid #334155;border-radius:4px;
-  font-size:11px;padding:2px 7px;cursor:pointer;white-space:nowrap}
+#topbar{gap:8px}
+.tb-btn{background:transparent;color:#cbd5e1;border:1px solid #475569;border-radius:4px;
+  font-size:12px;height:28px;padding:0 10px;cursor:pointer;white-space:nowrap}
 .tb-btn:hover{color:#f8fafc;border-color:#94a3b8}
+.tb-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+.tb-btn.primary:hover{background:#1d4ed8}
 
 /* ── schema diff (--diff-html) and lint (--lint) marks; EXPORT_CSS has the same
    rules for exported images ── */
@@ -193,31 +182,41 @@ body.dark .snap-guide{stroke:#f87171}
 .diag-btn.active{background:#dbeafe;border-color:#93c5fd;color:#1d4ed8}
 .diag-btn:disabled{opacity:.4;cursor:not-allowed}
 .diag-btn:disabled:hover{background:white}
-#colmode-group,#namemode-group,#layout-orient-group,.seg-group{display:flex;box-shadow:0 1px 3px rgba(0,0,0,.08);border-radius:6px}
-#colmode-group .diag-btn,#namemode-group .diag-btn,#layout-orient-group .diag-btn,.seg-group .diag-btn{box-shadow:none;border-radius:0;font-size:11px;margin-left:-1px}
-#colmode-group .diag-btn:first-child,#namemode-group .diag-btn:first-child,#layout-orient-group .diag-btn:first-child,.seg-group .diag-btn:first-child{border-radius:6px 0 0 6px;margin-left:0}
-#colmode-group .diag-btn:last-child,#namemode-group .diag-btn:last-child,#layout-orient-group .diag-btn:last-child,.seg-group .diag-btn:last-child{border-radius:0 6px 6px 0}
-#layout-orient-group .lo-label{display:flex;align-items:center;padding:0 6px;font-size:10px;font-weight:600;
-  color:#64748b;background:#f8fafc;border:1px solid #e2e8f0;border-right:0;border-radius:6px 0 0 6px;height:30px}
-body.dark #layout-orient-group .lo-label{color:#94a3b8;background:#1e293b;border-color:#334155}
-/* label is the visual first cell; first real button loses the left-radius from the rule above */
-#layout-orient-group .lo-btn:first-of-type{border-radius:0;margin-left:0}
-#layout-orient-group .lo-btn:last-child{border-radius:0 6px 6px 0}
-.tb-popup .seg-group{box-shadow:none;border:1px solid #e2e8f0}
-body.dark .tb-popup .seg-group{border-color:#334155}
+.seg-group{display:flex;border-radius:6px}
+.seg-group .diag-btn{box-shadow:none;border-radius:0;font-size:11px;margin-left:-1px}
+.seg-group .diag-btn:first-child{border-radius:6px 0 0 6px;margin-left:0}
+.seg-group .diag-btn:last-child{border-radius:0 6px 6px 0}
 .tb-popup .seg-group .diag-btn{width:auto;flex:1;font-size:10px;padding:0 6px}
-/* toolbar grouping — clusters of related controls (what tables show /
-   where they sit / how you're viewing them / getting output out),
-   separated by a thin rule rather than merging into one pill: unlike
-   colmode-group these aren't a single radio control, just neighbors */
 .tb-group{display:flex;gap:4px;align-items:center;flex-wrap:nowrap}
-.tb-sep{width:1px;height:18px;background:#e2e8f0;flex-shrink:0}
-body.dark .tb-sep{background:#334155}
-#export-group{position:relative}
+#export-group,#views-group,#settings-group{position:relative}
 .tb-popup{position:absolute;bottom:36px;right:0;display:none;flex-direction:column;gap:4px;
   background:white;border:1px solid #e2e8f0;border-radius:8px;padding:6px;
   box-shadow:0 4px 16px rgba(0,0,0,.15);min-width:220px;z-index:7}
 .tb-popup.open{display:flex}
+#topbar .tb-popup{bottom:auto;top:36px;color:#334155}
+/* the settings are all rows of a label and a control */
+#settings-menu{width:384px;gap:6px;padding:10px;max-height:calc(100vh - 120px);overflow-y:auto}
+.set-row{display:grid;grid-template-columns:104px 1fr;gap:10px;align-items:center;justify-items:start;font-size:12px;color:#334155;padding:0 6px}
+.set-row .seg-group,.set-row .set-btns{width:100%}
+.set-btns{display:flex;flex-wrap:wrap;gap:4px}
+#settings-menu .diag-btn{width:auto;justify-content:center;font-size:11px;padding:0 8px}
+#settings-menu .set-btns .diag-btn{box-shadow:none}
+.tb-popup select{height:30px;padding:0 6px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#475569;font-size:12px}
+.set-row select{width:100%}
+label.set-row{cursor:pointer}
+#auto-expand{accent-color:#3b82f6;width:15px;height:15px}
+#depth-ctrl{display:none;margin-bottom:6px}
+#depth-ctrl.visible{display:grid}
+/* the same two controls sit in the focus bar while a table is focused */
+#reach-focus{flex-shrink:0}
+#reach-focus #reach-ctrl{display:flex;gap:10px}
+#reach-focus .set-row{display:flex;gap:6px;margin:0;padding:0;color:inherit;font-size:11px}
+#focus-bar .seg-group .diag-btn{height:24px;min-width:24px;border-radius:0;padding:0 7px}
+#btn-highlight{margin-right:auto}
+body.highlighting #btn-highlight{display:none}
+body:not(.highlighting) #word-search-box{display:none}
+body.dark .set-row{color:#cbd5e1}
+body.dark .tb-popup select{background:#0f172a;border-color:#334155;color:#cbd5e1}
 .schema-out{display:flex;flex-direction:column;gap:4px}
 .tb-popup .diag-btn{width:100%;justify-content:flex-start;font-size:11px;padding:0 10px}
 body.dark .tb-popup{background:#1e293b;border-color:#334155}
@@ -279,9 +278,9 @@ body.focus-mode #focus-bar{display:flex}
 #focus-bar-label{font-weight:700;white-space:nowrap}
 #focus-bar .fb-hint{color:#64748b;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #focus-bar .fb-sep{flex:1}
-#focus-bar button{border:1px solid #bfdbfe;background:#fff;border-radius:5px;
+#focus-bar>button{border:1px solid #bfdbfe;background:#fff;border-radius:5px;
   padding:3px 9px;font-size:11px;color:#1d4ed8;cursor:pointer;white-space:nowrap}
-#focus-bar button:hover{background:#dbeafe}
+#focus-bar>button:hover{background:#dbeafe}
 #focus-bar-close{font-weight:600}
 body.focus-mode #legend{top:46px}
 body.focus-mode #center-pane{box-shadow:inset 0 0 0 2px #3b82f6}
@@ -523,10 +522,9 @@ body.dark #legend,body.dark .diag-btn,body.dark .expand-tab{background:#0f172a;b
 body.dark .diag-btn:hover{background:#1e293b}
 body.dark .diag-btn.active{background:#1e3a5f;border-color:#3b82f6;color:#bfdbfe}
 body.dark .diag-btn:disabled:hover{background:#0f172a}
-body.dark #max-rows{background:#0f172a;color:#cbd5e1}
 body.dark #focus-bar{background:#172554;border-color:#3b82f6;color:#bfdbfe}
 body.dark #focus-bar .fb-hint{color:#93c5fd}
-body.dark #focus-bar button{background:#0f172a;border-color:#1e40af;color:#93c5fd}
+body.dark #focus-bar>button{background:#0f172a;border-color:#1e40af;color:#93c5fd}
 body.dark #hidden-bar{background:#450a0a;border-color:#7f1d1d;color:#fca5a5}
 body.dark #canvas-empty{color:#94a3b8}
 body.dark .detail-name{color:#e2e8f0;border-color:#e2e8f0}
@@ -597,12 +595,15 @@ body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
   #diagram-toolbar{left:0;right:0;bottom:0;padding:8px 10px;flex-wrap:nowrap;justify-content:flex-start;
     overflow-x:auto;scrollbar-width:none;background:rgba(248,250,252,.92);border-top:1px solid #e2e8f0}
   #diagram-toolbar>*{flex-shrink:0}
-  #zoom-group{order:-1}
   .diag-btn{height:36px;min-width:36px}
-  #layout-orient-group .lo-label{height:36px}
+  #info-bar{display:none}
+  .tb-btn{height:32px}
   #word-search-box{height:36px;margin-right:0}
   /* fixed: the scrolling toolbar would clip them */
-  .tb-popup{position:fixed;left:10px;right:10px;bottom:62px;max-height:70vh;max-height:70dvh;overflow-y:auto;z-index:30}
+  #topbar .tb-popup,.tb-popup{position:fixed;left:10px;right:10px;top:auto;bottom:62px;width:auto;max-height:70vh;max-height:70dvh;overflow-y:auto;z-index:30}
+  #topbar .tb-btn{padding:0 9px}
+  #settings-menu{width:auto}
+  #focus-bar{height:auto;min-height:36px;flex-wrap:wrap;padding:6px 12px}
   #focus-bar .fb-hint{display:none}
   #toast{bottom:70px;max-width:92vw}
   .modal-dialog{width:100vw;height:100vh;height:100dvh;border-radius:0}
@@ -1007,26 +1008,98 @@ body.dark .badge-proposed {
 <div id="topbar">
   <h1>__TITLE__</h1>
   <span class="sep"></span>
-  <select id="view-sel" title="Load a saved view"><option value="">Views...</option></select>
-  <button id="view-save" class="tb-btn" title="Save the current view (checks, bans, positions, expansion settings) under a name">💾 Save</button>
-  <button id="view-del" class="tb-btn" title="Delete the selected view">🗑</button>
-  <button id="view-share" class="tb-btn" title="Copy a share link with the current view embedded (opening it reproduces this view)">🔗</button>
   <span id="info-bar"></span>
-  <label id="ae-label" title="ON: automatically shows tables related to every checked root. OFF: stops expanding further — tables it already showed stay on screen (dashed KEPT) until you promote or remove them individually.">
-    <input type="checkbox" id="auto-expand"> Auto-expand
-  </label>
-  <div id="depth-ctrl">
-    <span>Depth:</span>
-    <button class="dep-btn active" data-d="1">1</button>
-    <button class="dep-btn" data-d="2">2</button>
-    <button class="dep-btn" data-d="3">3</button>
-    <button class="dep-btn" data-d="0">∞</button>
+  <div class="tb-group" id="views-group">
+    <button class="tb-btn" id="btn-views" title="Save the current view, or go back to a saved one" aria-haspopup="true">Views ▾</button>
+    <div id="views-menu" class="tb-popup">
+      <select id="view-sel" title="Load a saved view"><option value="">Views...</option></select>
+      <button id="view-save" class="diag-btn" title="Save the current view (checks, bans, positions, expansion settings) under a name">💾 Save this view</button>
+      <button id="view-del" class="diag-btn" title="Delete the selected view">🗑 Delete the selected view</button>
+    </div>
   </div>
-  <div id="dir-ctrl" title="Also used by each table's ⊕ button, regardless of Auto-expand">
-    <span>Direction:</span>
-    <button class="dep-btn dir-btn active" data-dir="both" title="Follow relations in both directions">Both</button>
-    <button class="dep-btn dir-btn" data-dir="out" title="Follow what this table depends on (parents it references via FK)">Deps</button>
-    <button class="dep-btn dir-btn" data-dir="in" title="Follow what depends on this table (children referencing it via FK)">Dependents</button>
+  <button id="view-share" class="tb-btn" title="Copy a share link with the current view embedded (opening it reproduces this view)">🔗 Share</button>
+  <div class="tb-group" id="export-group">
+    <button class="tb-btn primary" id="btn-export-toggle" title="Export the diagram" aria-haspopup="true">⬇ Export</button>
+    <span id="config-dirty-badge" class="config-dirty-badge hidden" title="Unexported proposed changes exist (auto-saved locally). Click to export Config JSON or Updated HTML.">⚠️ Unexported changes</span>
+    <div id="export-menu" class="tb-popup">
+      <div class="tb-popup-caption">Image options</div>
+      <label class="tb-popup-check"><input type="checkbox" id="export-opt-labels" checked> Join-table labels (⇢)</label>
+      <label class="tb-popup-check"><input type="checkbox" id="export-opt-roots"> ✓ root badges</label>
+      <div class="tb-export-row" style="grid-template-columns:60px 1fr" title="Independent of the live view's own Both/Physical/Logical toggle in the toolbar">
+        <span class="tb-export-fmt">Names</span>
+        <div id="export-namemode-group" class="seg-group">
+          <button class="diag-btn" data-xnm="0">Both</button>
+          <button class="diag-btn" data-xnm="1">Phys.</button>
+          <button class="diag-btn" data-xnm="2">Log.</button>
+        </div>
+      </div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Diagram</div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">PNG</span>
+        <button class="diag-btn" id="btn-export" title="Falls back to a file download if the browser can't write images to the clipboard">Copy</button>
+        <button class="diag-btn" id="btn-export-download">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">SVG</span>
+        <button class="diag-btn" id="btn-export-svg-copy">Copy</button>
+        <button class="diag-btn" id="btn-export-svg">Download</button>
+      </div>
+      <div class="schema-out">
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Schema markup</div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">Mermaid</span>
+        <button class="diag-btn" id="btn-export-mmd" title="Covers displayed tables; paste into READMEs/PRs">Copy</button>
+        <button class="diag-btn" id="btn-export-mmd-download">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">PlantUML</span>
+        <button class="diag-btn" id="btn-export-puml" title="Covers displayed tables; paste into PlantUML renderers">Copy</button>
+        <button class="diag-btn" id="btn-export-puml-download">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">DBML</span>
+        <button class="diag-btn" id="btn-export-dbml" title="Covers displayed tables; paste into dbdiagram.io">Copy</button>
+        <button class="diag-btn" id="btn-export-dbml-download">Download</button>
+      </div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Save proposed changes</div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt" style="font-size:11px">Config JSON</span>
+        <button class="diag-btn" id="btn-export-config-copy" title="Copy current schema config (with notes and groups) as JSON">Copy</button>
+        <button class="diag-btn" id="btn-export-config-download" title="Download current schema config as JSON file">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt" style="font-size:11px">Updated HTML</span>
+        <button class="diag-btn" id="btn-export-html-copy" title="Copy updated self-contained HTML source code to clipboard">Copy</button>
+        <button class="diag-btn" id="btn-export-html-download" title="Download updated self-contained HTML file with all changes embedded">Download</button>
+      </div>
+      </div>
+    </div>
+  </div>
+  <div class="tb-group" id="help-group">
+    <button class="tb-btn" id="btn-help" title="Shortcuts &amp; help" aria-haspopup="true">?</button>
+    <div id="help-menu" class="tb-popup">
+      <div class="tb-popup-caption">Mouse</div>
+      <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag bg / Ctrl+wheel</span></div>
+      <div class="help-row"><span>Focus a table (again to exit)</span><span class="help-k">double-click</span></div>
+      <div class="help-row"><span>Move (hold Alt: no snap)</span><span class="help-k">drag table</span></div>
+      <div class="help-row"><span>Multi-select</span><span class="help-k">Shift+click / Shift+drag</span></div>
+      <div class="help-row"><span>Move a whole group</span><span class="help-k">drag its title</span></div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Touch</div>
+      <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag / pinch</span></div>
+      <div class="help-row"><span>Details / focus a table</span><span class="help-k">tap / double-tap</span></div>
+      <div class="help-row"><span>Move</span><span class="help-k">tap, then drag table</span></div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Keyboard</div>
+      <div class="help-row"><span>Close menu / clear search / exit focus / deselect</span><span class="help-k">Esc</span></div>
+      <div class="help-row"><span>Undo / redo layout</span><span class="help-k">Ctrl/Cmd+Z / +Shift+Z</span></div>
+      <div class="help-row"><span>Next / prev search hit</span><span class="help-k">Enter / Shift+Enter</span></div>
+      <div class="tb-popup-sep"></div>
+      <a class="help-link" href="https://orapli.github.io/erdscope/manual.html" target="_blank" rel="noopener">Full manual ↗</a>
+    </div>
   </div>
 </div>
 
@@ -1063,6 +1136,7 @@ body.dark .badge-proposed {
     </div>
     <div id="focus-bar">
       <span id="focus-bar-label"></span>
+      <span id="reach-focus"></span>
       <span class="fb-hint">Checkboxes control the overview only (they do not affect this view)</span>
       <span class="fb-sep"></span>
       <button id="focus-bar-apply" title="Re-check exactly the tables shown here so the overview matches this view">Apply to checks</button>
@@ -1091,7 +1165,7 @@ body.dark .badge-proposed {
           shift-drag on empty canvas = rubber-band select<br>
           2+ selected: align/distribute buttons appear in the right pane<br>
           List: click = locate in diagram, double-click = focus<br>
-          Toolbar "Highlight" box: marks matches everywhere (doesn't filter), survives exports.<br>
+          🔍 (bottom left): marks matches everywhere (doesn't filter), survives exports<br>
           Enter = next match, Shift+Enter = previous match<br>
           Esc: exit focus</div>
         <div id="legend-notes" style="display:none"></div>
@@ -1109,132 +1183,71 @@ body.dark .badge-proposed {
         <button class="srch-tgl" id="ws-regex" title="Use regular expression" aria-pressed="false">.*</button>
         <button id="word-search-clear" title="Clear highlight" aria-label="Clear highlight">✕</button>
       </div>
-      <div class="tb-group">
-        <select class="diag-btn" id="max-rows" title="Max column rows per table (scroll with the wheel for the rest)">
-          <option value="5">5 rows</option>
-          <option value="10">10 rows</option>
-          <option value="15">15 rows</option>
-          <option value="20">20 rows</option>
-          <option value="30">30 rows</option>
-          <option value="9999">All rows</option>
-        </select>
-        <div id="colmode-group" title="Column display (all tables)">
-          <button class="diag-btn" data-cm="0">All</button>
-          <button class="diag-btn" data-cm="1">PK/FK</button>
-          <button class="diag-btn" data-cm="2">Name</button>
-        </div>
-        <div id="namemode-group" title="Table name display (physical vs. logical/comment name)">
-          <button class="diag-btn" data-nm="0">Both</button>
-          <button class="diag-btn" data-nm="1">Physical</button>
-          <button class="diag-btn" data-nm="2">Logical</button>
-        </div>
-        <button class="diag-btn" id="btn-labels" title="Show/hide join-table labels (⇢) in this view — exports have their own toggle in the Export menu">Labels</button>
-        <button class="diag-btn" id="btn-groups" title="Show/hide group frames around related tables">Groups</button>
-      </div>
-      <div class="tb-sep"></div>
-      <div class="tb-group">
-        <button class="diag-btn" id="btn-undo" title="Undo layout change (Ctrl/Cmd+Z)" disabled>↶</button>
-        <button class="diag-btn" id="btn-redo" title="Redo layout change (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
-        <button class="diag-btn" id="btn-reset" title="Re-layout now (repack to fill the screen)">↺</button>
-        <div id="layout-orient-group" title="Layout orientation for the overview (Auto / Vertical / Horizontal). Independent of Direction (Both/Deps/Dependents). Overview Auto-tidy and ↺ only — not Focus mode.">
-          <span class="lo-label">Layout</span>
-          <button type="button" class="diag-btn lo-btn" data-lo="auto" title="Auto: pick Vertical or Horizontal for the current viewport on overview full layouts (near-ties keep Vertical)">Auto</button>
-          <button type="button" class="diag-btn lo-btn active" data-lo="vertical" title="Vertical: top/bottom depth rows (compatibility default)">↕ Vertical</button>
-          <button type="button" class="diag-btn lo-btn" data-lo="horizontal" title="Horizontal: hub-centered left/right branches (overview full layouts only)">↔ Horizontal</button>
-        </div>
-        <button class="diag-btn" id="btn-autolayout" title="Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change">Auto-tidy</button>
-      </div>
-      <div class="tb-sep"></div>
-      <div class="tb-group" id="zoom-group">
-        <button class="diag-btn" id="btn-zoom-in" title="Zoom in">+</button>
-        <button class="diag-btn" id="btn-zoom-out" title="Zoom out">−</button>
-        <button class="diag-btn" id="btn-zoom-100" title="Zoom to 100% (text at natural size)">1:1</button>
-        <button class="diag-btn" id="btn-fit" title="Fit all">⊡</button>
-      </div>
-      <div class="tb-sep"></div>
-      <div class="tb-group" id="export-group">
-        <button class="diag-btn" id="btn-export-toggle" title="Export the diagram" aria-haspopup="true">⬇ Export</button>
-        <span id="config-dirty-badge" class="config-dirty-badge hidden" title="Unexported proposed changes exist (auto-saved locally). Click to export Config JSON or Updated HTML.">⚠️ Unexported changes</span>
-        <div id="export-menu" class="tb-popup">
-          <div class="tb-popup-caption">Image options</div>
-          <label class="tb-popup-check"><input type="checkbox" id="export-opt-labels" checked> Join-table labels (⇢)</label>
-          <label class="tb-popup-check"><input type="checkbox" id="export-opt-roots"> ✓ root badges</label>
-          <div class="tb-export-row" style="grid-template-columns:60px 1fr" title="Independent of the live view's own Both/Physical/Logical toggle in the toolbar">
-            <span class="tb-export-fmt">Names</span>
-            <div id="export-namemode-group" class="seg-group">
-              <button class="diag-btn" data-xnm="0">Both</button>
-              <button class="diag-btn" data-xnm="1">Phys.</button>
-              <button class="diag-btn" data-xnm="2">Log.</button>
-            </div>
-          </div>
+      <button class="diag-btn" id="btn-highlight" title="Highlight matching tables/columns in the diagram (does not filter)">🔍</button>
+      <button class="diag-btn" id="btn-undo" title="Undo layout change (Ctrl/Cmd+Z)" disabled>↶</button>
+      <button class="diag-btn" id="btn-redo" title="Redo layout change (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
+      <button class="diag-btn" id="btn-zoom-out" title="Zoom out">−</button>
+      <button class="diag-btn" id="btn-zoom-in" title="Zoom in">+</button>
+      <button class="diag-btn" id="btn-fit" title="Fit all">⊡</button>
+      <div class="tb-group" id="settings-group">
+        <button class="diag-btn" id="btn-settings" title="What tables show, how they are arranged, theme and language" aria-haspopup="true">⚙ View settings</button>
+        <div id="settings-menu" class="tb-popup">
+          <div class="tb-popup-caption">Tables</div>
+          <div class="set-row"><span>Columns</span>
+            <div id="colmode-group" class="seg-group" title="Column display (all tables)">
+              <button class="diag-btn" data-cm="0">All</button>
+              <button class="diag-btn" data-cm="1">PK/FK</button>
+              <button class="diag-btn" data-cm="2">Name</button>
+            </div></div>
+          <div class="set-row"><span>Rows per table</span>
+            <select id="max-rows" title="Max column rows per table (scroll with the wheel for the rest)">
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="15">15</option>
+              <option value="20">20</option>
+              <option value="30">30</option>
+              <option value="9999">All</option>
+            </select></div>
+          <div class="set-row"><span>Table names</span>
+            <div id="namemode-group" class="seg-group" title="Table name display (physical vs. logical/comment name)">
+              <button class="diag-btn" data-nm="0">Both</button>
+              <button class="diag-btn" data-nm="1">Physical</button>
+              <button class="diag-btn" data-nm="2">Logical</button>
+            </div></div>
+          <div class="set-row"><span>Also show</span><div class="set-btns">
+            <button class="diag-btn" id="btn-labels" title="Show/hide join-table labels (⇢) in this view — exports have their own toggle in the Export menu">Labels</button>
+            <button class="diag-btn" id="btn-groups" title="Show/hide group frames around related tables">Groups</button></div></div>
           <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Diagram</div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">PNG</span>
-            <button class="diag-btn" id="btn-export" title="Falls back to a file download if the browser can't write images to the clipboard">Copy</button>
-            <button class="diag-btn" id="btn-export-download">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">SVG</span>
-            <button class="diag-btn" id="btn-export-svg-copy">Copy</button>
-            <button class="diag-btn" id="btn-export-svg">Download</button>
-          </div>
-          <div class="schema-out">
+          <div class="tb-popup-caption">Arrangement</div>
+          <div class="set-row"><span>Layout</span>
+            <div id="layout-orient-group" class="seg-group">
+              <button type="button" class="diag-btn lo-btn" data-lo="auto">Auto</button>
+              <button type="button" class="diag-btn lo-btn active" data-lo="vertical">↕ Vertical</button>
+              <button type="button" class="diag-btn lo-btn" data-lo="horizontal">↔ Horizontal</button>
+            </div></div>
+          <div class="set-row"><span></span><div class="set-btns">
+            <button class="diag-btn" id="btn-reset" title="Re-layout now (repack to fill the screen)">↺ Rearrange</button>
+            <button class="diag-btn" id="btn-autolayout" title="Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change">Auto-tidy</button>
+            <button class="diag-btn" id="btn-zoom-100" title="Zoom to 100% (text at natural size)">1:1</button></div></div>
           <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Schema markup</div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">Mermaid</span>
-            <button class="diag-btn" id="btn-export-mmd" title="Covers displayed tables; paste into READMEs/PRs">Copy</button>
-            <button class="diag-btn" id="btn-export-mmd-download">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">PlantUML</span>
-            <button class="diag-btn" id="btn-export-puml" title="Covers displayed tables; paste into PlantUML renderers">Copy</button>
-            <button class="diag-btn" id="btn-export-puml-download">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">DBML</span>
-            <button class="diag-btn" id="btn-export-dbml" title="Covers displayed tables; paste into dbdiagram.io">Copy</button>
-            <button class="diag-btn" id="btn-export-dbml-download">Download</button>
-          </div>
+          <div class="tb-popup-caption">Related tables</div>
+          <label class="set-row" id="ae-label" title="ON: automatically shows tables related to every checked root. OFF: stops expanding further — tables it already showed stay on screen (dashed KEPT) until you promote or remove them individually."><span>Auto-expand</span>
+            <input type="checkbox" id="auto-expand"></label>
+          <div id="reach-settings"><div id="reach-ctrl">
+            <div id="depth-ctrl" class="set-row"><span>Depth</span><div class="seg-group">
+              <button class="diag-btn dep-btn active" data-d="1">1</button>
+              <button class="diag-btn dep-btn" data-d="2">2</button>
+              <button class="diag-btn dep-btn" data-d="3">3</button>
+              <button class="diag-btn dep-btn" data-d="0">∞</button></div></div>
+            <div id="dir-ctrl" class="set-row" title="Also used by each table's ⊕ button, regardless of Auto-expand"><span>Direction</span><div class="seg-group">
+              <button class="diag-btn dep-btn dir-btn active" data-dir="both" title="Follow relations in both directions">Both</button>
+              <button class="diag-btn dep-btn dir-btn" data-dir="out" title="Follow what this table depends on (parents it references via FK)">Deps</button>
+              <button class="diag-btn dep-btn dir-btn" data-dir="in" title="Follow what depends on this table (children referencing it via FK)">Dependents</button></div></div>
+          </div></div>
           <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Save proposed changes</div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt" style="font-size:11px">Config JSON</span>
-            <button class="diag-btn" id="btn-export-config-copy" title="Copy current schema config (with notes and groups) as JSON">Copy</button>
-            <button class="diag-btn" id="btn-export-config-download" title="Download current schema config as JSON file">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt" style="font-size:11px">Updated HTML</span>
-            <button class="diag-btn" id="btn-export-html-copy" title="Copy updated self-contained HTML source code to clipboard">Copy</button>
-            <button class="diag-btn" id="btn-export-html-download" title="Download updated self-contained HTML file with all changes embedded">Download</button>
-          </div>
-          </div>
-        </div>
-      </div>
-      <div class="tb-sep"></div>
-      <button class="diag-btn" id="btn-dark" title="Toggle dark mode (exports always use the light palette)">🌙</button>
-      <div class="tb-group" id="help-group">
-        <button class="diag-btn" id="btn-help" title="Shortcuts &amp; help" aria-haspopup="true">?</button>
-        <div id="help-menu" class="tb-popup">
-          <div class="tb-popup-caption">Mouse</div>
-          <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag bg / Ctrl+wheel</span></div>
-          <div class="help-row"><span>Focus a table (again to exit)</span><span class="help-k">double-click</span></div>
-          <div class="help-row"><span>Move (hold Alt: no snap)</span><span class="help-k">drag table</span></div>
-          <div class="help-row"><span>Multi-select</span><span class="help-k">Shift+click / Shift+drag</span></div>
-          <div class="help-row"><span>Move a whole group</span><span class="help-k">drag its title</span></div>
-          <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Touch</div>
-          <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag / pinch</span></div>
-          <div class="help-row"><span>Details / focus a table</span><span class="help-k">tap / double-tap</span></div>
-          <div class="help-row"><span>Move</span><span class="help-k">tap, then drag table</span></div>
-          <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Keyboard</div>
-          <div class="help-row"><span>Close menu / clear search / exit focus / deselect</span><span class="help-k">Esc</span></div>
-          <div class="help-row"><span>Undo / redo layout</span><span class="help-k">Ctrl/Cmd+Z / +Shift+Z</span></div>
-          <div class="help-row"><span>Next / prev search hit</span><span class="help-k">Enter / Shift+Enter</span></div>
-          <div class="tb-popup-sep"></div>
-          <a class="help-link" href="https://orapli.github.io/erdscope/manual.html" target="_blank" rel="noopener">Full manual ↗</a>
+          <div class="tb-popup-caption">Page</div>
+          <div class="set-row"><span>Dark mode</span><button class="diag-btn" id="btn-dark" title="Toggle dark mode (exports always use the light palette)" aria-label="Dark mode">🌙</button></div>
+          <div class="set-row"><span>Language</span><select id="lang-sel" aria-label="Language"></select></div>
         </div>
       </div>
     </div>
@@ -6228,12 +6241,12 @@ svg.addEventListener('click', e=>{
 // highlight-clear; the ✕ button is there for that.
 window.addEventListener('keydown', e=>{
   if(e.key!=='Escape') return;
-  if(document.getElementById('export-menu').classList.contains('open')){ closeExportMenu(); return; }
-  if(document.getElementById('help-menu').classList.contains('open')){ closeHelpMenu(); return; }
+  if(closeMenus()) return;
   const sb=document.getElementById('search');
   if(document.activeElement===sb && sb.value){ sb.value=''; renderTableList(); return; }
   const wb=document.getElementById('word-search');
   if(document.activeElement===wb && wb.value){ wb.value=''; wordQuery=''; updateWordHighlight(); return; }
+  if(document.activeElement===wb){ showHighlight(false); return; }
   if(focusedTable){ clearFocus(); return; }
   if(selectedTables.size) selectOnly(null);
 });
@@ -6310,22 +6323,29 @@ document.querySelectorAll('.lo-btn').forEach(btn=>{
 // PNG/SVG/Mermaid used to be three separate always-visible buttons; now
 // tucked behind one "Export" toggle since they're each used ~once per
 // session, unlike the always-visible zoom/layout controls
-function closeExportMenu(){ document.getElementById('export-menu').classList.remove('open'); }
-document.getElementById('btn-export-toggle').addEventListener('click', e=>{
-  e.stopPropagation();
-  document.getElementById('export-menu').classList.toggle('open');
+const MENUS=[['btn-views','views-menu'],['btn-export-toggle','export-menu'],['btn-help','help-menu'],['btn-settings','settings-menu']];
+function setMenu([btn,id], open){
+  document.getElementById(id).classList.toggle('open', open);
+  document.getElementById(btn).setAttribute('aria-expanded', open);
+}
+const menuOpen=id=>document.getElementById(id).classList.contains('open');
+function closeMenus(){
+  const open=MENUS.filter(([,id])=>menuOpen(id));
+  open.forEach(m=>setMenu(m,false));
+  return open.length>0;
+}
+MENUS.forEach(menu=>{
+  setMenu(menu,false);
+  document.getElementById(menu[0]).addEventListener('click',()=>{
+    const open=!menuOpen(menu[1]);
+    closeMenus();
+    setMenu(menu,open);
+  });
 });
-document.addEventListener('click', e=>{
-  if(!document.getElementById('export-group').contains(e.target)) closeExportMenu();
-});
-function closeHelpMenu(){ document.getElementById('help-menu').classList.remove('open'); }
-document.getElementById('btn-help').addEventListener('click', e=>{
-  e.stopPropagation();
-  document.getElementById('help-menu').classList.toggle('open');
-});
-document.addEventListener('click', e=>{
-  if(!document.getElementById('help-group').contains(e.target)) closeHelpMenu();
-});
+// a press anywhere else closes the menu; on the way down, because the diagram keeps its clicks to itself
+['mousedown','touchstart'].forEach(type=>document.addEventListener(type, e=>{
+  if(!MENUS.some(([,id])=>document.getElementById(id).parentNode.contains(e.target))) closeMenus();
+}, {capture:true, passive:true}));
 document.getElementById('export-opt-labels').addEventListener('change', e=>{
   exportOptLabels=e.target.checked; saveState();
 });
@@ -6343,16 +6363,16 @@ document.querySelectorAll('#export-namemode-group .diag-btn').forEach(btn=>{
     saveState(); updateExportNameModeUI();
   });
 });
-document.getElementById('btn-export').addEventListener('click', ()=>{ exportToPNG(); closeExportMenu(); });
-document.getElementById('btn-export-download').addEventListener('click', ()=>{ downloadPNGFile(); closeExportMenu(); });
-document.getElementById('btn-export-svg-copy').addEventListener('click', ()=>{ copySVGToClipboard(); closeExportMenu(); });
-document.getElementById('btn-export-svg').addEventListener('click', ()=>{ exportToSVG(); closeExportMenu(); });
-document.getElementById('btn-export-mmd').addEventListener('click', ()=>{ exportToMermaid(); closeExportMenu(); });
-document.getElementById('btn-export-mmd-download').addEventListener('click', ()=>{ downloadMermaidFile(); closeExportMenu(); });
-document.getElementById('btn-export-puml').addEventListener('click', ()=>{ exportToPlantUML(); closeExportMenu(); });
-document.getElementById('btn-export-puml-download').addEventListener('click', ()=>{ downloadPlantUMLFile(); closeExportMenu(); });
-document.getElementById('btn-export-dbml').addEventListener('click', ()=>{ exportToDBML(); closeExportMenu(); });
-document.getElementById('btn-export-dbml-download').addEventListener('click', ()=>{ downloadDBMLFile(); closeExportMenu(); });
+document.getElementById('btn-export').addEventListener('click', ()=>{ exportToPNG(); closeMenus(); });
+document.getElementById('btn-export-download').addEventListener('click', ()=>{ downloadPNGFile(); closeMenus(); });
+document.getElementById('btn-export-svg-copy').addEventListener('click', ()=>{ copySVGToClipboard(); closeMenus(); });
+document.getElementById('btn-export-svg').addEventListener('click', ()=>{ exportToSVG(); closeMenus(); });
+document.getElementById('btn-export-mmd').addEventListener('click', ()=>{ exportToMermaid(); closeMenus(); });
+document.getElementById('btn-export-mmd-download').addEventListener('click', ()=>{ downloadMermaidFile(); closeMenus(); });
+document.getElementById('btn-export-puml').addEventListener('click', ()=>{ exportToPlantUML(); closeMenus(); });
+document.getElementById('btn-export-puml-download').addEventListener('click', ()=>{ downloadPlantUMLFile(); closeMenus(); });
+document.getElementById('btn-export-dbml').addEventListener('click', ()=>{ exportToDBML(); closeMenus(); });
+document.getElementById('btn-export-dbml-download').addEventListener('click', ()=>{ downloadDBMLFile(); closeMenus(); });
 document.getElementById('btn-dark').addEventListener('click',()=>{
   const on=!document.body.classList.contains('dark');
   document.body.classList.toggle('dark', on);
@@ -6399,12 +6419,14 @@ document.getElementById('focus-bar-apply').addEventListener('click',()=>{
 
 // depth control is relevant while focused or overview auto-expand is active
 function updateDepthCtrl(){
-  document.getElementById('depth-ctrl').className=(autoExpand||focusedTable)?'visible':'';
+  document.getElementById('depth-ctrl').classList.toggle('visible', !!(autoExpand||focusedTable));
 }
 
 // dialog-like focus bar + related styling
 function updateFocusUI(){
   document.body.classList.toggle('focus-mode', !!focusedTable);
+  // while focused, depth and direction are what one changes most
+  document.getElementById(focusedTable?'reach-focus':'reach-settings').appendChild(document.getElementById('reach-ctrl'));
   if(focusedTable){
     const d=expandDepth===0?'∞':expandDepth;
     const dir=expandDir==='both'?'both':expandDir==='out'?'deps':'dependents';
@@ -6492,7 +6514,6 @@ document.getElementById('auto-expand').addEventListener('change', e=>{
     }
   }
   autoExpand=turningOn;
-  document.getElementById('ae-label').className=autoExpand?'ae-on':'';
   updateDepthCtrl();
   saveState();
   if(focusedTable) return; // the focus view is not driven by this toggle
@@ -6720,7 +6741,6 @@ function applyView(v){
 // reflect state variables into the topbar / toolbar controls
 function syncControlsUI(){
   document.getElementById('auto-expand').checked=autoExpand;
-  document.getElementById('ae-label').className=autoExpand?'ae-on':'';
   document.querySelectorAll('.dep-btn:not(.dir-btn)').forEach(b=>b.classList.toggle('active',parseInt(b.dataset.d,10)===expandDepth));
   document.querySelectorAll('.dir-btn').forEach(b=>b.classList.toggle('active',b.dataset.dir===expandDir));
   updateLayoutOrientationUI();
@@ -6843,6 +6863,15 @@ document.getElementById('search').addEventListener('keydown', e=>{
 
 // ── Toolbar word-search (highlight, does not filter) ────────────────────────
 let wordSearchDebounce=null;
+// the box stays open while it holds a search, so it is always visible why tables are dimmed
+function showHighlight(on){
+  document.body.classList.toggle('highlighting', on || !!wordQuery);
+  if(on) document.getElementById('word-search').focus();
+}
+document.getElementById('btn-highlight').addEventListener('click', ()=>showHighlight(true));
+document.getElementById('word-search').addEventListener('blur', e=>{
+  if(!document.getElementById('word-search-box').contains(e.relatedTarget)) showHighlight(false);
+});
 document.getElementById('word-search').addEventListener('input', e=>{
   clearTimeout(wordSearchDebounce);
   const val=e.target.value;
@@ -8611,7 +8640,6 @@ loadState();
 initDiffBar();
 if(DIFF) applyDiffScope('near'); // an earlier report's saved checks must not hide new changes
 document.getElementById('auto-expand').checked=autoExpand;
-document.getElementById('ae-label').className=autoExpand?'ae-on':'';
 updateDepthCtrl();
 updateFocusUI();
 updateLayoutOrientationUI();
@@ -8637,7 +8665,7 @@ applyTheme();
   const sel=document.getElementById('max-rows');
   if(![...sel.options].some(o=>parseInt(o.value,10)===maxRows)){
     const o=document.createElement('option');
-    o.value=String(maxRows); o.textContent=`${maxRows} rows`;
+    o.value=String(maxRows); o.textContent=String(maxRows);
     sel.insertBefore(o, sel.options[0]);
   }
   sel.value=String(maxRows);

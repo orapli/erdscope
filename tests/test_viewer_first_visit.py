@@ -1,6 +1,9 @@
 """Browser tests for what someone sees when they first open a generated diagram:
-the legend, the theme, the schema overview, and the phone layout with touch."""
+the legend, the theme, the toolbar, the schema overview, and the phone layout
+with touch."""
 import unittest
+
+from tests import viewer_ui
 
 try:
     from tests.test_e2e import HAVE_PLAYWRIGHT, _build_html
@@ -71,9 +74,44 @@ class DesktopFirstVisit(_Browser):
         self.assertTrue(self.js(dark))
         self.page.emulate_media(color_scheme='light')
         self.page.wait_for_function('!' + dark)
-        self.page.click('#btn-dark')
+        viewer_ui.click(self.page, '#btn-dark')
         self.load()
         self.assertTrue(self.js(dark), 'the choice made on the page wins')
+
+    def test_toolbar_keeps_rare_controls_in_menus(self):
+        self.open()
+        shown = "[...document.querySelectorAll('#topbar *, #diagram-toolbar *, #left-controls *')]" \
+                ".filter(e => e.matches('button,select,input') && e.offsetParent).length"
+        self.assertEqual(self.js(shown), 14)
+        self.page.click('#btn-settings')
+        self.assertTrue(self.page.is_visible('#colmode-group'))
+        self.page.click('#btn-export-toggle')
+        self.assertFalse(self.page.is_visible('#settings-menu'), 'one menu at a time')
+        self.page.keyboard.press('Escape')
+        self.assertFalse(self.page.is_visible('#export-menu'))
+        self.page.click('#btn-settings')
+        self.page.mouse.click(600, 90)
+        self.assertFalse(self.page.is_visible('#settings-menu'), 'a press on the diagram closes it')
+
+    def test_highlight_box_stays_open_only_while_it_holds_a_search(self):
+        self.open()
+        self.page.click('#btn-highlight')
+        self.page.keyboard.type('users')
+        self.page.wait_for_function('wordQuery')
+        self.page.mouse.click(600, 90)
+        self.assertTrue(self.page.is_visible('#word-search'))
+        self.page.click('#word-search-clear')
+        self.page.keyboard.press('Escape')
+        self.assertFalse(self.page.is_visible('#word-search'))
+        self.assertTrue(self.page.is_visible('#btn-highlight'))
+
+    def test_reach_controls_move_to_the_focus_bar(self):
+        self.open()
+        self.js("focusTable('users')")
+        self.assertTrue(self.page.is_visible('#focus-bar [data-d="2"]'))
+        self.js("clearFocus()")
+        self.page.click('#btn-settings')
+        self.assertTrue(self.page.is_visible('#settings-menu [data-dir="out"]'))
 
     def test_overview_counts_and_jumps_to_a_table(self):
         self.open()

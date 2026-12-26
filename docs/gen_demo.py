@@ -215,6 +215,8 @@ HEAD = f"""<title>{PAGE_TITLE}</title>
 #demo-cta{{padding:4px 10px;border-radius:5px;background:#3b82f6;color:#fff;font-size:12px;
   font-weight:600;text-decoration:none;white-space:nowrap}}
 #demo-cta:hover{{background:#2563eb}}
+@media (max-width:760px){{#demo-cta{{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;padding:9px 16px;
+  border-radius:20px;font-size:14px;z-index:5;box-shadow:0 2px 10px rgba(15,23,42,.3)}}}}
 </style>"""
 CTA = ('<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="try.html">Try it with your SQL</a>')
 out = ROOT / 'docs' / 'index.html'
