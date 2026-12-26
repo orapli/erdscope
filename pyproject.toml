@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "erdscope"
-version = "0.15.0"
+version = "0.16.0"
 description = "Your SQL, database, or code as one interactive ER diagram file. Reads MySQL, PostgreSQL, SQLite, .sql files, Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, and Laravel; no required dependencies."
 readme = "README.md"
 license = "MIT"

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
 ### Added
 
 - **GitHub Action: schema changes of a pull request as a diagram.**
@@ -61,7 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Viewer: schema overview.** With no table selected, the right pane shows the
   schema's size, its most connected tables, `--lint` findings and global notes,
   with a small link to erdscope at the end.
-
 - **Downloads that need no Python.** Each release gets archives for Windows, macOS
   (Apple silicon and Intel) and Linux (x64 and ARM) with Python, the MySQL and
   PostgreSQL drivers and YAML support inside, plus their checksums.
@@ -80,7 +81,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Viewer: dark mode follows the system setting** until 🌙 is used.
 - **Viewer:** "Exit focus" is shown only in focus mode, active toolbar buttons are
   less heavy, and the dimmed text in the top bar is readable.
-
 - **Large schemas open faster.** The lines of the first draw no longer check every
   table: about 11 to 4 seconds with 3,000 tables, 2.4 to 1.6 with 1,000. The
   diagram looks exactly the same.
