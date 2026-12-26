@@ -943,7 +943,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>--diff SNAPSHOT.json</code></td><td>出力を生成する代わりに、保存済みの <code>--emit-json</code> スナップショットと比較します — <a href="#diff">エクスポート</a>参照。CLI 専用（config キーなし）。<code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> とは併用不可</td></tr>
 <tr><td><code>--diff-provenance</code></td><td><code>--diff</code> で、association の provenance/sources も比較する（デフォルトでは無視）</td></tr>
 <tr><td><code>--diff-exit-zero</code></td><td><code>--diff</code> で、差分があっても終了コード 0 にする</td></tr>
-<tr><td><code>--diff-format text|json</code></td><td><code>--diff</code> の出力形式を人間可読テキスト（デフォルト）または決定論的な JSON にする</td></tr>
+<tr><td><code>--diff-format text|json|markdown</code></td><td><code>--diff</code> の出力形式を人間可読テキスト（デフォルト）、決定論的な JSON、Mermaid の図つき Markdown のいずれかにする</td></tr>
 <tr><td><code>--diff-html FILE.html</code></td><td><code>--diff</code> で、差分をインタラクティブな図としても書き出す — <a href="#diff-html">差分の図</a>参照</td></tr>
 <tr><td><code>--lint</code></td><td>スキーマを点検し、結果を表示する — <a href="#lint">スキーマの点検</a>参照</td></tr>
 <tr><td><code>--lint-fail</code></td><td><code>--lint</code> で、警告が1件以上あれば終了コード 1 にする</td></tr>
@@ -1490,7 +1490,8 @@ retarget（またはそのフラグ下での provenance のみの変更）は「
 する場合、2つは自明に同一であるとみなされ、完全な比較はスキップされます。<code>--diff-format text</code>
 （デフォルト）はサマリー件数と <code>+added</code>/<code>-removed</code>/<code>~changed</code>
 の行を出力し、<code>--diff-format json</code> は同じ構造をスクリプト用に決定論的な JSON として
-出力します。<code>--emit-config</code> と同様に、空文字列のカラム default とデフォルト値なしを
+出力します。<code>--diff-format markdown</code> は変更点の Mermaid 図と一覧を出力し、
+<a href="recipes.ja.html#pr-diagram">プルリクエストのコメント</a>に使えます。<code>--emit-config</code> と同様に、空文字列のカラム default とデフォルト値なしを
 区別できるプロバイダは存在しないため、<code>--diff</code> もその変更だけは検出できません —
 これは既知の level1 の限界であり、特別扱いする価値のあるものではありません。</p>
 

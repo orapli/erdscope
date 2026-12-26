@@ -958,7 +958,7 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <tr><td><code>--diff SNAPSHOT.json</code></td><td>Compare this run against a saved <code>--emit-json</code> snapshot instead of generating any output — see <a href="#diff">Exports</a>. CLI-only (no config key). Not combinable with <code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code></td></tr>
 <tr><td><code>--diff-provenance</code></td><td>With <code>--diff</code>, also compare association provenance/sources (ignored by default)</td></tr>
 <tr><td><code>--diff-exit-zero</code></td><td>With <code>--diff</code>, exit 0 even when a difference is found</td></tr>
-<tr><td><code>--diff-format text|json</code></td><td>With <code>--diff</code>, render as human-readable text (default) or deterministic JSON</td></tr>
+<tr><td><code>--diff-format text|json|markdown</code></td><td>With <code>--diff</code>, render as human-readable text (default), deterministic JSON, or Markdown with a Mermaid diagram</td></tr>
 <tr><td><code>--diff-html FILE.html</code></td><td>With <code>--diff</code>, also write the difference as an interactive diagram — see <a href="#diff-html">Visual diff</a></td></tr>
 <tr><td><code>--lint</code></td><td>Review the schema and print the findings — see <a href="#lint">Schema lint</a></td></tr>
 <tr><td><code>--lint-fail</code></td><td>With <code>--lint</code>, exit 1 when there is at least one warning</td></tr>
@@ -1519,7 +1519,9 @@ top-level <code>format</code>/<code>schema</code>). When the snapshot's own
 <code>fingerprint</code> matches this run's, the two are trivially identical and the full
 comparison is skipped. <code>--diff-format text</code> (default) prints a summary count plus
 <code>+added</code>/<code>-removed</code>/<code>~changed</code> lines; <code>--diff-format
-json</code> prints the same structure as deterministic JSON for scripting. As with
+json</code> prints the same structure as deterministic JSON for scripting, and
+<code>--diff-format markdown</code> a Mermaid diagram of the changes plus a list, for a <a
+href="recipes.html#pr-diagram">pull request comment</a>. As with
 <code>--emit-config</code>, no provider distinguishes an empty-string column default from no
 default at all, so <code>--diff</code> cannot detect that one specific change either — a
 known level1 limit, not something worth adding a special case for.</p>

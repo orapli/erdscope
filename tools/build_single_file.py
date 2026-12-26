@@ -53,6 +53,7 @@ MODULES = [
     'dbml.py',        # --emit-dbml (backlog #5): minimal DBML export of the schema
     'mermaid.py',     # --emit-mermaid: Mermaid erDiagram export of the schema
     'plantuml.py',    # --emit-plantuml: PlantUML entity-relationship export of the schema
+    'diff_markdown.py', # --diff-format markdown: diff as Markdown + Mermaid (PR comments)
     'cli.py',         # argparse main, serialize_for_viewer, _finish
 ]
 

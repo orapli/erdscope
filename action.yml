@@ -1,0 +1,87 @@
+name: erdscope schema diff
+description: Show the schema changes of a pull request as an ER diagram, right in a comment
+author: orapli
+branding:
+  icon: git-pull-request
+  color: green
+
+inputs:
+  args:
+    description: >
+      erdscope arguments that select the schema, e.g. `--models ./backend` or
+      `sqlite:///db/app.db --exclude 'tmp_*'`. Paths are relative to
+      working-directory. Without a source, a .erdscope.* config, a Rails db/schema.rb
+      or model code in working-directory is used.
+    default: ''
+  working-directory:
+    description: Directory to run in.
+    default: '.'
+  base-snapshot:
+    description: >
+      Path of a committed `--emit-json` snapshot. The base commit's copy is compared
+      with the schema `args` reads now. Needed when `args` is a MySQL/PostgreSQL URL.
+    default: ''
+  base:
+    description: Commit, branch or tag to compare with. Defaults to the base of the pull request.
+    default: ''
+  name:
+    description: Label that keeps the comments apart when one pull request runs the action several times.
+    default: ''
+  comment:
+    description: Post the result as a pull request comment (needs `pull-requests: write`).
+    default: 'true'
+  artifact:
+    description: Upload the interactive HTML diagram as a workflow artifact.
+    default: 'true'
+  token:
+    description: Token used for the comment.
+    default: ${{ github.token }}
+
+outputs:
+  changed:
+    description: "'true' when the schema differs from the base"
+    value: ${{ steps.compare.outputs.changed }}
+  html:
+    description: Path of the interactive HTML diagram
+    value: ${{ steps.compare.outputs.html }}
+  markdown:
+    description: Path of the Markdown report
+    value: ${{ steps.compare.outputs.markdown }}
+  artifact-url:
+    description: URL of the uploaded HTML diagram
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - id: compare
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/action/schema_pr.py" compare
+      env:
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_BASE_SNAPSHOT: ${{ inputs.base-snapshot }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_TOKEN: ${{ inputs.token }}
+
+    # archive: false keeps it a plain .html, so the link opens in the browser
+    - id: upload
+      if: steps.compare.outputs.changed == 'true' && inputs.artifact == 'true'
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.compare.outputs.html }}
+        archive: false
+        overwrite: true
+
+    - if: inputs.comment == 'true'
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/action/schema_pr.py" comment
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_CHANGED: ${{ steps.compare.outputs.changed }}
+        INPUT_MARKDOWN: ${{ steps.compare.outputs.markdown }}
+        INPUT_BASE_SHA: ${{ steps.compare.outputs.base }}
+        INPUT_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}

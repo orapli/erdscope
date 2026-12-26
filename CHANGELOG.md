@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **GitHub Action: schema changes of a pull request as a diagram.**
+  `uses: orapli/erdscope@…` compares the pull request with its base and keeps one
+  comment up to date: a diagram of the changed tables, the list of differences and
+  a link to the interactive diagram. Model code, `db/schema.rb`, SQLite files and
+  configs in the repository need no database; MySQL/PostgreSQL compare with a
+  committed snapshot (`base-snapshot`).
+- **`--diff-format markdown`.** The same report for other CI systems: Markdown
+  with a Mermaid diagram that GitHub and GitLab draw in place.
 - **Viewer: works on phones and tablets.** Drag pans, pinch zooms, a tap selects
   and a double-tap focuses; a selected table can be dragged. Up to 760px wide,
   the diagram fills the screen and the table list and details open over it.

@@ -527,6 +527,46 @@ jobs:
 The connection URL CI uses should be a read-only user (same as <a href="#r1">Recipe 1</a>).
 Always store it as a secret and keep it out of logs.</div>
 
+<h3 id="pr-diagram">A diagram in every pull request</h3>
+<p>The erdscope GitHub Action compares a pull request with its base and comments with a
+<b>diagram of what changed</b>, the list of differences and a link to the interactive diagram. Later
+pushes update the same comment; without a schema change there is no comment.</p>
+
+<pre><code>name: schema-diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+</code></pre>
+
+<p>It uses a <code>.erdscope.*</code> config, a Rails <code>db/schema.rb</code> or model code found in
+the repository, and reads the base commit the same way, so <b>no database and no baseline file</b> are
+needed. Use <code>args</code> to choose the source yourself, e.g.
+<code>args: --models ./backend --exclude 'tmp_*'</code> or <code>args: sqlite:///db/app.db</code>.</p>
+
+<p>A MySQL/PostgreSQL server only knows one state of the schema. Run your migrations in the job, commit
+the snapshot from above, and the base branch's copy of it becomes the other side:</p>
+
+<pre><code>      - uses: orapli/erdscope@main
+        with:
+          args: postgres://postgres:pg@127.0.0.1:5432/app_test   # after your migrations ran
+          base-snapshot: schema.lock.json</code></pre>
+
+<ul>
+  <li>Other inputs: <code>working-directory</code>, <code>name</code> (when one pull request runs the action
+  several times), <code>base</code>, <code>comment: 'false'</code>, <code>artifact: 'false'</code>. The output
+  <code>changed</code> is <code>true</code> or <code>false</code>.</li>
+  <li>Pull requests from forks get a read-only token, so there the diagram is only in the job summary. Keep
+  <code>on: pull_request</code>; the action refuses <code>pull_request_target</code>.</li>
+  <li>On another CI system, <code>--diff schema.lock.json --diff-format markdown</code> prints the same report.</li>
+</ul>
+
 <h3>The schema review gate</h3>
 <p><code>--lint</code> looks for tables without a primary key, foreign keys without an index, foreign
 keys whose type differs from the referenced key, and isolated tables. With <code>--lint-fail</code>

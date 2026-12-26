@@ -92,9 +92,11 @@ def main():
     p.add_argument('--diff-exit-zero', action='store_true',
                    help='With --diff, exit 0 even when a difference is found (a load/usage '
                         'error still exits 2)')
-    p.add_argument('--diff-format', choices=('text', 'json'), default='text',
+    p.add_argument('--diff-format', choices=('text', 'json', 'markdown'), default='text',
                    help='With --diff, render the difference as human-readable text '
-                        '(default) or as deterministic JSON')
+                        '(default), as deterministic JSON, or as Markdown with a Mermaid '
+                        'diagram of the changes, for a pull request comment or a CI job '
+                        'summary')
     p.add_argument('--diff-html', metavar='FILE.html', default=None,
                    help='With --diff, also write the difference as an interactive diagram: '
                         'added / removed / changed tables, columns and relations are '
@@ -615,14 +617,17 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
             else:
                 diff_result = schema_diff(left_schema, right_schema,
                                           include_provenance=getattr(args, 'diff_provenance', False))
-            rendered = (render_json(diff_result) if args.diff_format == 'json'
-                       else render_text(diff_result))
             diff_html = getattr(args, 'diff_html', None)
-            if diff_html:
-                payload = {'tables': diff_viewer_tables(
+            if diff_html or args.diff_format == 'markdown':
+                marked_tables = diff_viewer_tables(
                     serialize_for_viewer(tables), serialize_for_viewer(right_schema['tables']),
                     left_schema, right_schema, diff_result,
-                    include_provenance=getattr(args, 'diff_provenance', False))}
+                    include_provenance=getattr(args, 'diff_provenance', False))
+            rendered = (render_json(diff_result) if args.diff_format == 'json'
+                        else render_diff_markdown(diff_result, marked_tables)
+                        if args.diff_format == 'markdown' else render_text(diff_result))
+            if diff_html:
+                payload = {'tables': marked_tables}
                 if notes_data:
                     payload['notes'] = notes_data
                 if groups_data:

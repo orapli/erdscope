@@ -138,6 +138,30 @@ erdscope sqlite:///path/to/app.db \
 HTMLは自己完結型で、Excelテンプレートを使ってワークブックの書式を変更できます。
 レビュー、監査、オンボーディング、ドキュメント納品に便利です。
 
+### プルリクエストごとにスキーマの変更を図で見る
+
+```yaml
+# .github/workflows/schema-diff.yml
+name: schema-diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+```
+
+スキーマを変えるプルリクエストに、変更点の図と、操作できる図へのリンクがコメントされます。
+Rails、Prisma、Django、SQLAlchemy、Laravel、SQLite、erdscopeの設定ファイルがリポジトリにあれば、
+データベースも基準ファイルも不要です。MySQL/PostgreSQLでの使い方やオプションは
+[レシピ](https://orapli.github.io/erdscope/recipes.ja.html#pr-diagram)にあります。
+
+![プルリクエストのコメントに表示されるスキーマ変更の図](docs/img/pr-diagram.png)
+
 ## ビューアーでできること
 
 - テーブル、カラム、コメント、添付したノートを検索できます。
@@ -198,6 +222,7 @@ python3 erd.py demo
 | `--emit-config FILE.yml\|.json` | スキーマを設定ファイル形式でも書き出す。`--config`で再取込可能（`-`で標準出力、常にJSON）— ビューアの「Download Config JSON」（[ビューアガイド](https://orapli.github.io/erdscope/manual.ja.html#viewer-save-changes)）も同じ形式を書き出す |
 | `--diff SNAPSHOT.json` | 保存済みの`--emit-json`スナップショットと比較し、出力を生成する代わりに0/1/2で終了する（CIドリフトゲート） |
 | `--diff-html FILE.html` | `--diff`の差分を図としても書き出す。追加・削除・変更されたテーブル、カラム、関連に印が付く |
+| `--diff-format markdown` | `--diff`の差分をMermaidの図つきMarkdownで出力する。プルリクエストのコメントやCIのジョブサマリー向け |
 | `--lint` | スキーマを点検する — 主キーなし、外部キーのインデックス漏れや型の不一致、孤立テーブル（`--lint-fail`でCIを止められる） |
 | `--emit-digest FILE.md` | 設計メモ付きの、LLM/エージェント向けトークン効率の良いMarkdownダイジェストも書き出す（`-`で標準出力、`--digest-verbose`でnullable/default/sql_typeを追加） |
 | `--emit-dbml FILE.dbml` | スキーマの最小限のDBMLエクスポートも書き出す — テーブル/カラム/インデックス/単一カラムFKのリレーション/テーブルコメント（`-`で標準出力、notes/groups/`TableGroup`は含まない） |

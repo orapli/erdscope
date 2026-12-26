@@ -95,6 +95,30 @@ jobs:
       - name: erd.py demo smoke test
         run: python erd.py demo -o out.html --no-open
 
+  # The published action (action.yml), run the way a user's workflow would: the
+  # pull request's own checkout, no setup step. The extra table makes sure there
+  # is always a difference to draw; `comment: false` keeps it off the PR.
+  action:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sqlite3 examples/demo_shop.db 'CREATE TABLE ci_smoke (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id))'
+      - id: schema
+        uses: ./
+        with:
+          args: sqlite:///examples/demo_shop.db
+          comment: 'false'
+      - name: The new table is reported and the diagram uploaded
+        env:
+          CHANGED: ${{ steps.schema.outputs.changed }}
+          URL: ${{ steps.schema.outputs.artifact-url }}
+          MARKDOWN: ${{ steps.schema.outputs.markdown }}
+        run: |
+          test "$CHANGED" = true
+          test -n "$URL"
+          grep -F 'ci_smoke (added)' "$MARKDOWN"
+
   # Runs against real MySQL/PostgreSQL service containers, independently of
   # (and in parallel with) the `test` job above. tests/test_db_integration.py
   # skips itself cleanly (unittest.skipUnless) whenever the ERDSCOPE_IT_*_URL

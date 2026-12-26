@@ -137,6 +137,31 @@ erdscope sqlite:///path/to/app.db \
 The HTML is self-contained and the workbook can be styled with an Excel template—useful
 for reviews, audits, onboarding, and documentation deliverables.
 
+### See schema changes in every pull request
+
+```yaml
+# .github/workflows/schema-diff.yml
+name: schema-diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+```
+
+When a pull request changes the schema, a comment shows what changed as a diagram, with a
+link to the interactive version. No database and no baseline file are needed for Rails,
+Prisma, Django, SQLAlchemy, Laravel, SQLite, or an erdscope config in the repository. For
+MySQL/PostgreSQL and other options, see the
+[recipe](https://orapli.github.io/erdscope/recipes.html#pr-diagram).
+
+![Schema changes drawn in a pull request comment](docs/img/pr-diagram.png)
+
 ## What you can do in the viewer
 
 - Search tables, columns, comments, and attached notes.
@@ -197,6 +222,7 @@ explicit CLI argument wins.
 | `--emit-config FILE.yml\|.json` | Also write the schema as a config-authoring file, re-importable via `--config` (`-` for stdout, always JSON) — the viewer's own "Download Config JSON" export ([viewer guide](https://orapli.github.io/erdscope/manual.html#viewer-save-changes)) writes the same shape |
 | `--diff SNAPSHOT.json` | Compare this run against a saved `--emit-json` snapshot and exit 0/1/2 instead of generating output (CI drift gate) |
 | `--diff-html FILE.html` | With `--diff`, also write the difference as a diagram: added, removed and changed tables, columns and relations are marked |
+| `--diff-format markdown` | With `--diff`, print the difference as Markdown with a Mermaid diagram, for pull request comments and CI job summaries |
 | `--lint` | Review the schema: missing primary keys, unindexed or mistyped foreign keys, isolated tables (`--lint-fail` to gate CI) |
 | `--emit-digest FILE.md` | Also write a token-efficient Markdown digest of the schema, with design notes, for LLMs/agents (`-` for stdout; `--digest-verbose` adds nullable/default/sql_type) |
 | `--emit-dbml FILE.dbml` | Also write a minimal DBML export of the schema — tables/columns/indexes/single-column-FK relations/table comments (`-` for stdout; no notes/groups/`TableGroup`) |
