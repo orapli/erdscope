@@ -685,7 +685,7 @@ def _framework_project_name(mroot):
             p = p.parent.parent
         else:
             p = p.parent
-    if p.name == 'models' and p.parent.name == 'app':  # Rails app/models
+    if p.name.lower() == 'models' and p.parent.name == 'app':  # Rails app/models, Laravel app/Models
         p = p.parent.parent
     elif p.name == 'prisma':                           # .../<proj>/prisma
         p = p.parent

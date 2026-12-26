@@ -503,7 +503,7 @@ verified against:</p>
 <tr><td>DBML (<code>sources[].type: dbml</code>)</td><td>the syntax documented at <a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> — <code>Table</code>/column settings (<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/inline <code>ref</code>), composite PK via <code>indexes { (a, b) [pk] }</code>, standalone and block <code>Ref</code> (all four symbols), <code>Enum</code> (recognized, consumed). <code>TableGroup</code>, a standalone <code>Note</code> object, and a composite (multi-column) <code>Ref</code> are out of scope this round — see <a href="#input-sources">Typed input sources</a></td></tr>
 <tr><td>Mermaid <code>erDiagram</code> (<code>sources[].type: mermaid.er</code>)</td><td>the <a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram syntax</a> — entity blocks (<code>PK</code>/<code>FK</code>/<code>UK</code>, quoted comments) and relationship lines (all crow's-foot cardinality combinations, solid or dotted line). A single standalone <code>.mmd</code>/<code>.mermaid</code> file only — no Markdown-fence extraction yet</td></tr>
 <tr><td>SQLAlchemy (<code>sources[].type: sqlalchemy.models</code>)</td><td>declarative models in both the classic <code>declarative_base()</code> and the 2.0 <code>DeclarativeBase</code> styles — <code>Column(...)</code>/<code>mapped_column(...)</code> with explicit type objects, <code>ForeignKey</code>, <code>relationship(secondary=...)</code> many-to-many. Static AST analysis (never imports the models). 2.0 annotation-only columns and relationships are read from <code>Mapped[...]</code> — type, nullability, target class, and cardinality</td></tr>
-<tr><td>Laravel Eloquent (<code>sources[].type: laravel.models</code>)</td><td><code>hasMany</code>/<code>hasOne</code>/<code>belongsTo</code>/<code>belongsToMany</code> and <code>morphTo</code>/<code>morphMany</code>/<code>morphOne</code>/<code>morphToMany</code> over <code>*.php</code> model files (<code>vendor/</code> excluded); association-only — columns come from a live DB or another physical source</td></tr>
+<tr><td>Laravel (<code>sources[].type: laravel.models</code>, <code>laravel.migrations</code>)</td><td>Eloquent relations over <code>*.php</code> model files (<code>vendor/</code> excluded), and tables from <code>database/migrations</code>. Tried on the migrations of Monica, BookStack and koel (445 files), without comparing the result with a migrated database</td></tr>
 <tr><td>Python</td><td>3.9+ (<code>requires-python</code>); CI runs the latest CPython 3.x</td></tr>
 </table>
 </section>
@@ -711,16 +711,23 @@ an annotation naming a genuine union (<code>Mapped[int | str]</code>) or an unre
 reported as its element type.
 </p>
 <p>
-<strong><code>laravel.models</code></strong> statically parses a directory of Laravel Eloquent
-model <code>*.php</code> files (typically <code>app/Models</code>; <code>vendor/</code> is always
-excluded) — regex analysis over comment-stripped source, the same tactic as
-<code>rails.schema</code>: <strong>no PHP runtime, never executes the input</strong>.
-<code>hasMany</code>/<code>hasOne</code>/<code>belongsTo</code>/<code>belongsToMany</code> (the
-pivot table kept as <code>through</code>) and the <code>morph*</code> family (polymorphic) become
-associations. Like Rails models, this source is <strong>association-only / DB-first</strong>:
-Eloquent models declare no columns, so pair it with a live database (or another physical source)
-for the column layer. An unresolvable relation target is a <code>file:line</code> warning, never a
-silent omission.
+<strong><code>laravel.models</code></strong> reads Laravel's Eloquent models (typically <code>app/Models</code>;
+<code>vendor/</code> is always excluded) without PHP: <strong>nothing is executed</strong>.
+<code>hasMany</code>/<code>hasOne</code>/<code>belongsTo</code>/<code>belongsToMany</code> (the pivot
+table kept as <code>through</code>), <code>hasManyThrough</code>/<code>hasOneThrough</code> and the
+<code>morph*</code> family (polymorphic) become associations. Models declare no columns; those come from
+<code>laravel.migrations</code> or a database. An unresolvable relation target is a
+<code>file:line</code> warning, never a silent omission.
+</p>
+<p>
+<strong><code>laravel.migrations</code></strong> reads <code>database/migrations</code> (give that directory or
+the project root) in order and works out the resulting tables: columns, keys, indexes and foreign keys,
+with later changes, renames and drops applied. Loops, helper methods, class constants and
+<code>config()</code> files are followed, and a squashed <code>database/schema/*.sql</code> is the starting
+point. Changes made with raw SQL, and names only known at run time, are reported as warnings. MySQL's automatic
+index on a foreign key is included unless <code>.env.example</code> says <code>pgsql</code>.
+<code>--models</code> on a Laravel project adds this source by itself when neither a database nor a typed
+source is given.
 </p>
 <h3>Manual relations</h3>
 <p>
@@ -1578,7 +1585,7 @@ Use <code>--no-html</code> for the report alone.</p>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>A foreign key column whose type differs from the referenced primary key (e.g. <code>integer</code> → <code>bigint</code>)</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>A table with no relation to any other table</td></tr>
 </table>
-<p>The two foreign-key rules need a database, <code>db/schema.rb</code>, a <code>.sql</code> file or Drizzle as the source, because
+<p>The two foreign-key rules need a database, <code>db/schema.rb</code>, Laravel migrations, a <code>.sql</code> file or Drizzle as the source, because
 application code rarely states every index and exact type; the report says how many tables they
 skipped. <code>missing-primary-key</code> also skips tables known only from application code. A
 <code>schema.rb</code> does not always tell whether an implicit <code>id</code> is <code>integer</code>

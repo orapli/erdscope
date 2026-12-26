@@ -500,7 +500,7 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <tr><td>DBML（<code>sources[].type: dbml</code>）</td><td><a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> に記載の構文 — <code>Table</code>/カラム設定（<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/インライン <code>ref</code>）、<code>indexes { (a, b) [pk] }</code> による複合主キー、独立文・ブロック双方の <code>Ref</code>（4種類のシンボルすべて）、<code>Enum</code>（認識はするが素通り）。<code>TableGroup</code>・独立した <code>Note</code> オブジェクト・複合（複数カラム）<code>Ref</code> は今回のスコープ外 — <a href="#input-sources">型付き入力ソース</a>参照</td></tr>
 <tr><td>Mermaid <code>erDiagram</code>（<code>sources[].type: mermaid.er</code>）</td><td><a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram 構文</a> — エンティティブロック（<code>PK</code>/<code>FK</code>/<code>UK</code>、クォート付きコメント）とリレーション行（実線・破線を問わずcrow's-foot記法の全組み合わせ）。単体の <code>.mmd</code>/<code>.mermaid</code> ファイルのみ対応 — Markdown フェンス抽出は未対応</td></tr>
 <tr><td>SQLAlchemy（<code>sources[].type: sqlalchemy.models</code>）</td><td>従来型 <code>declarative_base()</code>・2.0 <code>DeclarativeBase</code> 両スタイルの宣言的モデル — 型オブジェクト明示の <code>Column(...)</code>/<code>mapped_column(...)</code>、<code>ForeignKey</code>、<code>relationship(secondary=...)</code> の多対多。静的 AST 解析のみ（モデルを import しない）。2.0 の型注釈のみのカラム・関連は <code>Mapped[...]</code> から読み取り（型・null 許可・対象クラス・多重度）</td></tr>
-<tr><td>Laravel Eloquent（<code>sources[].type: laravel.models</code>）</td><td><code>*.php</code> モデルファイル（<code>vendor/</code> 除外）の <code>hasMany</code>/<code>hasOne</code>/<code>belongsTo</code>/<code>belongsToMany</code> と <code>morphTo</code>/<code>morphMany</code>/<code>morphOne</code>/<code>morphToMany</code>。関連のみ — カラムはライブDBか別の物理ソースから</td></tr>
+<tr><td>Laravel（<code>sources[].type: laravel.models</code>、<code>laravel.migrations</code>）</td><td>モデル（<code>*.php</code>、<code>vendor/</code> は除外）の Eloquent の関連と、<code>database/migrations</code> のテーブル。Monica、BookStack、koel のマイグレーション（445 ファイル）で確認。実際に移行したデータベースとの照合はしていません</td></tr>
 <tr><td>Python</td><td>3.9 以上（<code>requires-python</code>）。CI は最新の CPython 3.x で実行</td></tr>
 </table>
 </section>
@@ -702,16 +702,22 @@ to-many、スカラーの <code>Mapped["User"]</code> は to-one です。静的
 （<code>Mapped[list[int]]</code> — ARRAY/JSON カラム）は要素型で報告せず空のままにします。
 </p>
 <p>
-<strong><code>laravel.models</code></strong> は Laravel Eloquent モデルの <code>*.php</code>
-ファイルが並ぶディレクトリ（通常 <code>app/Models</code>。<code>vendor/</code> は常に除外）を、
-コメント除去済みソースへの正規表現解析で読み取ります — <code>rails.schema</code> と同じ流儀で、
-<strong>PHP ランタイム不要・入力を決して実行しません</strong>。
-<code>hasMany</code>/<code>hasOne</code>/<code>belongsTo</code>/<code>belongsToMany</code>
-（ピボットテーブルは <code>through</code> として保持）と <code>morph*</code> 系（ポリモーフィック）が
-関連になります。Rails モデルと同様に<strong>関連のみ／DB-first</strong> のソースです:
-Eloquent モデルはカラムを宣言しないため、カラム層はライブDB（または別の物理ソース）と
-組み合わせてください。解決できない関連ターゲットは <code>file:line</code> 付き警告になり、
-黙って落ちることはありません。
+<strong><code>laravel.models</code></strong> は Laravel の Eloquent モデル（通常 <code>app/Models</code>。
+<code>vendor/</code> は常に除外）を PHP なしで読みます。<strong>コードは実行しません</strong>。
+<code>hasMany</code>/<code>hasOne</code>/<code>belongsTo</code>/<code>belongsToMany</code>（中間テーブルは
+<code>through</code> として保持）、<code>hasManyThrough</code>/<code>hasOneThrough</code>、<code>morph*</code>
+系（ポリモーフィック）が関連になります。モデルにはカラムが書かれていないため、カラムは
+<code>laravel.migrations</code> かデータベースから読みます。解決できない関連先は <code>ファイル:行</code> の
+警告になり、黙って消えることはありません。
+</p>
+<p>
+<strong><code>laravel.migrations</code></strong> は <code>database/migrations</code>（そのディレクトリか
+プロジェクトのルートを指定）を順番に読み、最終的なテーブルを組み立てます。カラム、キー、インデックス、外部キーに
+対応し、後からの変更、改名、削除も反映します。ループ、補助メソッド、クラス定数、<code>config()</code> の
+ファイルもたどり、まとめられた <code>database/schema/*.sql</code> があればそこから始めます。生の SQL による変更と、
+実行時にしか決まらない名前は警告になります。MySQL が外部キーに自動で作るインデックスも含めます
+（<code>.env.example</code> が <code>pgsql</code> の場合を除く）。データベースも型付きソースも指定していなければ、
+<code>--models</code> に Laravel プロジェクトを渡すだけでこのソースも読まれます。
 </p>
 <h3>手動での関連宣言</h3>
 <p>
@@ -1571,7 +1577,7 @@ PNG と SVG は通常どおり使えます。</p>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>参照先の主キーと型が違う外部キーカラム（例: <code>integer</code> → <code>bigint</code>）</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>ほかのどのテーブルとも関連がないテーブル</td></tr>
 </table>
-<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、<code>.sql</code> ファイル、Drizzle のいずれかの入力が必要です。アプリケーション
+<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、Laravel のマイグレーション、<code>.sql</code> ファイル、Drizzle のいずれかの入力が必要です。アプリケーション
 コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
 表示されます。<code>missing-primary-key</code> も、アプリケーションコードにしか現れないテーブルは対象外です。
 <code>schema.rb</code> では、省略された <code>id</code> が <code>integer</code>（SQLite や古い Rails）か

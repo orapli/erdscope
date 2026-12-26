@@ -59,7 +59,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     # Each parser is (moving toward) "parse only, no merging" and returns:
     Source         = {"kind": "db"|"framework"|"config"|"schema",
                       "provider": "mysql"|"postgres"|"rails"|"prisma"|"django"|"config"
-                                 |"rails.schema"|"sql",
+                                 |"rails.schema"|"laravel.migrations"|"sql",
                       "location"?: str}            # url (no password) / dir / config path
     Warning        = str   # human-readable; caller adds the "Warning:" prefix
     ProviderResult = {"source": Source, "tables": IR, "warnings": list[Warning]}

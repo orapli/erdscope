@@ -45,7 +45,12 @@ def _sql_type_builder(spec, table_map):
     return sql_provider(spec['path'], given=spec['given'])
 
 
+def _laravel_migrations_type_builder(spec, table_map):
+    return laravel_migrations_provider(spec['path'], table_map, given=spec['given'])
+
+
 SOURCE_TYPES = {
+    'laravel.migrations': _laravel_migrations_type_builder,
     'rails.schema': _rails_schema_type_builder,
     'dbml': _dbml_type_builder,
     'mermaid.er': _mermaid_er_type_builder,
@@ -176,19 +181,38 @@ def normalize_input_specs(models_list, config_sources, sql_file=None):
     return specs
 
 
-def run_input_specs(specs, table_map):
+def run_input_specs(specs, table_map, migrations=True):
     """Dispatch every InputSpec (in order) to its ProviderResult, printing a
     per-source progress line and forwarding every warning the provider
     returns to stderr (D4 — the first real consumer of ProviderResult
-    warnings)."""
+    warnings). An auto-detected Laravel project also gives its migrations as a
+    layer below its models, unless a database or a typed source already
+    describes the tables (`migrations`, spec types)."""
+    migrations = migrations and all(s['type'] is None for s in specs)
     results = []
     for spec in specs:
         result = (_run_typed_spec(spec, table_map) if spec['type'] is not None
                   else _run_untyped_spec(spec, table_map))
+        folder = laravel_migrations_dir(spec['path']) \
+            if migrations and result['source']['provider'] == 'laravel' else None
+        if folder:
+            schema = laravel_migrations_provider(folder, table_map)
+            print(f'Merged laravel.migrations tables from {_shown_below(spec, folder)}', file=sys.stderr)
+            results.append(schema)
+            for w in schema['warnings']:
+                print(f'Warning: {w}', file=sys.stderr)
         for w in result['warnings']:
             print(f'Warning: {w}', file=sys.stderr)
         results.append(result)
     return results
+
+
+def _shown_below(spec, folder):
+    """`folder` as the user would write it next to the path they gave."""
+    try:
+        return _join_given(spec['given'], folder.relative_to(spec['path']).as_posix())
+    except ValueError:
+        return str(folder)
 
 
 def _run_typed_spec(spec, table_map):
@@ -225,6 +249,8 @@ def _source_type_expects(type_name):
     here; a '<overlay>.models' type quotes the overlay's own `expects`."""
     if type_name == 'rails.schema':
         return 'a db/schema.rb with create_table blocks'
+    if type_name == 'laravel.migrations':
+        return 'a database/migrations directory, or a Laravel project root'
     if type_name == 'dbml':
         return 'a .dbml file with Table blocks'
     if type_name == 'sql':

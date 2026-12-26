@@ -42,7 +42,7 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                    help='Merge association semantics parsed from application code '
                         '(Rails project/app/models dir, schema.prisma, a Drizzle or TypeORM '
                         'project, a Django project, '
-                        'a SQLAlchemy models dir, or a Laravel app/Models dir). '
+                        'a SQLAlchemy models dir, or a Laravel project). '
                         'Repeatable to merge several frameworks; later ones win on ties')
     g.add_argument('--config', metavar='PATH',
                    help='Config file (JSON, or YAML if PyYAML is installed) providing '
@@ -353,7 +353,7 @@ def _run_pipeline(args):
     # comes from _PHYSICAL_RANK/_LOGICAL_RANK, not list order, so a schema
     # layer listed before a framework layer still resolves ties correctly.
     specs = normalize_input_specs(models_list, config_sources, sql_file)
-    layers += run_input_specs(specs, args.table_map)
+    layers += run_input_specs(specs, args.table_map, migrations=not url)
     fw_root = specs[0]['path'] if specs else None  # first spec drives the title fallback (§10)
 
     # config.tables join as a top-priority config layer (add/override/drop/

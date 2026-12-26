@@ -15,7 +15,7 @@ LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
 }
 
 # providers besides databases that state every index and column type
-LINT_COMPLETE = ('rails.schema', 'sql', 'drizzle')
+LINT_COMPLETE = ('rails.schema', 'laravel.migrations', 'sql', 'drizzle')
 
 
 def lint_scope(layers):
@@ -204,7 +204,7 @@ def render_lint_text(findings, unchecked=0):
             lines += [f'  {f["table"]}: {f["message"]}' for f in items]
     if unchecked:
         lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
-                      'need a database, db/schema.rb, a .sql file or Drizzle as the source']
+                      'need a database, db/schema.rb, Laravel migrations, a .sql file or Drizzle as the source']
     return '\n'.join(lines) + '\n'
 
 
