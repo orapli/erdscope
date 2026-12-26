@@ -218,6 +218,19 @@ class TestAction(unittest.TestCase):
 
 
 class TestActionYml(unittest.TestCase):
+    def test_it_is_valid_yaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest('needs PyYAML')
+        doc = yaml.safe_load((ROOT / 'action.yml').read_text(encoding='utf-8'))
+        self.assertEqual(doc['runs']['using'], 'composite')
+        for name, spec in doc['inputs'].items():
+            self.assertIsInstance(spec['description'], str, name)
+            self.assertIsInstance(spec.get('default', ''), str, name)
+        for step in doc['runs']['steps']:
+            self.assertTrue('uses' in step or {'run', 'shell'} <= set(step), step)
+
     def test_every_input_variable_is_wired(self):
         yml = (ROOT / 'action.yml').read_text(encoding='utf-8')
         used = set(re.findall(r"env_input\(['\"](\w+)", SCRIPT.read_text(encoding='utf-8')))

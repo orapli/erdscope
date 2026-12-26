@@ -28,7 +28,7 @@ inputs:
     description: Label that keeps the comments apart when one pull request runs the action several times.
     default: ''
   comment:
-    description: Post the result as a pull request comment (needs `pull-requests: write`).
+    description: 'Post the result as a pull request comment (needs `pull-requests: write`).'
     default: 'true'
   artifact:
     description: Upload the interactive HTML diagram as a workflow artifact.

@@ -153,7 +153,7 @@ class LocalizedViewer(unittest.TestCase):
         marked = {k: f'⟦{k}⟧' for k in locales.viewer_keys()}
         fake = json.dumps({'ja': {'name': 'Fake', 'strings': marked}}, ensure_ascii=False).replace('<', '\\u003c')
         self.open('ja-JP', lambda html: re.sub(
-            r'(?<=const LOCALES = ).*(?=;\n)', lambda m: fake, html, count=1))
+            r'(?<=const LOCALES = )\{.*?\n\}(?=;\n)', lambda m: fake, html, count=1, flags=re.S))
         page = self.page
         find = """(same) => {
             const out = new Set(), ok = s => !/[A-Za-z]{2}/.test(s) || s.includes('⟦') || same.includes(s.trim());
