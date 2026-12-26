@@ -47,10 +47,10 @@ jobs:
       - name: The database drivers and YAML are inside
         # An unreachable server must give a connection error, not "no driver".
         run: |
-          set -u
+          set -eu
           app=dist/onefile/erdscope
           for url in postgres://u:p@127.0.0.1:1/x mysql://u:p@127.0.0.1:1/x; do
-            out=$($app "$url" -o x.html 2>&1)
+            out=$($app "$url" -o x.html 2>&1) || true  # it must fail
             echo "$out"
             echo "$out" | grep -q "could not connect" || exit 1
           done
