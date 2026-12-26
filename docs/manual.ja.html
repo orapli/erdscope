@@ -460,7 +460,12 @@ erdscope mysql://readonly@127.0.0.1:3306/myapp -o erd.html</code></pre>
 <pre><code>curl -O https://raw.githubusercontent.com/orapli/erdscope/main/erd.py
 python3 erd.py mysql://readonly@127.0.0.1:3306/myapp -o erd.html</code></pre>
 </div>
-<p>必要要件は厳密には <strong>Python 3.9 以降</strong>のみです。ツールをより使いやすくする2つのライブラリが
+<p id="binaries"><strong>Python がない場合:</strong> 0.15.0 より後の<a href="https://github.com/orapli/erdscope/releases/latest">リリース</a>には、Python、MySQL と
+PostgreSQL のドライバー、YAML 対応を同梱した Windows、macOS、Linux 用のアーカイブが付きます。展開して
+<code>erdscope/erdscope</code> を実行すれば、このマニュアルのオプションがすべて同じように使えます。制限は2つです。
+<code>--adapter</code> のプラグインは、アーカイブに含まれるモジュールしか import できません。また、署名がないため、
+ブラウザでダウンロードすると macOS や Windows が警告することがあります。</p>
+<p>それ以外の場合の必要要件は、厳密には <strong>Python 3.9 以降</strong>のみです。ツールをより使いやすくする2つのライブラリが
 ありますが、どちらも完全にオプションです — インストールされていなくても erdscope は正しくフォールバック
 して動作します。pip でインストールした場合は extras でまとめて導入できます
 （<code>pip install 'erdscope[mysql]'</code> で PyMySQL、<code>'erdscope[postgres]'</code> で psycopg、

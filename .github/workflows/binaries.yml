@@ -1,13 +1,12 @@
-# Prototype: builds erdscope with Python inside, for people who have no
-# Python, and measures its size and speed. It publishes nothing; the builds
-# are workflow artifacts.
-name: Binaries (prototype)
+# Builds erdscope with Python inside for each system and tries it out. The
+# archives become workflow artifacts; release.yml attaches them to a release.
+name: Binaries
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: ['claude/project-thread-zv4rfp']
-    paths: ['.github/workflows/binaries.yml', 'benchmarks/bench_startup.py']
+  pull_request:
+    paths: ['.github/workflows/binaries.yml', 'tools/build_binary.py']
 
 permissions:
   contents: read
@@ -17,11 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x64, os: ubuntu-22.04 }
-          - { name: macos-arm64, os: macos-15 }
-          - { name: macos-x64, os: macos-15-intel }
-          - { name: windows-x64, os: windows-2022 }
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2022]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -31,54 +26,45 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: pip install pyinstaller==6.22.3 "psycopg[binary]" PyMySQL PyYAML
 
-      - name: Build a single file and a folder
+      - name: Build
+        # uv's Python also runs on older Linux and macOS versions than the
+        # runner's own, and so does what is built with it.
         run: |
-          set -eu
-          for mode in onefile onedir; do
-            pyinstaller -y --$mode --name erdscope --distpath dist/$mode \
-              --workpath build/$mode --specpath build \
-              --hidden-import pymysql --hidden-import yaml --hidden-import psycopg \
-              --collect-all psycopg_binary erd.py
-          done
-          python -c "import shutil; shutil.make_archive('dist/onedir', 'gztar', 'dist/onedir')"
+          pip install uv
+          uv venv --managed-python --python 3.13 "$RUNNER_TEMP/build"
+          python=$(ls "$RUNNER_TEMP"/build/bin/python "$RUNNER_TEMP"/build/Scripts/python.exe 2>/dev/null || true)
+          uv pip install --python "$python" pyinstaller==6.22.3 "psycopg[binary]" PyMySQL PyYAML
+          "$python" tools/build_binary.py
 
-      - name: The database drivers and YAML are inside
-        # An unreachable server must give a connection error, not "no driver".
+      - name: Unpack and try it
+        # Without Python on the PATH. An unreachable server must give a
+        # connection error, not "no driver".
         run: |
-          set -eu
-          app=dist/onefile/erdscope
+          mkdir "$RUNNER_TEMP/try"
+          python -c "import shutil, sys; shutil.unpack_archive(*sys.argv[1:])" dist/erdscope-* "$RUNNER_TEMP/try"
+          cd "$RUNNER_TEMP/try"
+          app=$PWD/erdscope/erdscope
+          export PATH=/usr/bin:/bin
+          "$app" --version
+          "$app" demo --no-open -o demo.html --emit-config demo.yml
+          test -s demo.html
+          test -s demo.yml
           for url in postgres://u:p@127.0.0.1:1/x mysql://u:p@127.0.0.1:1/x; do
-            out=$($app "$url" -o x.html 2>&1) || true  # it must fail
+            out=$("$app" "$url" -o x.html 2>&1) || true  # it must fail
             echo "$out"
-            echo "$out" | grep -q "could not connect" || exit 1
+            grep -q "could not connect" <<< "$out"
           done
-          $app demo --no-open -o demo.html --emit-config demo.yml && test -s demo.html && test -s demo.yml
 
-      - name: Measure
+      - name: Start time
         run: |
-          set -eu
           pip install --quiet .
-          {
-            echo "## ${{ matrix.name }}"
-            python benchmarks/bench_startup.py --build "erd.py=python erd.py" \
-              --build "pip install=erdscope" \
-              --build "single file=dist/onefile/erdscope" \
-              --build "folder=dist/onedir/erdscope/erdscope"
-            echo
-            python - <<'PY'
-          from pathlib import Path
-          one = next(Path('dist/onefile').iterdir())
-          folder = sum(f.stat().st_size for f in Path('dist/onedir').rglob('*') if f.is_file())
-          for name, size in [('single file', one.stat().st_size), ('folder', folder),
-                             ('folder, .tar.gz', Path('dist/onedir.tar.gz').stat().st_size)]:
-              print(f'- {name}: {size / 1e6:.1f} MB')
-          PY
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          python benchmarks/bench_startup.py --build "pip install=erdscope" \
+            --build "download=$(python -c 'import os, pathlib; print(pathlib.Path(os.environ["RUNNER_TEMP"], "try/erdscope/erdscope").as_posix())')" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: erdscope-${{ matrix.name }}
-          path: dist/onefile/
+          name: binary-${{ matrix.os }}
+          path: dist/erdscope-*
           retention-days: 14
