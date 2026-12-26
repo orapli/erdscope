@@ -171,8 +171,29 @@ class PostgresViews(unittest.TestCase):
 
 @unittest.skipUnless(MYSQL_URL, 'set ERDSCOPE_IT_MYSQL_URL')
 class MysqlViewsLive(unittest.TestCase):
-    def test_query_runs(self):
-        self.assertIsInstance(erd.parse_mysql_views(MYSQL_URL), dict)
+    def test_columns_and_sources(self):
+        import pymysql
+        u = urlparse(MYSQL_URL)
+        if not re.fullmatch(r'erdscope\w*', u.path.lstrip('/')):
+            raise RuntimeError('ERDSCOPE_IT_MYSQL_URL must name a database starting with "erdscope"')
+        db = u.path.lstrip('/') + '_views'
+        conn = pymysql.connect(host=u.hostname, port=u.port or 3306, user=u.username, password=u.password or '')
+        try:
+            cur = conn.cursor()
+            for sql in (f'DROP DATABASE IF EXISTS {db}', f'CREATE DATABASE {db}', f'USE {db}',
+                        "CREATE TABLE users (id int PRIMARY KEY, mood enum('sad','ok'))",
+                        'CREATE TABLE orders (id int PRIMARY KEY, user_id int)',
+                        'CREATE VIEW totals AS SELECT u.mood, count(*) AS n FROM users u '
+                        'JOIN orders o ON o.user_id = u.id GROUP BY u.mood',
+                        'CREATE VIEW top AS SELECT n FROM totals'):
+                cur.execute(sql)
+        finally:
+            conn.close()
+        views = erd.parse_mysql_views(MYSQL_URL.replace(u.path, '/' + db))
+        self.assertEqual({n: v['reads'] for n, v in views.items()},
+                         {'totals': ['orders', 'users'], 'top': ['totals']})
+        self.assertEqual([(c['name'], c.get('values')) for c in views['totals']['columns']],
+                         [('mood', ['sad', 'ok']), ('n', None)])
 
 
 if __name__ == '__main__':
