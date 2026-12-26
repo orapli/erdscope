@@ -65,7 +65,7 @@ does the same without installing anything permanently.
 |---|---|---|
 | **A database** | MySQL, PostgreSQL, or SQLite catalogs | Exploring the schema that is actually deployed |
 | **A `.sql` file** | `CREATE TABLE` statements from MySQL, PostgreSQL, SQLite, or SQL Server | Trying it out, or working without database access |
-| **Application code** | Rails, Prisma, Django, SQLAlchemy, or Laravel projects | Reviewing a project without database access |
+| **Application code** | Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, or Laravel projects | Reviewing a project without database access |
 | **Config** | JSON or YAML source declarations, tables, relations, notes, and groups | Reusing settings, designing a schema, or adding documentation |
 
 Use just one source, or combine them. Physical database facts, application-level
@@ -232,7 +232,7 @@ explicit CLI argument wins.
 | Option | Purpose |
 |---|---|
 | `--config PATH` | Load model sources, defaults, schema definitions or patches, notes, and groups |
-| `--models PATH` | Override config `models` with Rails, Prisma, Django, SQLAlchemy, or Laravel input; repeatable |
+| `--models PATH` | Override config `models` with Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, or Laravel input; repeatable |
 | `--excel FILE.xlsx` | Also generate a table-definition workbook (includes Notes/Groups sheets when configured) |
 | `--emit-json FILE.json` | Also write a canonical JSON schema snapshot with a content fingerprint (`-` for stdout) |
 | `--emit-config FILE.yml\|.json` | Also write the schema as a config-authoring file, re-importable via `--config` (`-` for stdout, always JSON) — the viewer's own "Download Config JSON" export ([viewer guide](https://orapli.github.io/erdscope/manual.html#viewer-save-changes)) writes the same shape |

@@ -12,7 +12,7 @@ Usage:
     python3 erd.py demo                      # bundled sample, no DB of your own
 
 Any one of three sources is enough: a database, application code
-(--models: Rails / Prisma / Django, auto-detected), or a config `tables:`
+(--models: Rails, Prisma, Drizzle, Django, ..., auto-detected), or a config `tables:`
 schema. They merge as layered providers — database -> code -> config.
 
 Intermediate representation (IR) — everything downstream (HTML/JS, exports)

@@ -4,7 +4,7 @@
 # A finding must be worth reading, so each rule only looks at tables whose
 # source can actually answer it: application code rarely states every index or
 # the exact column type, so the index and type rules need a table read from a
-# database, db/schema.rb or a .sql file (`LintScope.physical`). Pure: never mutates tables.
+# database or another complete source (`physical` below). Pure: never mutates tables.
 # ---------------------------------------------------------------------------
 
 LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
@@ -14,11 +14,14 @@ LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
     'isolated-table': 'info',
 }
 
+# providers besides databases that state every index and column type
+LINT_COMPLETE = ('rails.schema', 'sql', 'drizzle')
+
 
 def lint_scope(layers):
     """What the source layers can tell the rules:
     `physical` {table: provider} — read from a database (which wins, as its column
-    types do in the merge), db/schema.rb or a .sql file;
+    types do in the merge), or stated in full by a LINT_COMPLETE one;
     `keyed` {table} — its source states primary keys (everything except a table
     known only from application code);
     `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
@@ -31,7 +34,7 @@ def lint_scope(layers):
         kind, provider = layer['source']['kind'], layer['source']['provider']
         for tname, t in layer['tables'].items():
             kinds.setdefault(tname, set()).add(kind)
-            if kind == 'db' or (provider in ('rails.schema', 'sql') and tname not in physical):
+            if kind == 'db' or (provider in LINT_COMPLETE and tname not in physical):
                 physical[tname] = provider
             for fk in t.get('_fks', []):
                 if fk not in fks.setdefault(tname, []):
@@ -40,7 +43,8 @@ def lint_scope(layers):
                 vague_pk.add(tname)
             other_key.update((tname, c) for c in t.get('_other_key_fks', []))
     keyed = {t for t, ks in kinds.items()
-             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}}
+             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}
+             or physical.get(t) in LINT_COMPLETE}
     return {'physical': physical, 'keyed': keyed, 'fks': fks, 'other_key': other_key,
             'vague_pk': {t for t in vague_pk if 'db' not in kinds[t]}}
 
@@ -200,7 +204,7 @@ def render_lint_text(findings, unchecked=0):
             lines += [f'  {f["table"]}: {f["message"]}' for f in items]
     if unchecked:
         lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
-                      'need a database, db/schema.rb or a .sql file as the source']
+                      'need a database, db/schema.rb, a .sql file or Drizzle as the source']
     return '\n'.join(lines) + '\n'
 
 

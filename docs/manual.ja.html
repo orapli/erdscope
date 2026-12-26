@@ -317,7 +317,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
 <figure class="flow-figure"><img src="img/input-flow.svg" alt="データベース、アプリケーションコード、設定ファイルをerdscopeで統合し、インタラクティブHTMLとExcelワークブックを生成"></figure>
 <div class="flow-mobile" aria-label="erdscopeの入力と出力の流れ">
   <div class="mobile-source"><strong>データベース</strong><span>MySQL · PostgreSQL · SQLite</span></div>
-  <div class="mobile-source"><strong>アプリケーションコード</strong><span>Rails · Prisma · Django · SQLAlchemy · Laravel</span></div>
+  <div class="mobile-source"><strong>アプリケーションコード</strong><span>Rails · Prisma · Drizzle · TypeORM · Django · SQLAlchemy · Laravel</span></div>
   <div class="mobile-source"><strong>設定ファイル</strong><span>JSON · YAML</span></div>
   <div class="mobile-merge">↓ 1つでも、組み合わせてもOK ↓</div>
   <div class="mobile-output"><strong>erdscope</strong><span>インタラクティブHTML · オプションのExcel定義書</span></div>
@@ -326,7 +326,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
 <p class="route-heading">目的から選ぶ</p>
 <div class="route-grid">
   <a class="route-card" href="#quickstart"><strong>設定なしですぐ試したい</strong><span>内蔵のショップスキーマを開き、基本的な流れを確認します。</span></a>
-  <a class="route-card" href="#input-sources"><strong>手元の情報から生成したい</strong><span>データベース、Rails、Prisma、Django、SQLAlchemy、Laravel、設定ファイルを単独または組み合わせて使います。</span></a>
+  <a class="route-card" href="#input-sources"><strong>手元の情報から生成したい</strong><span>データベース、Rails、Prisma、Drizzle、TypeORM、Django、SQLAlchemy、Laravel、設定ファイルを単独または組み合わせて使います。</span></a>
   <a class="route-card" href="#viewer-guide"><strong>生成した図を探索したい</strong><span>検索、フォーカス、再配置、ビュー保存、リレーションの確認方法を説明します。</span></a>
   <a class="route-card" href="#exports"><strong>結果を共有・納品したい</strong><span>PNG、SVG、Mermaid、PlantUML、DBML、Excelテーブル定義書へ出力します。</span></a>
   <a class="route-card wide" href="#troubleshooting"><strong>うまく動かない</strong><span>接続、リレーション、表示、大規模スキーマに関する解決方法を探します。</span></a>
@@ -352,7 +352,7 @@ erdscope は、<strong>インタラクティブな ER 図と、設計意図を�
 <li><strong>データベース</strong>（MySQL / PostgreSQL / SQLite） — テーブル、カラム、コメント、インデックス、
 実際の外部キーの真実源。データベースのカタログ（MySQL では <code>information_schema</code>、
 PostgreSQL では <code>pg_catalog</code>、SQLite では <code>PRAGMA</code> クエリ）から取得します。</li>
-<li><strong>アプリケーションコード</strong>（<code>--models</code>: Rails / Prisma / Django / SQLAlchemy / Laravel） —
+<li><strong>アプリケーションコード</strong>（<code>--models</code>: Rails / Prisma / Drizzle / TypeORM / Django / SQLAlchemy / Laravel） —
 データベース単体では表現できない関連のセマンティクス（<code>has_many :through</code>、ポリモーフィック
 など）を追加します。参照先の DB がない場合は、これ単体でも生成できます。</li>
 <li><strong>設定ファイル</strong>（<code>tables:</code> セクション） — スキーマを手書きで宣言・補正します。
@@ -372,7 +372,7 @@ PostgreSQL では <code>pg_catalog</code>、SQLite では <code>PRAGMA</code> �
 
 <div class="grid-cards">
   <div class="card"><h4>データベースの真実</h4><p>テーブル、カラム（完全な SQL 型、デフォルト値、extra 属性）、コメント、インデックス、実際の FK 制約 — すべてデータベースから直接読み取ります。</p></div>
-  <div class="card"><h4>コード側のセマンティクスを重ね合わせ</h4><p><code>--models</code> は Rails / Prisma / Django / SQLAlchemy / Laravel の関連をマージします。association ですでにカバーされている DB FK は重複排除され、残りには「DB FK」バッジが付きます。</p></div>
+  <div class="card"><h4>コード側のセマンティクスを重ね合わせ</h4><p><code>--models</code> は Rails / Prisma / Drizzle / TypeORM / Django / SQLAlchemy / Laravel の関連をマージします。association ですでにカバーされている DB FK は重複排除され、残りには「DB FK」バッジが付きます。</p></div>
   <div class="card"><h4>インタラクティブな探索</h4><p>深度と方向を指定したフォーカス、2段階の非表示、テーブル・カラム検索、名前付きビュー、共有リンク。</p></div>
   <div class="card"><h4>読みやすいレイアウト</h4><p>ビューポートを考慮した自動配置、ドラッグ時のスナップ、複数選択での整列/分布、Auto-tidy、undo/redo。</p></div>
   <div class="card"><h4>エクスポート</h4><p>PNG、SVG、Mermaid、PlantUML、DBML — それぞれコピーとダウンロードに対応 — に加えて Excel ワークブック。</p></div>
@@ -493,6 +493,8 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <tr><td>Rails <code>schema.rb</code></td><td>Rails <strong>7.x / 8.x</strong> が出力する形式（<code>ActiveRecord::Schema[7.x]</code>、および旧来のバージョン表記なしヘッダー）</td></tr>
 <tr><td>Rails モデル</td><td>Rails <strong>7.x / 8.x</strong> 時点のアソシエーション DSL — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>、<code>through:</code>、<code>polymorphic:</code>、STI、concern、独自基底クラス。Mastodon の実コードベースでも動作確認済み。動的に計算される定義は対象外（<code>structure.sql</code> は <code>.sql</code> ファイルとして読み込めます）</td></tr>
 <tr><td>Prisma</td><td>Prisma <strong>5 / 6</strong> 時点のスキーマ言語 — <code>@map</code>/<code>@@map</code>、enum、名前付きリレーション、暗黙・明示の多対多、自己参照、複合 <code>@@id</code>/<code>@@unique</code>、<code>@@schema</code></td></tr>
+<tr><td>Drizzle ORM（<code>sources[].type: drizzle.models</code>）</td><td><code>pg-core</code>、<code>mysql-core</code>、<code>sqlite-core</code> のテーブル。<code>pgSchema</code>、<code>pgTableCreator</code>、共通カラムの関数、enum、独自型、<code>references</code>、<code>foreignKey</code>、インデックス、<code>relations()</code> と <code>defineRelations()</code> の両方に対応。TypeScript は読むだけで実行しません。実行時にしか決まらない値は警告を出して飛ばします。LobeChat のマイグレーションのスナップショット（266 テーブル）と照合済み</td></tr>
+<tr><td>TypeORM（<code>sources[].type: typeorm.models</code>）</td><td><code>@Entity</code> クラスのカラム、関連、<code>@Index</code>、<code>@Unique</code>。基底クラスとミックスイン、埋め込みカラム、単一テーブル継承、<code>SnakeNamingStrategy</code> に対応。<code>EntitySchema</code>、ビュー、独自の命名規則は対象外。n8n と Twenty のエンティティで確認</td></tr>
 <tr><td>Django</td><td>Django <strong>4.2 / 5.x</strong> 時点のモデル — FK / OneToOne / M2M（<code>through=</code> 含む）、抽象基底、<code>db_table</code>/<code>db_column</code>、<code>GenericForeignKey</code>（ポリモーフィックのマーカーとして保持）。swappable な <code>AUTH_USER_MODEL</code> への FK はカラムを保持しエッジのみスキップ</td></tr>
 <tr><td>SQL ファイル（<code>schema.sql</code>、<code>sources[].type: sql</code>）</td><td><code>pg_dump</code> 16、<code>mysqldump</code>（MariaDB）、<code>sqlite3 .schema</code> が出力する <code>CREATE TABLE</code>・<code>ALTER TABLE</code>・<code>CREATE INDEX</code>・<code>COMMENT ON</code>、および SQL Server のスクリプトと手書きの DDL</td></tr>
 <tr><td>DBML（<code>sources[].type: dbml</code>）</td><td><a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> に記載の構文 — <code>Table</code>/カラム設定（<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/インライン <code>ref</code>）、<code>indexes { (a, b) [pk] }</code> による複合主キー、独立文・ブロック双方の <code>Ref</code>（4種類のシンボルすべて）、<code>Enum</code>（認識はするが素通り）。<code>TableGroup</code>・独立した <code>Note</code> オブジェクト・複合（複数カラム）<code>Ref</code> は今回のスコープ外 — <a href="#input-sources">型付き入力ソース</a>参照</td></tr>
@@ -560,7 +562,7 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <h3 id="input-sources">型を明示した入力ソース（<code>sources:</code>）</h3>
 <p>
 <code>--models</code>／設定の <code>models</code> は、パスがどんな種類のプロジェクトかを自動判別します
-（Rails の <code>app/models</code> ディレクトリ、<code>schema.prisma</code>、Django プロジェクト、
+（Rails の <code>app/models</code> ディレクトリ、<code>schema.prisma</code>、Drizzle や TypeORM のプロジェクト、Django プロジェクト、
 Laravel アプリ、SQLAlchemy モデルのディレクトリ — パスがファイルの場合、<code>db/schema.rb</code>
 （Rails の静的スキーマダンプ）や <a href="#sql-files"><code>.sql</code> ファイル</a>であることも判別します）。
 設定ファイル専用の <code>sources:</code> キーは、これに代わる型指定の方法です — <code>{ id, type, path }</code>
@@ -582,7 +584,7 @@ sources:
 </p>
 <p>
 登録済みのフレームワークオーバーレイはすべて、<code>&lt;name&gt;.models</code> という型を自動的に持ちます
-（<code>rails.models</code>、<code>prisma.models</code>、<code>django.models</code>、
+（<code>rails.models</code>、<code>prisma.models</code>、<code>drizzle.models</code>、<code>typeorm.models</code>、<code>django.models</code>、
 <code>sqlalchemy.models</code>、<code>laravel.models</code>、および
 <code>--adapter</code> で登録した任意のオーバーレイ自身の型も）— 自動判別と同じパーサーを、判別のステップ
 なしで直接呼び出します。<code>type</code> がレジストリに存在するかどうかは、そのソースが実際に実行される
@@ -951,7 +953,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>demo</code></td><td>位置引数。実際のデータベースの代わりに、同梱のサンプル e コマースデータベースから生成します — 一時ディレクトリに使い捨ての SQLite コピーを作成し、通常のパイプラインを実行して、結果をブラウザで開きます。この表の他のオプションもすべて併用できます。設定ファイルの自動検出は強制的に無効化され、明示的な <code>--config</code> 指定も警告付きで無視されるため、カレントディレクトリの状態に関わらずデモは常に同じ結果になります。デフォルトの出力先は（<code>erd.html</code> ではなく）<code>erd_demo.html</code> なので、通常実行の出力を上書きしません</td></tr>
 <tr><td><code>-o, --output OUTPUT</code></td><td>出力 HTML ファイル（デフォルト: <code>erd.html</code>）</td></tr>
 <tr><td><code>--no-html</code></td><td>HTML 図を一切生成せず、指定した他の出力だけを書き出します — <code>--emit-*</code> ファイルや <code>--excel</code> ワークブックの生成が目的の CI 実行で便利です。<code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> のいずれか1つ以上が必須で、指定がないと何も出力されないためエラー終了します。<code>-o/--output</code> とは併用不可</td></tr>
-<tr><td><code>--models PATH</code></td><td>アプリケーションコードから解析した関連セマンティクスをマージ: Rails プロジェクト（または <code>app/models</code> ディレクトリ）、<code>schema.prisma</code>、Django プロジェクト、SQLAlchemy のモデルディレクトリ、Laravel の <code>app/Models</code> ディレクトリ、Rails の <code>db/schema.rb</code> ファイル、または <code>.sql</code> ファイル — ソースは自動判別されます。繰り返し指定して複数のフレームワークをマージできます（競合時は後に指定した方が優先）。曖昧さのない、型を明示した代替手段については設定の<a href="#input-sources"><code>sources:</code></a>を参照してください</td></tr>
+<tr><td><code>--models PATH</code></td><td>アプリケーションコードから解析した関連セマンティクスをマージ: Rails プロジェクト（または <code>app/models</code> ディレクトリ）、<code>schema.prisma</code>、Drizzle や TypeORM のプロジェクト、Django プロジェクト、SQLAlchemy のモデルディレクトリ、Laravel の <code>app/Models</code> ディレクトリ、Rails の <code>db/schema.rb</code> ファイル、または <code>.sql</code> ファイル — ソースは自動判別されます。繰り返し指定して複数のフレームワークをマージできます（競合時は後に指定した方が優先）。曖昧さのない、型を明示した代替手段については設定の<a href="#input-sources"><code>sources:</code></a>を参照してください</td></tr>
 <tr><td><code>--adapter PATH</code></td><td>独自のデータベースアダプタ（<code>DBAdapter</code>）やフレームワークオーバーレイ（<code>FrameworkOverlay</code>）を登録する Python プラグインを読み込みます — <a href="#extending">拡張</a>を参照。繰り返し指定可。config の <code>adapters</code> でも指定できます</td></tr>
 <tr><td><code>--excel FILE.xlsx</code></td><td>テーブル定義書も出力: 概要シート＋テーブルごとのシート</td></tr>
 <tr><td><code>--excel-template FILE.xlsx</code></td><td>ワークブックの色/フォント/罫線をテンプレート <code>.xlsx</code> から上書き — 5セル契約については<a href="#excel-template">エクスポート</a>を参照。<code>--excel</code> なしでは効果がなく（警告が出ます）</td></tr>
@@ -1569,7 +1571,7 @@ PNG と SVG は通常どおり使えます。</p>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>参照先の主キーと型が違う外部キーカラム（例: <code>integer</code> → <code>bigint</code>）</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>ほかのどのテーブルとも関連がないテーブル</td></tr>
 </table>
-<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、<code>.sql</code> ファイルのいずれかの入力が必要です。アプリケーション
+<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、<code>.sql</code> ファイル、Drizzle のいずれかの入力が必要です。アプリケーション
 コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
 表示されます。<code>missing-primary-key</code> も、アプリケーションコードにしか現れないテーブルは対象外です。
 <code>schema.rb</code> では、省略された <code>id</code> が <code>integer</code>（SQLite や古い Rails）か
@@ -1792,7 +1794,7 @@ association の出所フラグ（<code>db_fk</code> / <code>schema_fk</code> / <
 <em>データベースアダプタ</em>は URL スキームをこの形に変換し、<em>フレームワークオーバーレイ</em>は
 <code>--models</code> のプロジェクトをこの形に変換します。いずれも、担当するスキームやプロジェクト種別の
 下に登録される小さなクラスなので、追加してもディスパッチのコードには一切手を入れません。組み込みの
-<code>db/mysql.py</code>、<code>db/postgres.py</code>、<code>db/sqlite.py</code>、<code>frameworks/{rails,prisma,django,sqlalchemy,laravel}.py</code>
+<code>db/mysql.py</code>、<code>db/postgres.py</code>、<code>db/sqlite.py</code>、<code>frameworks/{rails,prisma,drizzle,typeorm,django,sqlalchemy,laravel}.py</code>
 が両パターンの実例です。特に <code>parse_postgres()</code> は MySQL アダプタの IR ビルダーをそのまま
 再利用し（<code>pg_catalog</code> の結果を同じ5カラムの行の形に整形）、PK の検出・unique インデックスによる
 1:1 昇格・インデックスの組み立てをコードを複製せず共有しています。

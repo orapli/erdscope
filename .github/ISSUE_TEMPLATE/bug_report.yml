@@ -41,6 +41,8 @@ body:
         - label: rails.schema (db/schema.rb)
         - label: SQL file (.sql)
         - label: Prisma
+        - label: Drizzle
+        - label: TypeORM
         - label: Django
         - label: SQLAlchemy
         - label: Laravel

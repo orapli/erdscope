@@ -40,7 +40,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g = p.add_argument_group('Input', 'where the schema comes from; combine as many as you like')
     g.add_argument('--models', metavar='PATH', action='append', default=argparse.SUPPRESS,
                    help='Merge association semantics parsed from application code '
-                        '(Rails project/app/models dir, schema.prisma, a Django project, '
+                        '(Rails project/app/models dir, schema.prisma, a Drizzle or TypeORM '
+                        'project, a Django project, '
                         'a SQLAlchemy models dir, or a Laravel app/Models dir). '
                         'Repeatable to merge several frameworks; later ones win on ties')
     g.add_argument('--config', metavar='PATH',
@@ -332,7 +333,7 @@ def _run_pipeline(args):
     if not (url or sql_file or models_list or config_tables or config_sources):
         sys.exit('Error: no schema input. Provide at least one of: a database URL '
                  '(mysql:// or postgres://) as the argument or config `database`; a .sql file; '
-                 '--models pointing at a Rails/Prisma/Django project; a config `sources` '
+                 '--models pointing at application code (Rails, Prisma, Drizzle, Django, ...); a config `sources` '
                  'entry; or a config file with a `tables:` section.')
 
     # ── collect provider layers, low→high spec priority, then merge (§3) ──

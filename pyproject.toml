@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "erdscope"
 version = "0.15.0"
-description = "Your SQL, database, or code as one interactive ER diagram file. Reads MySQL, PostgreSQL, SQLite, .sql files, Rails, Prisma, Django, SQLAlchemy, and Laravel; no required dependencies."
+description = "Your SQL, database, or code as one interactive ER diagram file. Reads MySQL, PostgreSQL, SQLite, .sql files, Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, and Laravel; no required dependencies."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "tas6" }]
-keywords = ["erd", "er-diagram", "sql", "database", "schema", "mysql", "postgresql", "postgres", "sqlite", "rails", "prisma", "django", "sqlalchemy", "laravel", "documentation"]
+keywords = ["erd", "er-diagram", "sql", "database", "schema", "mysql", "postgresql", "postgres", "sqlite", "rails", "prisma", "drizzle", "typeorm", "django", "sqlalchemy", "laravel", "documentation"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",

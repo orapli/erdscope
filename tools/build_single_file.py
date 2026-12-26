@@ -40,6 +40,7 @@ MODULES = [
     'ir.py',          # IR/provider/provenance contract + SQL type shorthand
     'db/',            # DBAdapter base + registry, and the built-in DB adapters
     'merge.py',       # merge_ir + reconcile_db_fks + association identity
+    'ts_source.py',  # TypeScript reader shared by the Drizzle and TypeORM overlays
     'frameworks/',    # FrameworkOverlay base + registry, Rails/Prisma/Django, FK inference
     'rails_schema.py', # rails.schema — static db/schema.rb parser (no Ruby execution)
     'sql_ddl.py',     # sql — static .sql (CREATE TABLE) parser for every dialect
