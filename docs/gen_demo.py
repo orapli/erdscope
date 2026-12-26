@@ -240,7 +240,8 @@ for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop —
     if html.count(old) != 1:
         sys.exit(f'gen_demo.py: expected exactly one {old} in the generated page')
     html = html.replace(old, new)
-out.write_text(html, encoding='utf-8', newline='\n')
+with out.open('w', encoding='utf-8', newline='') as f:  # write_text(newline=) needs Python 3.10
+    f.write(html)
 print('demo written to docs/index.html', file=sys.stderr)
 
 # The README screenshot and the link-preview image are taken from the file this

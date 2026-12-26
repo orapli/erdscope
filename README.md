@@ -190,7 +190,7 @@ jobs:
   schema:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
 ```
 

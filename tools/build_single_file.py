@@ -79,6 +79,10 @@ def expand_module(entry):
         sys.exit(f'build error: folder module {entry!r} contains no *.py files')
     return files
 
+# Python 3.9 fails to read a source file ("Non-UTF-8 code") when a multi-byte
+# character lies across its 8 KB line buffer, so no line may come near that.
+MAX_LINE = 4000
+
 # The sentinel line in exporters.py. It is valid Python (a placeholder string
 # assignment), so the fragment stays parseable; the build swaps it for the real
 # viewer. The marker must never occur in the viewer content.
@@ -116,7 +120,8 @@ def viewer_locales():
         if path.stem != 'en':
             locale = json.loads(path.read_text(encoding='utf-8'))
             data[path.stem] = {k: locale[k] for k in ('name', 'manual', 'strings') if k in locale}
-    return json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    # one text per line, see MAX_LINE
+    return json.dumps(data, ensure_ascii=False, indent=0).replace('<', '\\u003c')
 
 
 def build():
@@ -133,7 +138,11 @@ def build():
     if '"""' in viewer:
         sys.exit('build error: viewer.html contains a triple double-quote, '
                  'which would break the r""" ... """ inlining')
-    return python.replace(SENTINEL, 'HTML_TEMPLATE = r"""' + viewer + '"""', 1)
+    out = python.replace(SENTINEL, 'HTML_TEMPLATE = r"""' + viewer + '"""', 1)
+    for number, line in enumerate(out.split('\n'), 1):
+        if len(line.encode('utf-8')) > MAX_LINE and not line.isascii():
+            sys.exit(f'build error: line {number} of erd.py is too long for Python 3.9')
+    return out
 
 
 def main():
