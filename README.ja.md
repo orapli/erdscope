@@ -1,7 +1,11 @@
 <div align="center">
   <img src="docs/img/erdscope-banner.svg" alt="erdscope — 手元にあるスキーマを探索" width="100%">
 
-  **データベース、アプリケーションコード、設定ファイル。手元にあるものから、探索できるスキーマを。**
+  ### SQLもデータベースもコードも、触れるER図1ファイルに。
+
+  **[▶ SQLを貼って試す](https://orapli.github.io/erdscope/try.html?lang=ja)** インストール不要。SQLはブラウザの外に出ません
+
+  [![CREATE TABLE文を貼ると図になり、関連するテーブルに絞り込み、HTMLファイル1つで保存できる](docs/img/tour.ja.gif)](https://orapli.github.io/erdscope/try.html?lang=ja)
 
   [![CI](https://github.com/orapli/erdscope/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/erdscope/actions/workflows/ci.yml)
   [![PyPI](https://img.shields.io/pypi/v/erdscope)](https://pypi.org/project/erdscope/)
@@ -22,7 +26,8 @@ erdscope demo
 ```
 
 クイックスタートはこれだけです。データベースもアカウントもプロジェクト設定も不要で、
-サンプルのショップER図がブラウザで開きます。
+サンプルのショップER図がブラウザで開きます。[uv](https://docs.astral.sh/uv/)があれば、
+`uvx erdscope demo`でインストールせずに試せます。
 
 [![erdscopeが生成したインタラクティブなER図](docs/screenshot.png)](https://orapli.github.io/erdscope/)
 
@@ -58,6 +63,7 @@ erdscope demo
 | 入力元 | erdscopeが読み取るもの | 向いている用途 |
 |---|---|---|
 | **データベース** | MySQL、PostgreSQL、SQLiteのカタログ | 実際にデプロイされているスキーマの調査 |
+| **`.sql`ファイル** | MySQL、PostgreSQL、SQLite、SQL Serverの`CREATE TABLE`文 | まず試したいとき、データベースに接続できないとき |
 | **アプリケーションコード** | Rails、Prisma、Django、SQLAlchemy、Laravelプロジェクト | データベースへ接続せずにプロジェクトをレビュー |
 | **設定ファイル** | JSONまたはYAMLの入力宣言、テーブル、リレーション、ノート、グループ | 設定の再利用、スキーマ設計、ドキュメントの追加 |
 
@@ -83,6 +89,16 @@ MySQLでも同じ形式を使えます。SQLiteはドライバー不要で、Pyt
 ```bash
 erdscope sqlite:///path/to/app.db -o schema.html
 ```
+
+### `.sql`ファイルを読み込む
+
+```bash
+pg_dump -s myapp > schema.sql        # または: mysqldump --no-data myapp > schema.sql
+erdscope schema.sql -o schema.html
+```
+
+ダンプのほか、SQL Serverのスクリプト、Railsの`structure.sql`、手書きのDDLも読めます。ファイルは
+読むだけで実行はせず、使えなかった箇所は行番号付きで知らせます。
 
 ### データベースなしでアプリケーションモデルをレビューする
 
@@ -137,6 +153,30 @@ erdscope sqlite:///path/to/app.db \
 HTMLは自己完結型で、Excelテンプレートを使ってワークブックの書式を変更できます。
 レビュー、監査、オンボーディング、ドキュメント納品に便利です。
 
+### プルリクエストごとにスキーマの変更を図で見る
+
+```yaml
+# .github/workflows/schema-diff.yml
+name: schema-diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+```
+
+スキーマを変えるプルリクエストに、変更点の図と、操作できる図へのリンクがコメントされます。
+Rails、Prisma、Django、SQLAlchemy、Laravel、SQLite、erdscopeの設定ファイルがリポジトリにあれば、
+データベースも基準ファイルも不要です。MySQL/PostgreSQLでの使い方やオプションは
+[レシピ](https://orapli.github.io/erdscope/recipes.ja.html#pr-diagram)にあります。
+
+![プルリクエストのコメントに表示されるスキーマ変更の図](docs/img/pr-diagram.png)
+
 ## ビューアーでできること
 
 - テーブル、カラム、コメント、添付したノートを検索できます。
@@ -146,7 +186,10 @@ HTMLは自己完結型で、Excelテンプレートを使ってワークブッ�
 - `--lint`の指摘や`--diff-html`のスキーマ差分を、図の上で確認できます。
 - 名前付きビューを保存し、現在の表示状態をリンクで共有できます。
 - 現在のキャンバスをPNGまたはSVGで書き出し、印刷できます。
-- ダークモードへ切り替えられ、すべての処理は生成したHTML内でローカルに動作します。
+- 最初にスキーマ概要（規模、関連の多いテーブル、lintの指摘）を見て、読み始める場所を決められます。
+- スマートフォンでも、タップ・ドラッグ・ピンチで操作でき、図が画面いっぱいに表示されます。
+- ダークモードはOSの設定に、表示言語はブラウザの設定に従います（日本語と英語。[言語の追加](CONTRIBUTING.md#translations)は
+  ファイル1つでできます）。すべての処理は生成したHTML内でローカルに動作します。
 - 検索・書き出し可能なデータディクショナリを閲覧できます — テーブルまたはカラムを1枚のプレーンな
   表として、TSVまたはCSVでコピー/ダウンロードできます。
 - 設定ファイルを経由せずとも、ブラウザ上でノートを直接編集できます（インライン編集または
@@ -195,6 +238,7 @@ python3 erd.py demo
 | `--emit-config FILE.yml\|.json` | スキーマを設定ファイル形式でも書き出す。`--config`で再取込可能（`-`で標準出力、常にJSON）— ビューアの「Download Config JSON」（[ビューアガイド](https://orapli.github.io/erdscope/manual.ja.html#viewer-save-changes)）も同じ形式を書き出す |
 | `--diff SNAPSHOT.json` | 保存済みの`--emit-json`スナップショットと比較し、出力を生成する代わりに0/1/2で終了する（CIドリフトゲート） |
 | `--diff-html FILE.html` | `--diff`の差分を図としても書き出す。追加・削除・変更されたテーブル、カラム、関連に印が付く |
+| `--diff-format markdown` | `--diff`の差分をMermaidの図つきMarkdownで出力する。プルリクエストのコメントやCIのジョブサマリー向け |
 | `--lint` | スキーマを点検する — 主キーなし、外部キーのインデックス漏れや型の不一致、孤立テーブル（`--lint-fail`でCIを止められる） |
 | `--emit-digest FILE.md` | 設計メモ付きの、LLM/エージェント向けトークン効率の良いMarkdownダイジェストも書き出す（`-`で標準出力、`--digest-verbose`でnullable/default/sql_typeを追加） |
 | `--emit-dbml FILE.dbml` | スキーマの最小限のDBMLエクスポートも書き出す — テーブル/カラム/インデックス/単一カラムFKのリレーション/テーブルコメント（`-`で標準出力、notes/groups/`TableGroup`は含まない） |
@@ -204,13 +248,15 @@ python3 erd.py demo
 | `--only 'user*,order*'` | 一致するテーブルだけを生成する |
 | `--exclude '*_logs'` | 一致するテーブルを除外する |
 | `--infer-fk` | `*_id`カラムから推測したリレーションを、明確に区別して追加する |
+| `--lang ja` | 図の画面を、読み手のブラウザの言語ではなく指定した言語で開く |
 | `--no-open` | `demo`実行後にブラウザを開かない |
 
 すべてのオプションと設定キーは、**[CLI・設定リファレンス](https://orapli.github.io/erdscope/manual.ja.html#cli-reference)**を参照してください。
 
 ## 対応する入力
 
-erdscopeは、MySQL 8.4、PostgreSQL 16、CPython同梱のSQLite、Rails 7.x/8.x
+erdscopeは、MySQL 8.4、PostgreSQL 16、CPython同梱のSQLite、
+MySQL・PostgreSQL・SQLite・SQL Serverの`.sql`ファイル、Rails 7.x/8.x
 プロジェクト、Prisma 5/6のスキーマ、Django 4.2/5.xのモデル、SQLAlchemy宣言的モデル
 （従来型・2.0スタイル両方）、Laravel Eloquentモデルでテストされています。
 詳しい条件とパーサーの対応範囲は、

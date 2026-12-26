@@ -266,6 +266,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <a class="sec" href="#troubleshooting">Troubleshooting</a>
   <a class="sec" href="#extending">Extending</a>
   <span class="nav-sep"></span>
+  <a class="util" href="try.html">Try with your SQL</a>
   <a class="util" href="index.html">Live demo</a>
   <a class="util" href="recipes.html">Recipes</a>
   <a class="util" href="https://github.com/orapli/erdscope">GitHub</a>
@@ -411,7 +412,10 @@ erdscope mysql://readonly@127.0.0.1:3306/myapp_production \
 erdscope postgres://readonly@127.0.0.1:5432/myapp_production -o erd.html
 
 # SQLite: just point at the file — no server, nothing to install
-erdscope sqlite:///path/to/app.db -o erd.html</code></pre>
+erdscope sqlite:///path/to/app.db -o erd.html
+
+# no database at hand: a .sql file with CREATE TABLE statements
+erdscope schema.sql -o erd.html</code></pre>
 </div>
 <p>Open the resulting <code>erd.html</code> in any browser — it's a single file with everything
 inlined, so it can be emailed, committed to a wiki, or dropped into a shared drive.</p>
@@ -490,9 +494,10 @@ verified against:</p>
 <tr><td>PostgreSQL</td><td><strong>16</strong> — real-server integration tests in CI (<code>pg_catalog</code>/<code>information_schema</code>)</td></tr>
 <tr><td>SQLite</td><td>the <code>sqlite3</code> module bundled with CPython (any supported 3.x)</td></tr>
 <tr><td>Rails <code>schema.rb</code></td><td>the format Rails <strong>7.x / 8.x</strong> writes (<code>ActiveRecord::Schema[7.x]</code>, and the classic un-versioned header)</td></tr>
-<tr><td>Rails models</td><td>the association DSL as of Rails <strong>7.x / 8.x</strong> — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>, <code>through:</code>, <code>polymorphic:</code>, STI, concerns, custom base classes; also exercised against Mastodon's real codebase. Dynamically computed definitions (and <code>structure.sql</code>) are out of scope</td></tr>
+<tr><td>Rails models</td><td>the association DSL as of Rails <strong>7.x / 8.x</strong> — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>, <code>through:</code>, <code>polymorphic:</code>, STI, concerns, custom base classes; also exercised against Mastodon's real codebase. Dynamically computed definitions (and <code>structure.sql</code>, which you can pass as a <code>.sql</code> file instead) are out of scope</td></tr>
 <tr><td>Prisma</td><td>the schema language as of Prisma <strong>5 / 6</strong> — <code>@map</code>/<code>@@map</code>, enums, named relations, implicit and explicit m2m, self-relations, composite <code>@@id</code>/<code>@@unique</code>, <code>@@schema</code></td></tr>
 <tr><td>Django</td><td>models as of Django <strong>4.2 / 5.x</strong> — FK / OneToOne / M2M (incl. <code>through=</code>), abstract bases, <code>db_table</code>/<code>db_column</code>, <code>GenericForeignKey</code> (kept as a polymorphic marker); a swappable <code>AUTH_USER_MODEL</code> FK keeps its column and skips the edge</td></tr>
+<tr><td>SQL files (<code>schema.sql</code>, <code>sources[].type: sql</code>)</td><td><code>CREATE TABLE</code>, <code>ALTER TABLE</code>, <code>CREATE INDEX</code> and <code>COMMENT ON</code> as written by <code>pg_dump</code> 16, <code>mysqldump</code> (MariaDB) and <code>sqlite3 .schema</code>, plus SQL Server scripts and hand-written DDL</td></tr>
 <tr><td>DBML (<code>sources[].type: dbml</code>)</td><td>the syntax documented at <a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> — <code>Table</code>/column settings (<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/inline <code>ref</code>), composite PK via <code>indexes { (a, b) [pk] }</code>, standalone and block <code>Ref</code> (all four symbols), <code>Enum</code> (recognized, consumed). <code>TableGroup</code>, a standalone <code>Note</code> object, and a composite (multi-column) <code>Ref</code> are out of scope this round — see <a href="#input-sources">Typed input sources</a></td></tr>
 <tr><td>Mermaid <code>erDiagram</code> (<code>sources[].type: mermaid.er</code>)</td><td>the <a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram syntax</a> — entity blocks (<code>PK</code>/<code>FK</code>/<code>UK</code>, quoted comments) and relationship lines (all crow's-foot cardinality combinations, solid or dotted line). A single standalone <code>.mmd</code>/<code>.mermaid</code> file only — no Markdown-fence extraction yet</td></tr>
 <tr><td>SQLAlchemy (<code>sources[].type: sqlalchemy.models</code>)</td><td>declarative models in both the classic <code>declarative_base()</code> and the 2.0 <code>DeclarativeBase</code> styles — <code>Column(...)</code>/<code>mapped_column(...)</code> with explicit type objects, <code>ForeignKey</code>, <code>relationship(secondary=...)</code> many-to-many. Static AST analysis (never imports the models). 2.0 annotation-only columns and relationships are read from <code>Mapped[...]</code> — type, nullability, target class, and cardinality</td></tr>
@@ -559,7 +564,7 @@ for a fully annotated sample (based on the live demo's schema) with every key ex
 <code>--models</code>/config <code>models</code> auto-detect what kind of project a path is (a Rails
 <code>app/models</code> dir, a <code>schema.prisma</code>, a Django project, a Laravel app, a
 directory of SQLAlchemy models — or, since a path can also be a <code>db/schema.rb</code>
-<em>file</em>, a static Rails schema dump). The config-only
+<em>file</em>, a static Rails schema dump, or a <a href="#sql-files"><code>.sql</code> file</a>). The config-only
 <code>sources:</code> key is the typed alternative: a list of <code>{ id, type, path }</code>
 objects, each naming its own <code>type</code> so nothing needs detecting. It's independent of
 <code>models</code> — both apply if both are given, in the order <code>sources</code> (declared
@@ -628,6 +633,20 @@ a machine-derived one, but a parsed <code>schema.rb</code> foreign key beats a b
 machine-derived name. A <code>schema.rb</code>-derived foreign key that a model's
 <code>belongs_to</code> also declares merges into one edge (the model's name wins, provenance
 becomes <code>declared</code>) — the same reconciliation a live DB FK already gets.
+</p>
+<p id="sql-files">
+<strong><code>sql</code></strong> reads a <code>.sql</code> file: <code>pg_dump -s</code>,
+<code>mysqldump --no-data</code>, SQLite's <code>.schema</code>, SQL Server scripts, Rails'
+<code>structure.sql</code>, or DDL you wrote yourself. Pass it in place of the database URL
+(<code>erdscope schema.sql</code>), as <code>--models schema.sql</code>, or here with
+<code>type: sql</code>. The file is only read, never executed. Tables, columns, defaults, comments,
+keys, indexes and foreign keys are taken from <code>CREATE TABLE</code>, <code>ALTER TABLE</code>,
+<code>CREATE INDEX</code> and <code>COMMENT ON</code>, in file order; data, functions, views and
+partitions are skipped. A part that can't be used, such as a reference to a table that isn't in the
+file, is reported with its line number. A foreign key over several columns is drawn as one relation
+per column, and an index on an expression is left out. <code>sql</code> has the same authority as
+<code>rails.schema</code>. To look at a file without installing anything, use the
+<a href="try.html">browser page</a>, which reads SQL the same way and sends nothing over the network.
 </p>
 <p>
 <strong><code>dbml</code></strong> statically parses a <a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">DBML</a> file — tables, columns, indexes, primary keys (including a
@@ -844,7 +863,8 @@ two aliased <code>belongs_to</code> on different FK columns, like Rails' <code>:
 <strong>more than one</strong> relation is a hard error naming the note's <code>id</code> — never a
 silent guess at which edge you meant.</li>
 <li><strong><code>global</code></strong> — <code>{ type: global }</code>. Shown in the diagram's
-legend/overview panel, always visible regardless of which tables are checked/hidden.</li>
+legend and, while no table is selected, in the schema overview in the right pane — regardless of
+which tables are checked/hidden.</li>
 </ul>
 <p>
 <strong>Validation is two-pass</strong>, exactly like <code>tables:</code> above: syntax is checked
@@ -921,9 +941,9 @@ naming something <code>tables:</code> <em>removes</em> is correctly a hard error
 <p>
 In the viewer, a group's frame sits behind the diagram (nodes and edges are always drawn on top,
 so it never gets in the way of clicking/dragging a table) and tracks its members live as they're
-moved. Drag the group's title chip to move every member together in one motion. A "Groups" toolbar
-toggle shows/hides every frame at once — it's hidden entirely when the config has no
-<code>groups:</code>, so a plain schema's toolbar looks exactly as it did before this feature. Both
+moved. Drag the group's title chip to move every member together in one motion. A "Groups" switch
+in View settings shows/hides every frame at once — it's hidden entirely when the config has no
+<code>groups:</code>. Both
 PNG and SVG exports include the visible frames.
 </p>
 <p>
@@ -944,11 +964,11 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <pre><code>erdscope [mysql://user@host/db | postgres://user@host/db | sqlite:///file.db | demo] [options]</code></pre>
 <table>
 <tr><th>Argument</th><th>Description</th></tr>
-<tr><td><code>mysql://…</code>, <code>postgres://…</code>, or <code>sqlite:///…</code></td><td>Positional. Database connection URL. <code>postgres://</code> accepts an optional <code>?schema=name</code> (default <code>public</code>); <code>postgresql://</code> works too. <code>sqlite:///path/to/app.db</code> reads a local file via the built-in <code>sqlite3</code> module (no server, nothing to install). MySQL/PostgreSQL/SQLite can also be assembled from <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> in the config file (no password field there; for <code>engine: sqlite</code>, <code>database</code> is a file path and <code>host</code>/<code>port</code>/<code>user</code> don't apply — see <a href="#config-file">Config file</a>).</td></tr>
+<tr><td><code>mysql://…</code>, <code>postgres://…</code>, <code>sqlite:///…</code>, or <code>schema.sql</code></td><td>Positional. Database connection URL, or a <code>.sql</code> file with <code>CREATE TABLE</code> statements (see <a href="#sql-files">SQL files</a>). <code>postgres://</code> accepts an optional <code>?schema=name</code> (default <code>public</code>); <code>postgresql://</code> works too. <code>sqlite:///path/to/app.db</code> reads a local file via the built-in <code>sqlite3</code> module (no server, nothing to install). MySQL/PostgreSQL/SQLite can also be assembled from <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> in the config file (no password field there; for <code>engine: sqlite</code>, <code>database</code> is a file path and <code>host</code>/<code>port</code>/<code>user</code> don't apply — see <a href="#config-file">Config file</a>).</td></tr>
 <tr><td><code>demo</code></td><td>Positional. Generate from a bundled sample e-commerce database instead of a real one — builds a throwaway SQLite copy in a temp directory, runs the normal pipeline, and opens the result in a browser. Every other option in this table still applies. Config auto-discovery is force-disabled and an explicit <code>--config</code> is ignored with a warning, so the demo always looks the same regardless of the cwd. Default output is <code>erd_demo.html</code> (not <code>erd.html</code>), so it never clobbers a real run's output</td></tr>
 <tr><td><code>-o, --output OUTPUT</code></td><td>Output HTML file (default: <code>erd.html</code>)</td></tr>
 <tr><td><code>--no-html</code></td><td>Skip the HTML diagram entirely and write only the other requested outputs — useful in CI when the run exists to produce <code>--emit-*</code> files or an <code>--excel</code> workbook. At least one of <code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> is required, otherwise the run would produce nothing and exits with an error. Not combinable with <code>-o/--output</code></td></tr>
-<tr><td><code>--models PATH</code></td><td>Merge association semantics parsed from application code: a Rails project (or <code>app/models</code> dir), a <code>schema.prisma</code>, a Django project, a SQLAlchemy models dir, a Laravel <code>app/Models</code> dir, or a Rails <code>db/schema.rb</code> file — source auto-detected. Repeatable to merge several frameworks; later ones win on ties. For an unambiguous, typed alternative see config <a href="#input-sources"><code>sources:</code></a></td></tr>
+<tr><td><code>--models PATH</code></td><td>Merge association semantics parsed from application code: a Rails project (or <code>app/models</code> dir), a <code>schema.prisma</code>, a Django project, a SQLAlchemy models dir, a Laravel <code>app/Models</code> dir, a Rails <code>db/schema.rb</code> file, or a <code>.sql</code> file — source auto-detected. Repeatable to merge several frameworks; later ones win on ties. For an unambiguous, typed alternative see config <a href="#input-sources"><code>sources:</code></a></td></tr>
 <tr><td><code>--adapter PATH</code></td><td>Load a Python plugin that registers a custom database adapter (<code>DBAdapter</code>) and/or framework overlay (<code>FrameworkOverlay</code>) — see <a href="#extending">Extending</a>. Repeatable; also settable as config <code>adapters</code></td></tr>
 <tr><td><code>--excel FILE.xlsx</code></td><td>Also write a table-definition workbook: an overview sheet plus one sheet per table</td></tr>
 <tr><td><code>--excel-template FILE.xlsx</code></td><td>Override the workbook's colors/fonts/borders from a template <code>.xlsx</code> — see <a href="#excel-template">Exports</a> for the 5-cell contract. Has no effect (and prints a warning) without <code>--excel</code></td></tr>
@@ -957,7 +977,7 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <tr><td><code>--diff SNAPSHOT.json</code></td><td>Compare this run against a saved <code>--emit-json</code> snapshot instead of generating any output — see <a href="#diff">Exports</a>. CLI-only (no config key). Not combinable with <code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code></td></tr>
 <tr><td><code>--diff-provenance</code></td><td>With <code>--diff</code>, also compare association provenance/sources (ignored by default)</td></tr>
 <tr><td><code>--diff-exit-zero</code></td><td>With <code>--diff</code>, exit 0 even when a difference is found</td></tr>
-<tr><td><code>--diff-format text|json</code></td><td>With <code>--diff</code>, render as human-readable text (default) or deterministic JSON</td></tr>
+<tr><td><code>--diff-format text|json|markdown</code></td><td>With <code>--diff</code>, render as human-readable text (default), deterministic JSON, or Markdown with a Mermaid diagram</td></tr>
 <tr><td><code>--diff-html FILE.html</code></td><td>With <code>--diff</code>, also write the difference as an interactive diagram — see <a href="#diff-html">Visual diff</a></td></tr>
 <tr><td><code>--lint</code></td><td>Review the schema and print the findings — see <a href="#lint">Schema lint</a></td></tr>
 <tr><td><code>--lint-fail</code></td><td>With <code>--lint</code>, exit 1 when there is at least one warning</td></tr>
@@ -969,6 +989,7 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <tr><td><code>--emit-mermaid FILE.mmd</code></td><td>Also write a Mermaid <code>erDiagram</code> export of the schema (tables/columns/PK-FK markers/relationships) — see <a href="#emit-mermaid">Exports</a>. Use <code>-</code> for stdout. Does not include notes/groups. The HTML is still generated unless <code>--no-html</code> is passed</td></tr>
 <tr><td><code>--emit-plantuml FILE.puml</code></td><td>Also write a PlantUML entity-relationship export of the schema (tables/columns/PK-FK markers/relationships) — see <a href="#emit-plantuml">Exports</a>. Use <code>-</code> for stdout. Does not include notes/groups. The HTML is still generated unless <code>--no-html</code> is passed</td></tr>
 <tr><td><code>--max-rows N</code></td><td>Max column rows shown per table before scrolling (default: 15)</td></tr>
+<tr><td><code>--lang CODE</code></td><td>Language the diagram page opens in, e.g. <code>ja</code>. Default: the language of the reader's browser. Readers can switch in View settings. Config key <code>lang</code></td></tr>
 <tr><td><code>--only 'user*,post*'</code></td><td>Include only tables matching the glob pattern(s). Repeatable; comma-separated lists accepted</td></tr>
 <tr><td><code>--exclude '*_logs'</code></td><td>Exclude tables matching the glob pattern(s). Same syntax as <code>--only</code></td></tr>
 <tr><td><code>--infer-fk</code></td><td>Guess relations from <code>*_id</code> column names when no real association/FK backs them. Off by default — see <a href="#faq-infer-fk">Troubleshooting</a></td></tr>
@@ -1008,11 +1029,17 @@ not the CLI that produced it. Try each control against the
 <h3 id="viewer-panes">Panes <a class="anchor-link" href="#viewer-panes">#</a></h3>
 <p>The page is three panes: <strong>Tables</strong> (left) — the full table list with checkboxes
 and search — the <strong>diagram</strong> (center), and <strong>Details</strong> (right) — columns,
-indexes, and associations for whatever's selected.</p>
+indexes, and associations for whatever's selected. With nothing selected, it shows a <strong>schema
+overview</strong>: size, the most connected tables, <code>--lint</code> findings and <code>global</code>
+notes. Click a table name there to jump to it.</p>
 <ul>
 <li><strong>Resize</strong> — drag the thin divider between a side pane and the diagram (width is clamped between 140px and 560px).</li>
 <li><strong>Collapse / expand</strong> — the ◀/▶ button in a pane's title bar collapses it; a small tab reappears on that edge to bring it back.</li>
 <li>Pane widths and collapsed state are remembered by your browser for next time you open this diagram.</li>
+<li><strong>Legend / Controls</strong> (top left of the diagram) explains the lines and gestures. It starts closed; click it to open it.</li>
+<li><strong><span class="btn-example">⚙ View settings</span></strong> (bottom right) holds everything about how the diagram looks: columns, names, layout, Auto-expand, dark mode and language.</li>
+<li><strong>On a phone</strong> (760px wide or less) the diagram fills the screen. The table list slides in from the left tab, and tapping a table opens its details from the bottom. The toolbar and the top bar scroll sideways.</li>
+<li><strong>Touch</strong> — drag to pan, pinch to zoom, tap to select, double-tap to focus. To move a table, tap it first, then drag it.</li>
 </ul>
 
 <h3 id="viewer-focus">Focus &amp; exploration <a class="anchor-link" href="#viewer-focus">#</a></h3>
@@ -1029,7 +1056,7 @@ showing into the overview, then exits focus.</p>
 <tr><th>Control</th><th>Options</th><th>Effect</th></tr>
 <tr><td>Depth</td><td><code>1</code> / <code>2</code> / <code>3</code> / <code>∞</code></td><td>How many relation hops out from the focused table to include</td></tr>
 <tr><td>Direction</td><td><code>Both</code> / <code>Deps</code> / <code>Dependents</code></td><td><code>Deps</code> follows what this table depends on (parents it references via FK); <code>Dependents</code> follows what depends on this table (children referencing it). This also governs each table's <code>⊕</code> button, regardless of Auto-expand.</td></tr>
-<tr><td>Auto-expand</td><td>toolbar checkbox</td><td>When on, every <em>checked</em> table in the overview acts as a traversal root, pulling in its neighbors up to the current depth/direction. Focus mode always expands from the focused table regardless of this setting.</td></tr>
+<tr><td>Auto-expand</td><td>checkbox in View settings</td><td>When on, every <em>checked</em> table in the overview acts as a traversal root, pulling in its neighbors up to the current depth/direction. Focus mode always expands from the focused table regardless of this setting.</td></tr>
 </table>
 <p>Turning Auto-expand <strong>off</strong> stops it from expanding any further — it does not
 retract what it had already pulled in. Those tables stay on screen with a finer dashed
@@ -1050,7 +1077,7 @@ repeatedly toggling it on and off can't gradually creep the display outward.</p>
 (respecting the current direction) as a one-off — it doesn't itself become a new expansion root, so
 one click can't cascade the whole schema in.</p>
 <img class="shot" loading="lazy" src="img/focus.png" alt="Focused view on the orders table at depth 2, Deps direction, showing orders and its upstream dependencies (shipments, users, addresses)">
-<p class="cap">Focused on <code>orders</code> — depth 2, <code>Deps</code> direction. The focus bar shows both settings; the toolbar's depth/direction controls only appear while focused or Auto-expand is on.</p>
+<p class="cap">Focused on <code>orders</code> — depth 2, <code>Deps</code> direction. The focus bar shows both settings; in the overview, the same controls are in View settings (Depth only while Auto-expand is on).</p>
 
 <h3 id="viewer-hiding">Hiding tables — two levels <a class="anchor-link" href="#viewer-hiding">#</a></h3>
 <p>erdscope has two independent ways to remove a table from view, with different strength:</p>
@@ -1073,7 +1100,7 @@ your browser and are captured in named views and share links.</p>
 <p>There are two different search boxes, and they do different things:</p>
 <div class="grid-cards">
 <div class="card"><h4>Filter (left pane, "Search tables / columns…")</h4><p>Matches table name, column name, column comment, table comment, and any <a href="#notes">note</a> attached to a table, its relations, or the whole diagram. Live-filters the table list as you type. <strong>Enter</strong> jumps to the best match in the diagram (pulling it back into view if needed) and highlights the matched column.</p></div>
-<div class="card"><h4>Highlight (toolbar, "Highlight…")</h4><p>Mostly the same match fields, but never removes anything from view — it marks matching tables/columns and dims the rest, purely as an overlay. It also matches table/relation notes, but — since it can only mark diagram nodes — not a <code>global</code> note, which has no table of its own; use the filter box for that. <strong>Enter</strong>/<strong>Shift+Enter</strong> step to the next/previous match. Unlike selection, a Highlight query is preserved into PNG/SVG exports.</p></div>
+<div class="card"><h4>Highlight (<code>🔍</code>, bottom left)</h4><p>Mostly the same match fields, but never removes anything from view — it marks matching tables/columns and dims the rest, purely as an overlay. It also matches table/relation notes, but — since it can only mark diagram nodes — not a <code>global</code> note, which has no table of its own; use the filter box for that. <strong>Enter</strong>/<strong>Shift+Enter</strong> step to the next/previous match. Unlike selection, a Highlight query is preserved into PNG/SVG exports.</p></div>
 </div>
 <p>Each box has its own, independent <code>Aa</code> (match case) and <code>.*</code> (regular
 expression) toggle — turning on regex mode in the filter box doesn't affect the Highlight box.</p>
@@ -1083,35 +1110,35 @@ expression) toggle — turning on regex mode in the filter box doesn't affect th
 <h3 id="viewer-layout">Layout &amp; selection <a class="anchor-link" href="#viewer-layout">#</a></h3>
 <ul>
 <li><strong>Pan</strong> — drag empty canvas, or two-finger scroll.</li>
-<li><strong>Zoom</strong> — pinch / Ctrl+scroll, or the toolbar <code>+</code> / <code>−</code> / <code>1:1</code> / <code>⊡ Fit</code> buttons.</li>
+<li><strong>Zoom</strong> — pinch / Ctrl+scroll, or the toolbar <code>+</code> / <code>−</code> / <code>⊡</code> (fit all) buttons; <code>1:1</code> is in View settings.</li>
 <li><strong>Multi-select</strong> — click selects one table; <kbd>Shift</kbd>-click or <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>-click adds/removes it from the selection; <kbd>Shift</kbd>-drag from empty canvas draws a rubber-band. Clicking empty canvas deselects everything.</li>
 <li><strong>Drag to move</strong> — dragging a selected table moves the whole selection together. Dragged edges snap to nearby tables' edges/centers within a few pixels, drawn as red guide lines (Figma-style) — hold <kbd>Alt</kbd> to disable snapping for a drag.</li>
 <li><strong><a href="#groups">Group</a> drag</strong> — dragging a group's title chip moves every member of that group together (no snapping); the group's frame tracks along, live.</li>
 <li><strong>Align / distribute</strong> — with 2+ tables selected, the right pane offers <span class="btn-example">⇤ Left</span> / <span class="btn-example">⇡ Top</span> / <span class="btn-example">↔ Center</span> / <span class="btn-example">↕ Middle</span>; with 3+ selected, <span class="btn-example">⇔ Horiz.</span> / <span class="btn-example">⇕ Vert.</span> distribute becomes available too (it keeps the two outermost tables fixed and equalizes the gaps between the rest). If the selected tables are together wider than the span they occupy, there's no such arrangement without overlap, so distribute does nothing rather than shove the far end outward — spread the selection out first. Aligning is never refused for overlapping (left-aligning a row stacks it, exactly as in a drawing tool), but when an align or distribute puts tables on top of each other that weren't before, the toast says how many and the affected tables flash — undo reverts it.</li>
-<li><strong>Layout orientation</strong> — a toolbar control next to <code>↺</code> / Auto-tidy that chooses how overview auto-layout packs the graph. It is <em>not</em> the same as top-bar <strong>Direction</strong> (Both / Deps / Dependents), which only controls relation <em>traversal</em> for Auto-expand and focus depth.
+<li><strong>Layout orientation</strong> — a choice in View settings, next to <code>↺ Rearrange</code> and Auto-tidy, that decides how overview auto-layout packs the graph. It is <em>not</em> the same as <strong>Direction</strong> (Both / Deps / Dependents), which only controls relation <em>traversal</em> for Auto-expand and focus depth.
   <ul>
     <li><strong>Vertical</strong> (default) — the classic top/bottom BFS depth-row packing. Missing, old, or invalid saved values fall back here.</li>
     <li><strong>Horizontal</strong> — hub near the center of each connected component; whole depth-1 branches go left or right by subtree load (dependencies prefer left, dependents prefer right as a weak tie-break), with deeper tables progressing outward on that side.</li>
     <li><strong>Auto</strong> — on each overview full layout (Layout change, <code>↺</code>, or Auto-tidy full re-pack), scores a small fixed set of Vertical and Horizontal candidates against the current viewport and picks deterministically. Ranking: no overlap / no group-frame intrusion first, then materially better fit scale, then shorter total edge length. Near-ties prefer <strong>Vertical</strong> (documented relative tolerances). Does not re-evaluate on window resize alone.</li>
   </ul>
   Layout applies to the <strong>overview only</strong>: Auto-tidy full re-packs and overview <code>↺</code> honor it. <strong>Focus mode always uses the Vertical hub-spoke layout</strong> and disables the Layout control while focused. Changing Layout (or pressing overview <code>↺</code>) replaces manual coordinates, runs one full re-layout, renders once, and re-fits the viewport — even when Auto-tidy is off. Undo restores prior positions but does <em>not</em> change the selected Layout policy. Named views and share links store the policy under a short key and restore saved positions without re-packing until the next explicit layout action.</li>
-<li><strong>Auto-tidy</strong> — a toolbar toggle that rearranges the overview and replaces manual positions automatically whenever the displayed tables or their sizes change (default off, so manual placement is never touched unless you turn it on). The <code>↺</code> button re-lays-out immediately on demand and always re-fits the viewport, regardless of Auto-tidy. Both use the current Layout orientation in the overview.</li>
+<li><strong>Auto-tidy</strong> — a switch in View settings that rearranges the overview and replaces manual positions automatically whenever the displayed tables or their sizes change (default off, so manual placement is never touched unless you turn it on). The <code>↺</code> button re-lays-out immediately on demand and always re-fits the viewport, regardless of Auto-tidy. Both use the current Layout orientation in the overview.</li>
 <li><strong>Undo/redo</strong> — toolbar <code>↶</code>/<code>↷</code> buttons or <kbd>Ctrl/Cmd+Z</kbd> / <kbd>Ctrl/Cmd+Shift+Z</kbd> (or <kbd>Ctrl/Cmd+Y</kbd>). Covers table position changes only (not the Layout orientation choice); the history clears whenever you enter/exit focus or load a saved view, since those replace the whole layout.</li>
 </ul>
 <img class="shot" loading="lazy" src="img/multiselect.png" alt="Three tables (payments, shipments, order_coupons) multi-selected and highlighted blue, with the right pane's Align and Distribute button groups both enabled">
 <p class="cap">Three tables selected — with 3+, both <strong>Align</strong> and <strong>Distribute</strong> are available (2 selected enables Align only).</p>
 
 <h3 id="viewer-columns">Column display modes <a class="anchor-link" href="#viewer-columns">#</a></h3>
-<p>A toolbar control switches every table between <code>All</code> columns, <code>PK/FK</code> only,
+<p>View settings switches every table between <code>All</code> columns, <code>PK/FK</code> only,
 and <code>Name</code> only (table names, no columns). Each node also has its own <code>▤</code>
 button that cycles <em>that one table's</em> mode independently — handy for zooming in on one big
 table while keeping the rest compact. A global mode change resets any per-table overrides.</p>
-<img class="shot" loading="lazy" src="img/colmodes.png" alt="Diagram with every table in PK/FK mode showing only key columns, except categories which has been individually switched to Name mode; the PK/FK button is active in the toolbar below">
-<p class="cap">Everything in <code>PK/FK</code> mode (selected in the toolbar), with <code>categories</code> individually overridden to <code>Name</code> via its <code>▤</code> button. Each node&#39;s “+N cols” counts its collapsed columns.</p>
+<img class="shot" loading="lazy" src="img/colmodes.png" alt="Diagram with every table in PK/FK mode showing only key columns, except categories which has been individually switched to Name mode; chosen in View settings">
+<p class="cap">Everything in <code>PK/FK</code> mode (selected in View settings), with <code>categories</code> individually overridden to <code>Name</code> via its <code>▤</code> button. Each node&#39;s “+N cols” counts its collapsed columns.</p>
 
 <h3 id="viewer-names">Logical names <a class="anchor-link" href="#viewer-names">#</a></h3>
 <p>A table's DB comment doubles as a searchable "logical name" — e.g. <code>users（Customer accounts）</code>.
-A toolbar toggle picks <code>Both</code> / <code>Physical</code> / <code>Logical</code> for the live
+View settings picks <code>Both</code> / <code>Physical</code> / <code>Logical</code> for the live
 view. Exports have their <em>own</em>, independent Both/Phys./Log. choice inside the export panel
 (see <a href="#exports">Exports</a>) — changing what you're looking at doesn't change what gets
 exported, and vice versa.</p>
@@ -1119,26 +1146,26 @@ exported, and vice versa.</p>
 <p class="cap"><code>Logical</code> mode — every table shows its logical name (DB comment). <code>shipments</code> has no comment, so it naturally falls back to its physical name.</p>
 
 <h3 id="viewer-views">Named views &amp; share links <a class="anchor-link" href="#viewer-views">#</a></h3>
-<p><span class="btn-example">💾 Save</span> prompts for a name and stores the current view under it
+<p>Open the <span class="btn-example">Views ▾</span> menu in the top bar. <span class="btn-example">💾 Save this view</span> prompts for a name and stores the current view under it
 (an existing name overwrites). A saved view captures: excluded tables, banned tables, any tables
 kept on screen after Auto-expand was turned off, Auto-expand, depth, direction, column mode, and
 every currently-displayed table's position.</p>
 <div class="note"><strong>What a saved view does <em>not</em> capture</strong>
 Name mode (Both/Physical/Logical), dark mode, max-rows, and label visibility are not part of a
 saved view or share link — they're separate, page-wide preferences.</div>
-<p>Load a saved view from the <span class="btn-example">Views…</span> dropdown, or delete it with
-<code>🗑</code>. <span class="btn-example">🔗</span> copies a <strong>share link</strong> — the current
+<p>Load a saved view from the <span class="btn-example">Views…</span> list, or delete it with
+<span class="btn-example">🗑 Delete the selected view</span>. <span class="btn-example">🔗 Share</span> copies a <strong>share link</strong> — the current
 view, JSON-encoded, appended to the page's own URL. Opening that link reproduces the view
 automatically, so you can paste it straight into a PR description or chat.</p>
-<img class="shot" loading="lazy" src="img/views.png" alt="The top bar right after saving a view named Order fulfillment: the Views selector shows the applied view, next to the Save, delete, and share-link buttons">
-<p class="cap">The top bar right after saving “Order fulfillment” — the selector shows the applied view, next to <span class="btn-example">💾 Save</span>, <code>🗑</code> (delete), and <code>🔗</code> (share link).</p>
+<img class="shot" loading="lazy" src="img/views.png" alt="The Views menu right after saving a view named Order fulfillment, with the applied view selected above the save and delete buttons">
+<p class="cap">The Views menu right after saving “Order fulfillment”. The list shows the applied view.</p>
 
 <h3 id="viewer-edges">Edge types <a class="anchor-link" href="#viewer-edges">#</a></h3>
 <p><strong>Routing:</strong> relation lines prefer a <strong>straight segment</strong> between table borders whenever the path is clear — including nearby tables, diagonals, and pairs that consolidate several associations. When another displayed table blocks the direct line, the line takes a <strong>right-angled detour</strong> around the tables. Detours are planned together, so they run in separate parallel lanes, attach at separate points and cross as little as possible. While you drag a table its lines follow with a simpler route; they are re-planned when you drop it. On very large diagrams (several hundred relations), some lines keep the simpler route. <strong>Self-relations</strong> keep a compact loop. Association count is never encoded by curvature; group frames are visual containers, not routing obstacles.</p>
 <p>Three kinds of relation feed the diagram, but they render as <strong>two</strong> distinct line
 styles on the canvas, plus badges in the Details pane:</p>
 <ul>
-<li><strong>Solid line</strong> — the default: a declared association (from <code>--models</code>), a real DB FK constraint, or a foreign key statically parsed from a Rails <code>db/schema.rb</code> (<a href="#input-sources"><code>sources[].type: rails.schema</code></a>). On the canvas these all look the same; the Details pane's association list distinguishes them with a <span class="badge badge-dbfk">DB FK</span> badge for constraint-backed edges, a <span class="badge badge-schemafk">schema FK</span> badge for a <code>schema.rb</code>-derived edge, or no badge for a plain declared association.</li>
+<li><strong>Solid line</strong> — the default: a declared association (from <code>--models</code>), a real DB FK constraint, or a foreign key statically parsed from a Rails <code>db/schema.rb</code> (<a href="#input-sources"><code>sources[].type: rails.schema</code></a>) or a <code>.sql</code> file. On the canvas these all look the same; the Details pane's association list distinguishes them with a <span class="badge badge-dbfk">DB FK</span> badge for constraint-backed edges, a <span class="badge badge-schemafk">schema FK</span> badge for an edge from <code>schema.rb</code> or a <code>.sql</code> file, or no badge for a plain declared association.</li>
 <li><strong>Dashed line</strong> — a many-to-many relation (only reachable via a join table / <code>has_and_belongs_to_many</code> / <code>through</code>, no direct <code>belongs_to</code>/<code>has_one</code>).</li>
 <li><strong>Faint dotted line</strong> — a name-based guess from <code>--infer-fk</code>, shown only when every association backing that edge is inferred. Marked with a <span class="badge badge-inf">inferred</span> badge in the Details pane. The column-list "FK" badge is <em>never</em> granted by inference alone — only a real association earns it.</li>
 </ul>
@@ -1240,12 +1267,12 @@ is masked the same way until the config is pruned. See <a href="#viewer-save-cha
 JSON &amp; Updated HTML</a> below for what gets exported and why.</div>
 
 <h3 id="viewer-shortcuts">Keyboard shortcuts <a class="anchor-link" href="#viewer-shortcuts">#</a></h3>
-<p>This is the complete list — there's no shortcut for zoom, save, or export. The toolbar's
+<p>This is the complete list — there's no shortcut for zoom, save, or export. The top bar's
 <span class="btn-example">?</span> button shows a condensed version of it right inside the
 viewer, along with the mouse gestures and a link back to this manual.</p>
 <table>
 <tr><th>Key</th><th>Action</th></tr>
-<tr><td><kbd>Esc</kbd></td><td>Context-dependent, in order: close an open toolbar menu (Export or <span class="btn-example">?</span> help) → clear the filter box if it's focused and non-empty → clear the Highlight box the same way → exit focus mode → otherwise, deselect everything</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Context-dependent, in order: close an open menu → clear the filter box if it's focused and non-empty → clear the Highlight box the same way → exit focus mode → otherwise, deselect everything</td></tr>
 <tr><td><kbd>Ctrl/Cmd+Z</kbd></td><td>Undo the last layout change</td></tr>
 <tr><td><kbd>Ctrl/Cmd+Shift+Z</kbd> or <kbd>Ctrl/Cmd+Y</kbd></td><td>Redo</td></tr>
 <tr><td><kbd>Enter</kbd> (in the filter box)</td><td>Jump to the best matching table/column</td></tr>
@@ -1253,12 +1280,18 @@ viewer, along with the mouse gestures and a link back to this manual.</p>
 </table>
 
 <h3 id="viewer-dark">Dark mode <a class="anchor-link" href="#viewer-dark">#</a></h3>
-<p>The <code>🌙</code> toolbar button toggles dark mode for the diagram. It's a manual toggle only —
-the viewer does not follow your OS/browser color scheme automatically — and your choice is
-remembered by your browser for next time. Exports (PNG/SVG) always render with the light palette,
+<p>The viewer follows your OS/browser color scheme until you press <code>🌙</code> in View settings.
+From then on, your choice is remembered by your browser for this diagram. Exports (PNG/SVG) always render with the light palette,
 regardless of which mode you're currently viewing in.</p>
 <img class="shot" loading="lazy" src="img/darkmode.png" alt="The viewer in dark mode: all three panes turn dark, including badges and design notes in the orders detail panel on the right">
 <p class="cap">Dark mode via the <code>🌙</code> toggle — the diagram, both panes, badges, and notes all switch palette (independent of this manual&#39;s own theme).</p>
+
+<h3 id="viewer-language">Language <a class="anchor-link" href="#viewer-language">#</a></h3>
+<p>The page opens in the language of your browser: English or Japanese, English for all others.
+Choose another under View settings; your browser remembers it.
+<code>--lang ja</code> or <code>lang: ja</code> in the config sets the language a generated page opens in.
+Table names, comments and notes are never translated, and exported data keeps its English headers.
+To add a language, see <a href="https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md#translations">Translations</a>.</p>
 
 <h3 id="viewer-print">Print <a class="anchor-link" href="#viewer-print">#</a></h3>
 <p>There's no dedicated print button — use your browser's own print command
@@ -1268,7 +1301,7 @@ bar) automatically, leaving just the diagram on a plain white background.</p>
 
 <section id="exports" class="prose">
 <h2>Exports <a class="anchor-link" href="#exports">#</a></h2>
-<p class="section-lead">The toolbar's <span class="btn-example">⬇ Export</span> button opens a panel with image options
+<p class="section-lead">The top bar's <span class="btn-example">⬇ Export</span> button opens a panel with image options
 at the top and, below them, the <strong>Diagram</strong>, <strong>Schema markup</strong>, and
 <strong>Save proposed changes</strong> groups — one row per format, each with separate
 <strong>Copy</strong> and <strong>Download</strong> buttons. Copying and downloading were deliberately split into distinct
@@ -1435,7 +1468,7 @@ cannot detect.</p>
 href="#viewer-tobe">Proposed schema (ToBe)</a> is auto-saved to your browser's LocalStorage as
 you go, and restored the next time you open this same diagram (see <a href="#viewer-drafts">Drafts
 in LocalStorage</a> below) — but LocalStorage never leaves your browser. To turn those edits into a file you can commit, attach, or feed back
-into the CLI, use the toolbar's <span class="btn-example">⬇ Export</span> menu's <strong>Save
+into the CLI, use the top bar's <span class="btn-example">⬇ Export</span> menu's <strong>Save
 proposed changes</strong> section, or the status indicator that sits next to the Export button
 at all times: <code>✓ Changes exported</code> (green) when nothing is pending, or <code>⚠️
 Unexported changes</code> (amber) as soon as you edit a note or add a proposed table/column.</p>
@@ -1514,7 +1547,9 @@ top-level <code>format</code>/<code>schema</code>). When the snapshot's own
 <code>fingerprint</code> matches this run's, the two are trivially identical and the full
 comparison is skipped. <code>--diff-format text</code> (default) prints a summary count plus
 <code>+added</code>/<code>-removed</code>/<code>~changed</code> lines; <code>--diff-format
-json</code> prints the same structure as deterministic JSON for scripting. As with
+json</code> prints the same structure as deterministic JSON for scripting, and
+<code>--diff-format markdown</code> a Mermaid diagram of the changes plus a list, for a <a
+href="recipes.html#pr-diagram">pull request comment</a>. As with
 <code>--emit-config</code>, no provider distinguishes an empty-string column default from no
 default at all, so <code>--diff</code> cannot detect that one specific change either — a
 known level1 limit, not something worth adding a special case for.</p>
@@ -1541,7 +1576,7 @@ Use <code>--no-html</code> for the report alone.</p>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>A foreign key column whose type differs from the referenced primary key (e.g. <code>integer</code> → <code>bigint</code>)</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>A table with no relation to any other table</td></tr>
 </table>
-<p>The two foreign-key rules need a database or <code>db/schema.rb</code> as the source, because
+<p>The two foreign-key rules need a database, <code>db/schema.rb</code> or a <code>.sql</code> file as the source, because
 application code rarely states every index and exact type; the report says how many tables they
 skipped. <code>missing-primary-key</code> also skips tables known only from application code. A
 <code>schema.rb</code> does not always tell whether an implicit <code>id</code> is <code>integer</code>

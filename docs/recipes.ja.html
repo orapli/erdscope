@@ -270,6 +270,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <a class="sec" href="#r4">4. CI/CD</a>
   <a class="sec" href="#stuck">つまずいたら</a>
   <span class="nav-sep"></span>
+  <a class="util" href="try.html?lang=ja">SQLを貼って試す</a>
   <a class="util" href="index.html">ライブデモ</a>
   <a class="util" href="manual.ja.html">マニュアル</a>
   <a class="util" href="https://github.com/orapli/erdscope">GitHub</a>
@@ -524,6 +525,46 @@ jobs:
 <div class="warn"><strong>接続情報は secrets に</strong>
 CI から渡す接続URLも読み取り専用ユーザーで（<a href="#r1">Recipe 1</a> と同じ）。
 URL は必ず secrets に入れ、ログに出さないでください。</div>
+
+<h3 id="pr-diagram">プルリクエストごとに変更点を図で見る</h3>
+<p>erdscope の GitHub Action は、プルリクエストとその base を比べ、<b>変更点の図</b>と差分の一覧、
+操作できる図へのリンクをコメントします。push し直すと同じコメントが更新され、スキーマの変更がなければ
+コメントは付きません。</p>
+
+<pre><code>name: schema-diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+</code></pre>
+
+<p>リポジトリにある <code>.erdscope.*</code> 設定、Rails の <code>db/schema.rb</code>、モデルのコードを
+自動で使い、base 側のコミットも同じ方法で読むので、<b>データベースも基準ファイルも不要</b>です。入力を自分で
+選ぶときは <code>args: --models ./backend --exclude 'tmp_*'</code> や
+<code>args: sqlite:///db/app.db</code> のように <code>args</code> で指定します。</p>
+
+<p>MySQL/PostgreSQL サーバーから読めるのは、その時点のスキーマだけです。ジョブの中でマイグレーションを実行し、
+上のスナップショットをコミットしておけば、base ブランチ側のスナップショットが比較相手になります:</p>
+
+<pre><code>      - uses: orapli/erdscope@main
+        with:
+          args: postgres://postgres:pg@127.0.0.1:5432/app_test   # マイグレーション実行後
+          base-snapshot: schema.lock.json</code></pre>
+
+<ul>
+  <li>ほかの入力: <code>working-directory</code>、<code>name</code>（1つのプルリクエストで複数回使うとき）、
+  <code>base</code>、<code>comment: 'false'</code>、<code>artifact: 'false'</code>。出力 <code>changed</code> は
+  <code>true</code> か <code>false</code> です。</li>
+  <li>フォークからのプルリクエストではトークンが読み取り専用になるため、図はジョブサマリーにだけ表示されます。
+  トリガーは <code>on: pull_request</code> のままにしてください。<code>pull_request_target</code> では動きません。</li>
+  <li>ほかの CI では、<code>--diff schema.lock.json --diff-format markdown</code> で同じ内容を出力できます。</li>
+</ul>
 
 <h3>スキーマ点検ゲート</h3>
 <p><code>--lint</code> は、主キーのないテーブル、インデックスのない外部キー、参照先と型が違う外部キー、

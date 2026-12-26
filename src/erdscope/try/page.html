@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself blocks requests from this page and from the diagram inside
+     it (which inherits this policy), so the SQL has no way out. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>SQL to ER diagram in your browser — erdscope</title>
+<meta name="description" content="Paste CREATE TABLE statements from MySQL, PostgreSQL, SQLite or SQL Server and explore them as an interactive ER diagram. Nothing to install, and your SQL never leaves the browser.">
+<link rel="canonical" href="https://orapli.github.io/erdscope/try.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orapli.github.io/erdscope/try.html">
+<meta property="og:title" content="SQL to ER diagram in your browser — erdscope">
+<meta property="og:description" content="Paste CREATE TABLE statements and explore them as an interactive ER diagram. Your SQL never leaves the browser.">
+<meta property="og:image" content="https://orapli.github.io/erdscope/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{--bg:#fff;--wash:#f3f6fa;--ink:#1c2733;--muted:#5b6b7c;--line:#dfe6ee;--accent:#2563eb;--accent-ink:#fff;
+  --amber:#92400e;--amber-soft:#fdf3e2;--amber-line:#ecd7ae;
+  --mono:'SF Mono','Fira Code',ui-monospace,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'Hiragino Kaku Gothic ProN','Yu Gothic',Meiryo,'Segoe UI',system-ui,sans-serif}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0e1520;--wash:#16202f;--ink:#e3eaf2;--muted:#98a7b8;--line:#233246;--accent:#6ba1f7;--accent-ink:#0b111a;
+    --amber:#e5b567;--amber-soft:#2e2410;--amber-line:#4d3d1b;color-scheme:dark}
+}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans)}
+a{color:var(--accent)}
+button,.button{font:600 13px/1 var(--sans);padding:9px 12px;border:1px solid var(--line);border-radius:7px;
+  background:var(--bg);color:var(--ink);cursor:pointer;white-space:nowrap;text-decoration:none}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button:disabled{opacity:.45;cursor:default}
+button.link{border:0;padding:0;background:none;color:var(--accent);text-decoration:underline;font-size:inherit;line-height:inherit;white-space:normal}
+select{font:13px/1 var(--sans);padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{display:flex;align-items:center;gap:6px 18px;padding:12px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font:700 18px/1 var(--mono);letter-spacing:-.5px;color:var(--ink);text-decoration:none}
+h1{font-size:15px;font-weight:600}
+header nav{margin-left:auto;display:flex;gap:16px;align-items:center;font-size:13px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(290px,25%) 1fr}
+#input{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 12px;flex-wrap:wrap}
+#sql{flex:1;min-height:80px;resize:none;border:0;border-block:1px solid var(--line);padding:12px 14px;
+  background:var(--wash);color:var(--ink);font:12.5px/1.6 var(--mono);white-space:pre;tab-size:2}
+#sql:focus{outline:2px solid var(--accent);outline-offset:-2px}
+#input label{display:flex;gap:7px;align-items:center;font-size:13px}
+#status{padding:10px 14px;font-size:13px;max-height:34%;overflow:auto}
+#status.bad{background:var(--amber-soft);color:var(--amber)}
+#status ul{margin:6px 0 0;padding:0;list-style:none}
+#status li{padding:2px 0;overflow-wrap:anywhere}
+#status li button{color:inherit;font-weight:600}
+.private{padding:0 14px 12px;font-size:12px;color:var(--muted)}
+#output{position:relative;min-width:0;display:flex;flex-direction:column}
+#output .bar{border-bottom:1px solid var(--line)}
+#next{margin-left:auto;font-size:13px;color:var(--muted)}
+#next code{font:12px var(--mono);background:var(--wash);border:1px solid var(--line);border-radius:5px;padding:3px 7px;color:var(--ink)}
+#view{flex:1;min-height:0;position:relative}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--wash)}
+#empty{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted);background:var(--wash)}
+#empty p{max-width:34em}
+body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
+#tabs{display:none}
+@media (max-width:760px){
+  header{padding:10px 14px}
+  h1{order:3;width:100%;font-size:13px;font-weight:500;color:var(--muted)}
+  main{display:flex;flex-direction:column}
+  #tabs{display:flex;border-bottom:1px solid var(--line)}
+  #tabs button{flex:1;border:0;border-radius:0;padding:13px;border-bottom:2px solid transparent;color:var(--muted)}
+  #tabs button[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent)}
+  #input,#output{flex:1;border:0}
+  body[data-tab=diagram] #input,body[data-tab=sql] #output{display:none}
+  #sql{font-size:16px}
+  #next{display:none}
+}
+</style>
+</head>
+<body data-tab="diagram">
+<header>
+  <a class="brand" href="https://github.com/orapli/erdscope">erdscope</a>
+  <h1 data-t="title"></h1>
+  <nav><a href="index.html" data-t="demo"></a><a href="https://github.com/orapli/erdscope">GitHub</a>
+    <select id="lang" data-label="language"></select></nav>
+</header>
+<div id="tabs" role="tablist">
+  <button role="tab" data-tab="sql">SQL</button><button role="tab" data-tab="diagram" data-t="diagram"></button>
+</div>
+<main>
+  <section id="input">
+    <div class="bar">
+      <button id="open" data-t="open"></button><button id="clear" data-t="clear"></button>
+      <input type="file" id="file" accept=".sql,.ddl,.txt" hidden>
+    </div>
+    <textarea id="sql" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" data-label="paste"></textarea>
+    <div class="bar"><label><input type="checkbox" id="infer"> <span data-t="infer"></span></label></div>
+    <div id="status" role="status"></div>
+    <p class="private" data-t="private"></p>
+  </section>
+  <section id="output">
+    <div class="bar"><button class="primary" id="save" data-t="save"></button>
+      <span id="next"><span data-t="next"></span> <code>pip install erdscope</code></span></div>
+    <div id="view"><iframe id="frame" data-label="diagram"></iframe><div id="empty" hidden><p></p></div></div>
+  </section>
+</main>
+<script type="application/json" id="rules">__SQL_RULES__</script>
+<script type="application/json" id="text">__TEXT__</script>
+<script type="application/json" id="viewer">__VIEWER__</script>
+<script>
+__SQL_DDL_JS__
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const VIEWER = JSON.parse($('viewer').textContent), RULES = JSON.parse($('rules').textContent);
+const readSql = createSqlReader(RULES);
+
+// one entry per language, from src/erdscope/locales/<code>.json
+const TEXT = JSON.parse($('text').textContent);
+// a text with {0}, {1}, ... filled in; plural forms are chosen by the first value
+function say(key, ...args) {
+  let text = TEXT[lang][key];
+  if (typeof text === 'object') text = text[new Intl.PluralRules(lang).select(args[0])] ?? text.other;
+  return text.replace(/\{(\d)\}/g, (_, i) => args[i]);
+}
+
+function sample(l) {
+  const s = TEXT[l].sample;
+  return `-- ${s[10]}
+CREATE TABLE users (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  email VARCHAR(255) NOT NULL UNIQUE COMMENT '${s[1]}',
+  name VARCHAR(100) NOT NULL,
+  created_at DATETIME NOT NULL
+) COMMENT = '${s[0]}';
+
+CREATE TABLE addresses (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT NOT NULL,
+  city VARCHAR(100) NOT NULL,
+  country CHAR(2) NOT NULL DEFAULT 'JP',
+  FOREIGN KEY (user_id) REFERENCES users (id)
+) COMMENT = '${s[2]}';
+
+CREATE TABLE products (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  sku VARCHAR(40) NOT NULL UNIQUE COMMENT '${s[4]}',
+  title VARCHAR(200) NOT NULL,
+  price INT NOT NULL DEFAULT 0
+) COMMENT = '${s[3]}';
+
+CREATE TABLE orders (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT NOT NULL,
+  address_id BIGINT NOT NULL,
+  state VARCHAR(20) NOT NULL DEFAULT 'cart' COMMENT '${s[6]}',
+  placed_at DATETIME,
+  FOREIGN KEY (user_id) REFERENCES users (id),
+  FOREIGN KEY (address_id) REFERENCES addresses (id)
+) COMMENT = '${s[5]}';
+
+CREATE TABLE order_items (
+  order_id BIGINT NOT NULL,
+  product_id BIGINT NOT NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  unit_price INT NOT NULL COMMENT '${s[8]}',
+  PRIMARY KEY (order_id, product_id),
+  FOREIGN KEY (order_id) REFERENCES orders (id),
+  FOREIGN KEY (product_id) REFERENCES products (id)
+) COMMENT = '${s[7]}';
+
+CREATE TABLE shipments (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  order_id BIGINT NOT NULL UNIQUE,
+  tracking_no VARCHAR(60),
+  shipped_at DATETIME,
+  FOREIGN KEY (order_id) REFERENCES orders (id)
+) COMMENT = '${s[9]}';
+`;
+}
+
+const params = new URLSearchParams(location.search);
+const known = tag => [tag, tag.split('-')[0]].find(code => Object.hasOwn(TEXT, code));
+let lang = [params.get('lang') || '', ...navigator.languages].map(known).find(Boolean) || 'en';
+let name = 'schema', html = '', drawn = '', timer = 0;
+const sql = $('sql');
+
+function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// The same page the command line writes (_render_html and _script_json in cli.py).
+function diagramHtml(tables) {
+  const values = {MAX_ROWS: '15', TITLE: esc(name + ' — ERD'),
+    DATA_JSON: JSON.stringify({tables}).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')};
+  return VIEWER.replace(/__(MAX_ROWS|TITLE|DATA_JSON)__/g, (_, key) => values[key]);
+}
+
+function showEmpty(message) {
+  $('empty').hidden = !message;
+  $('empty').firstElementChild.textContent = message || '';
+  $('save').disabled = !!message;
+}
+
+function countRelations(tables) { return Object.values(tables).reduce((n, x) => n + x.associations.length, 0); }
+
+function setStatus(result, relations) {
+  const box = $('status'), {warnings} = result, count = Object.keys(result.tables).length;
+  box.replaceChildren();
+  box.classList.toggle('bad', !count || warnings.length > 0);
+  box.append(count ? say('list', say('tables', count), say('relations', relations)) : say('none'));
+  if (count && !relations && !$('infer').checked) {
+    const possible = readSql(sql.value, {infer: true}).inferred;
+    if (possible) {
+      const guess = document.createElement('button');
+      guess.className = 'link';
+      guess.textContent = say('guess');
+      guess.onclick = () => { $('infer').checked = true; draw(); };
+      box.append(document.createElement('br'), say('noRelations', possible) + ' ', guess);
+    }
+  }
+  if (!warnings.length) return;
+  const list = document.createElement('ul');
+  for (const w of warnings.slice(0, 50)) {
+    const li = document.createElement('li'), go = document.createElement('button');
+    go.className = 'link';
+    go.textContent = say('line', w.line);
+    go.onclick = () => selectLine(w.line);
+    li.append(go, ' ' + say('sql.' + w.code, ...w.args));
+    list.append(li);
+  }
+  if (warnings.length > 50) list.append(Object.assign(document.createElement('li'), {textContent: say('more', warnings.length - 50)}));
+  box.append(document.createElement('br'), say('skipped', warnings.length), list);
+}
+
+function selectLine(line) {
+  const lines = sql.value.split('\n'), start = lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+  sql.focus();
+  sql.setSelectionRange(start, start + lines[line - 1].length);
+  sql.scrollTop = Math.max(0, (line - 4) * parseFloat(getComputedStyle(sql).lineHeight));
+}
+
+function draw() {
+  clearTimeout(timer);
+  if (!sql.value.trim()) {
+    $('status').replaceChildren();
+    $('status').classList.remove('bad');
+    return showEmpty(say('empty'));
+  }
+  const result = readSql(sql.value, {infer: $('infer').checked});
+  setStatus(result, countRelations(result.tables));
+  if (!Object.keys(result.tables).length) return showEmpty(say('none'));
+  showEmpty('');
+  // redraw only when the schema changed, so typing in a comment keeps the view
+  const key = JSON.stringify([name, result.tables]);
+  if (key === drawn) return;
+  drawn = key;
+  html = diagramHtml(result.tables);
+  $('frame').srcdoc = html;
+}
+
+let roomMade = '';
+$('frame').addEventListener('load', () => {
+  const doc = $('frame').contentDocument, share = doc?.getElementById('view-share');
+  if (!share) return;
+  $('frame').contentWindow.setLang(lang, false);
+  // a link to the current view needs a page with an address of its own
+  share.style.display = 'none';
+  // next to the SQL, the details pane would leave little room for the diagram;
+  // once per schema name, because the viewer remembers when the pane is opened again
+  const width = $('frame').clientWidth;
+  if (roomMade !== name && width > 760 && width < 1200) {
+    doc.getElementById('collapse-right').click();
+    $('frame').contentWindow.fitView();
+  }
+  roomMade = name;
+  acceptFiles(doc);
+});
+
+function setTab(tab) {
+  document.body.dataset.tab = tab;
+  for (const b of $('tabs').children) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+}
+
+function setLang(l) {
+  const untouched = !sql.value || sql.value === sample(lang);
+  lang = l;
+  document.documentElement.lang = l;
+  document.title = say('docTitle');
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = say(el.dataset.t);
+  for (const el of document.querySelectorAll('[data-label]')) el.setAttribute('aria-label', say(el.dataset.label));
+  sql.placeholder = say('empty');
+  $('lang').value = l;
+  if (untouched) sql.value = sample(l);
+  draw();
+  // the diagram follows; a saved copy opens in its reader's language
+  $('frame').contentWindow.setLang?.(l, false);
+}
+
+function setSql(text, from) {
+  name = from;
+  sql.value = text;
+  sql.scrollTop = 0;
+  setTab('diagram');
+  draw();
+}
+
+async function openFile(file) {
+  if (!file) return;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // SQL Server's tools write UTF-16 with a byte order mark
+  const code = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  setSql(new TextDecoder(code).decode(bytes), file.name.replace(/\.[^.]*$/, '') || 'schema');
+}
+
+// a file can be dropped anywhere, on the diagram too
+function acceptFiles(doc) {
+  const mark = on => document.body.classList.toggle('dropping', on);
+  doc.addEventListener('dragover', e => { e.preventDefault(); mark(true); });
+  doc.addEventListener('dragleave', e => { if (!e.relatedTarget) mark(false); });
+  doc.addEventListener('drop', e => { e.preventDefault(); mark(false); openFile(e.dataTransfer.files[0]); });
+}
+
+sql.addEventListener('input', e => {
+  clearTimeout(timer);
+  const pasted = e.inputType === 'insertFromPaste';
+  timer = setTimeout(() => { draw(); if (pasted && !$('status').classList.contains('bad')) setTab('diagram'); }, pasted ? 0 : 500);
+});
+// clicking into the untouched example selects it, so that a paste replaces it
+sql.addEventListener('focus', () => { if (sql.value === sample(lang)) setTimeout(() => sql.select()); });
+$('open').onclick = () => $('file').click();
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('clear').onclick = () => { name = 'schema'; sql.value = ''; draw(); sql.focus(); };
+$('infer').onchange = draw;
+$('lang').append(...Object.entries(TEXT).map(([code, text]) => new Option(text.name, code)));
+$('lang').onchange = e => setLang(e.target.value);
+$('tabs').onclick = e => { if (e.target.dataset.tab) setTab(e.target.dataset.tab); };
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], {type: 'text/html;charset=utf-8'}));
+  a.download = name + '.html';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+acceptFiles(document);
+
+setTab(document.body.dataset.tab);
+setLang(lang);
+</script>
+</body>
+</html>

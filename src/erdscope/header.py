@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-erdscope — interactive ER diagrams (and Excel table definitions) from a
-MySQL / PostgreSQL / SQLite database, application code, or a config schema
+erdscope — your SQL, database, or code as one interactive ER diagram file.
+Reads MySQL / PostgreSQL / SQLite, .sql files, application code, or a config
+schema; can also write Excel table definitions.
 Usage:
     python3 erd.py mysql://readonly@host:3306/dbname [-o erd.html]
     python3 erd.py postgres://readonly@host:5432/dbname[?schema=name]
     python3 erd.py sqlite:///path/to/app.db [--excel defs.xlsx]
+    python3 erd.py schema.sql                # CREATE TABLE statements, any dialect
     python3 erd.py --models /path/to/app     # code only — no database needed
     python3 erd.py demo                      # bundled sample, no DB of your own
 
@@ -57,7 +59,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     # Each parser is (moving toward) "parse only, no merging" and returns:
     Source         = {"kind": "db"|"framework"|"config"|"schema",
                       "provider": "mysql"|"postgres"|"rails"|"prisma"|"django"|"config"
-                                 |"rails.schema",
+                                 |"rails.schema"|"sql",
                       "location"?: str}            # url (no password) / dir / config path
     Warning        = str   # human-readable; caller adds the "Warning:" prefix
     ProviderResult = {"source": Source, "tables": IR, "warnings": list[Warning]}

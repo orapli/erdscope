@@ -4,7 +4,7 @@
 # A finding must be worth reading, so each rule only looks at tables whose
 # source can actually answer it: application code rarely states every index or
 # the exact column type, so the index and type rules need a table read from a
-# database or db/schema.rb (`LintScope.physical`). Pure: never mutates tables.
+# database, db/schema.rb or a .sql file (`LintScope.physical`). Pure: never mutates tables.
 # ---------------------------------------------------------------------------
 
 LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
@@ -18,7 +18,7 @@ LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
 def lint_scope(layers):
     """What the source layers can tell the rules:
     `physical` {table: provider} — read from a database (which wins, as its column
-    types do in the merge) or db/schema.rb;
+    types do in the merge), db/schema.rb or a .sql file;
     `keyed` {table} — its source states primary keys (everything except a table
     known only from application code);
     `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
@@ -31,7 +31,7 @@ def lint_scope(layers):
         kind, provider = layer['source']['kind'], layer['source']['provider']
         for tname, t in layer['tables'].items():
             kinds.setdefault(tname, set()).add(kind)
-            if kind == 'db' or (provider == 'rails.schema' and tname not in physical):
+            if kind == 'db' or (provider in ('rails.schema', 'sql') and tname not in physical):
                 physical[tname] = provider
             for fk in t.get('_fks', []):
                 if fk not in fks.setdefault(tname, []):
@@ -200,7 +200,7 @@ def render_lint_text(findings, unchecked=0):
             lines += [f'  {f["table"]}: {f["message"]}' for f in items]
     if unchecked:
         lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
-                      'need a database or db/schema.rb as the source']
+                      'need a database, db/schema.rb or a .sql file as the source']
     return '\n'.join(lines) + '\n'
 
 

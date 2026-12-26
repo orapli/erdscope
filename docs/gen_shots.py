@@ -15,12 +15,15 @@ internal JS state, so it looks like what a user actually sees. Viewport and
 device-scale are fixed for reproducible crops.
 """
 import importlib.util
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from tests import viewer_ui  # noqa: E402
 DEMO_URL = (ROOT / 'docs' / 'index.html').as_uri()
 IMG_DIR = ROOT / 'docs' / 'img'
 
@@ -37,7 +40,7 @@ def new_page(browser, url=DEMO_URL):
     page = ctx.new_page()
     page.goto(url)
     page.wait_for_selector('.er-node')
-    page.locator('#legend-toggle').click()
+    page.add_style_tag(content='#demo-cta{display:none}')  # only on the hosted page
     page.wait_for_timeout(250)
     return ctx, page
 
@@ -77,8 +80,8 @@ def shot_focus(browser):
     ctx, page = new_page(browser)
     page.locator('.er-node[data-name="orders"]').dblclick()
     page.wait_for_timeout(300)
-    page.locator('button.dep-btn[data-d="2"]').click()
-    page.locator('button.dir-btn[data-dir="out"]').click()
+    viewer_ui.click(page, 'button.dep-btn[data-d="2"]')
+    viewer_ui.click(page, 'button.dir-btn[data-dir="out"]')
     page.locator('#btn-fit').click()
     page.wait_for_timeout(400)
     bar = page.locator('#focus-bar').bounding_box()
@@ -91,7 +94,7 @@ def shot_highlight(browser):
     """Toolbar Highlight search: matches marked, non-matches dimmed, nothing
     filtered out of the diagram."""
     ctx, page = new_page(browser)
-    page.locator('#word-search').click()
+    viewer_ui.click(page, '#word-search')
     page.locator('#word-search').type('user')
     page.wait_for_timeout(300)
     clip = clip_of(page, ['#diagram-toolbar', '.er-node'])
@@ -256,7 +259,7 @@ def shot_colmodes(browser):
     focus.png/highlight.png) since the point is a diagram-wide setting with
     one visible exception, not a single element."""
     ctx, page = new_page(browser)
-    page.locator('#colmode-group button[data-cm="1"]').click()
+    viewer_ui.click(page, '#colmode-group button[data-cm="1"]')
     page.wait_for_timeout(200)
     # the per-table ▤ toggle shares its 'n-mode' CSS class with the ⊖/⊕
     # header icons, so it's picked out by its own glyph rather than by
@@ -274,7 +277,7 @@ def shot_logical_names(browser):
     except 'shipments', which has no comment in the demo schema and so
     falls back to its physical name (the documented fallback behavior)."""
     ctx, page = new_page(browser)
-    page.locator('#namemode-group button[data-nm="2"]').click()
+    viewer_ui.click(page, '#namemode-group button[data-nm="2"]')
     page.wait_for_timeout(300)
     clip = clip_of(page, ['#diagram-toolbar', '.er-node'])
     page.screenshot(path=str(IMG_DIR / 'logical-names.png'), clip=clip)
@@ -284,27 +287,28 @@ def shot_logical_names(browser):
 def shot_views(browser):
     """Named views: after saving the current view under a name (view-save
     opens a native prompt(), auto-accepted here via page.on('dialog')), the
-    Views selector shows it applied, alongside delete/share."""
+    Views menu shows it applied."""
     ctx, page = new_page(browser)
     page.on('dialog', lambda d: d.accept('Order fulfillment'))
-    page.locator('#view-save').click()
+    viewer_ui.click(page, '#view-save')
     page.wait_for_timeout(200)
-    # Whole topbar strip, not just the four buttons: the saved view's name in
-    # the selector reads better next to the diagram title and table count.
-    clip = clip_of(page, ['#topbar'], pad=0)
+    page.click('#btn-views')
+    # the whole top bar with the open menu, so it is clear where the menu is
+    clip = clip_of(page, ['#topbar', '#views-menu'], pad=0)
     clip['x'], clip['width'] = 0, VIEWPORT['width']
+    clip['height'] += 12
     page.screenshot(path=str(IMG_DIR / 'views.png'), clip=clip)
     ctx.close()
 
 
 def shot_darkmode(browser):
-    """Dark mode, toggled via the viewer's own 🌙 button (not the OS/
+    """Dark mode, toggled in the viewer's own View settings (not the OS/
     Playwright color-scheme, which new_page() fixes to 'light' — this is
     the in-app override). 'orders' is selected so the right pane's badges
     and note accent colors are exercised in dark mode too, not just the
     diagram."""
     ctx, page = new_page(browser)
-    page.locator('#btn-dark').click()
+    viewer_ui.click(page, '#btn-dark')
     page.wait_for_timeout(300)
     page.locator('.er-node[data-name="orders"]').click()
     page.wait_for_timeout(300)

@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests import viewer_ui
+
 try:
     from playwright.sync_api import sync_playwright
     HAVE_PLAYWRIGHT = True
@@ -230,11 +232,11 @@ class TestDiffPage(Base):
 
     def test_stored_column_mode_does_not_hide_changes(self):
         page = self.open(self.tall())
-        page.click('[data-cm="2"]')
+        viewer_ui.click(page, '[data-cm="2"]')
         self.assertEqual(page.locator('.n-diffrow').count(), 0)
         page.reload()
         page.wait_for_selector('.n-diffrow')
-        page.click('[data-cm="1"]')  # PK/FK keeps changed columns
+        viewer_ui.click(page, '[data-cm="1"]')  # PK/FK keeps changed columns
         self.assertEqual(page.locator('.n-diffrow').count(), 2)
 
     def test_notes_are_read_only(self):

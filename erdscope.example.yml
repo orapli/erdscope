@@ -22,6 +22,7 @@ database: demo_shop
 
 output: erd.html
 max_rows: 15
+# lang: ja            # language the page opens in (default: the reader's browser language)
 
 # Point at a Rails/Prisma/Django project to merge association semantics
 # (has_many :through, polymorphic, ...) on top of the DB truth.

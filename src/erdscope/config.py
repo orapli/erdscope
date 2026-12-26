@@ -1,7 +1,7 @@
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
     'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
-    'lint_ignore': None,
+    'lint_ignore': None, 'lang': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
 # there's deliberately no password/url field: a single URL is one string
@@ -72,7 +72,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
     'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
-    'relations': list, 'title': str, 'lint_ignore': list,
+    'relations': list, 'title': str, 'lint_ignore': list, 'lang': str,
 }
 
 def load_config(args):
@@ -679,6 +679,8 @@ def _framework_project_name(mroot):
     basename."""
     p = mroot
     if p.is_file():                                    # e.g. .../schema.prisma
+        if p.suffix.lower() == '.sql':
+            return p.stem                              # shop.sql -> "shop"
         if p.name == 'schema.rb' and p.parent.name == 'db':  # .../<proj>/db/schema.rb
             p = p.parent.parent
         else:

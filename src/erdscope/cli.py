@@ -1,81 +1,128 @@
 def main():
     p = argparse.ArgumentParser(
-        description='Generate an interactive ER diagram (and optional Excel table definitions) '
-                    'from a MySQL / PostgreSQL / SQLite database, application code '
-                    '(Rails / Prisma / Django / SQLAlchemy / Laravel), and/or a config schema '
-                    '— any one source is enough')
+        usage='%(prog)s [SOURCE] [options]',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description='''\
+Your SQL, database, or code as one interactive ER diagram file.
+
+  erdscope demo                                  try it with a sample database
+  erdscope schema.sql                            draw a .sql file
+  erdscope postgres://user@localhost/shop        draw a live database
+
+The result is erd.html: open it in any browser, or send the file to someone.''',
+        epilog='Manual: https://orapli.github.io/erdscope/manual.html')
     p.add_argument('--version', '-V', action='version', version=f'erdscope {__version__}')
     p.add_argument('database',
-                   metavar='mysql://user@host/db | postgres://user@host/db | sqlite:///file.db',
+                   metavar='SOURCE',
                    nargs='?',
-                   help='Database connection URL. postgres:// takes an optional '
-                        '?schema=name (default public); sqlite:///path/to/app.db reads a '
-                        'local file (no server, nothing to install). MySQL/Postgres can '
-                        'also be assembled from `engine`/`host`/`port`/`user`/`database` in '
-                        'the config file (no password field there — use MYSQL_PWD/PGPASSWORD, '
-                        '~/.my.cnf/~/.pgpass, or the interactive prompt). A read-only '
-                        'account is recommended. Or pass the literal word "demo" to try '
-                        'erdscope instantly against a bundled sample database — no database '
-                        'of your own needed')
+                   help='A .sql file with CREATE TABLE statements (pg_dump -s, mysqldump '
+                        '--no-data, ...), a database URL, or the word "demo". URLs: '
+                        'mysql://user@host/db, postgres://user@host/db (optional '
+                        '?schema=name, default public), sqlite:///path/to/app.db. A '
+                        'read-only account is enough. Leave the password out of the URL: '
+                        'it is read from MYSQL_PWD/PGPASSWORD, ~/.my.cnf/~/.pgpass, or a '
+                        'prompt. Optional when --models or --config provides the schema')
     # SUPPRESS on every config-mirrorable flag so we can tell "explicitly
     # passed on the CLI" (attribute present) from "left to the config file /
     # built-in default" (attribute absent) — see the merge loop below.
-    p.add_argument('-o', '--output', default=argparse.SUPPRESS,
-                   help='Output HTML file (default: erd.html)')
-    p.add_argument('--no-html', action='store_true', default=argparse.SUPPRESS,
-                   help='Skip generating the HTML diagram file (useful when only generating '
-                        '--emit-* files or --excel in CI)')
-    p.add_argument('--models', metavar='PATH', action='append', default=argparse.SUPPRESS,
+
+    g = p.add_argument_group('Input', 'where the schema comes from; combine as many as you like')
+    g.add_argument('--models', metavar='PATH', action='append', default=argparse.SUPPRESS,
                    help='Merge association semantics parsed from application code '
                         '(Rails project/app/models dir, schema.prisma, a Django project, '
                         'a SQLAlchemy models dir, or a Laravel app/Models dir). '
                         'Repeatable to merge several frameworks; later ones win on ties')
-    p.add_argument('--adapter', metavar='PATH', action='append', default=argparse.SUPPRESS,
+    g.add_argument('--config', metavar='PATH',
+                   help='Config file (JSON, or YAML if PyYAML is installed) providing '
+                        'defaults for the other options, plus the DB connection as '
+                        'host/port/user/database (no password field — see README) and '
+                        '`relations` (manual FK declarations). An explicit CLI flag or '
+                        'argument always wins over the same key in the config. '
+                        'Auto-discovered as .erdscope.json/.yml/.yaml in the current '
+                        'directory if not given')
+    g.add_argument('--no-config', action='store_true',
+                   help='Skip config auto-discovery even if .erdscope.* exists in the cwd')
+    g.add_argument('--infer-fk', action='store_true', default=argparse.SUPPRESS,
+                   help='Guess relations from *_id column names when no real '
+                        'association/FK backs them (off by default: unbacked guesses '
+                        'can be wrong, and both the FK badge and the "PK/FK" column '
+                        'view only ever show columns from real associations)')
+    g.add_argument('--table-map', action='append', metavar='Class=table', default=argparse.SUPPRESS,
+                   help="Rails / Laravel only: override a model's table when static analysis "
+                        "can't determine it (e.g. table_name set inside a concern "
+                        "that lives in a gem). Repeatable; comma-separated lists "
+                        "accepted, e.g. --table-map 'Widget=crm_widgets,Foo=bar_table'")
+    g.add_argument('--adapter', metavar='PATH', action='append', default=argparse.SUPPRESS,
                    help='Load a Python plugin file that registers a custom database '
                         'adapter (subclass DBAdapter + @register_adapter) and/or a '
                         'framework overlay (subclass FrameworkOverlay + @register_overlay). '
                         'The new URL scheme / --models project kind then works like the '
                         'built-ins. Repeatable; also settable as config `adapters`')
-    p.add_argument('--excel', metavar='FILE.xlsx', default=argparse.SUPPRESS,
+
+    g = p.add_argument_group('Diagram', 'what the HTML page shows')
+    g.add_argument('-o', '--output', default=argparse.SUPPRESS,
+                   help='Output HTML file (default: erd.html)')
+    g.add_argument('--only', action='append', metavar='PATTERN', default=argparse.SUPPRESS,
+                   help='Include only tables matching the glob pattern(s). '
+                        'Repeatable; comma-separated lists accepted (e.g. --only "user*,post*")')
+    g.add_argument('--exclude', action='append', metavar='PATTERN', default=argparse.SUPPRESS,
+                   help='Exclude tables matching the glob pattern(s). Same syntax as --only')
+    g.add_argument('--max-rows', type=int, default=argparse.SUPPRESS,
+                   help='Max column rows shown per table before scrolling (default: 15)')
+    g.add_argument('--lang', metavar='CODE', default=argparse.SUPPRESS,
+                   help='Language the diagram page opens in, e.g. ja (default: the language of '
+                        "the reader's browser). Readers can switch in View settings")
+    g.add_argument('--no-html', action='store_true', default=argparse.SUPPRESS,
+                   help='Skip generating the HTML diagram file (useful when only generating '
+                        '--emit-* files or --excel in CI)')
+    g.add_argument('--no-open', action='store_true',
+                   help='Skip automatically opening a browser after generating. Only '
+                        'relevant to `erdscope demo` (which opens one by default); '
+                        'accepted but has no effect on a normal run')
+
+    g = p.add_argument_group('Other outputs', 'written in addition to the diagram; the --emit-* options accept - for stdout')
+    g.add_argument('--excel', metavar='FILE.xlsx', default=argparse.SUPPRESS,
                    help='Also write a table-definition workbook '
                         '(overview sheet + one sheet per table)')
-    p.add_argument('--emit-json', metavar='FILE.json', default=argparse.SUPPRESS,
+    g.add_argument('--excel-template', metavar='FILE.xlsx', default=argparse.SUPPRESS,
+                   help="Override the workbook's colors/fonts/borders from a template "
+                        '.xlsx — see excel-template.xlsx and its Styles sheet for the '
+                        '5-cell contract (default: built-in styling)')
+    g.add_argument('--emit-mermaid', metavar='FILE.mmd', default=argparse.SUPPRESS,
+                   help='Also write a Mermaid erDiagram export of the schema '
+                        '(tables/columns/PK-FK markers/relationships) alongside the '
+                        'HTML; use - for stdout. Does not include notes/groups')
+    g.add_argument('--emit-dbml', metavar='FILE.dbml', default=argparse.SUPPRESS,
+                   help='Also write a minimal DBML export of the schema '
+                        '(tables/columns/indexes/single-column-FK relations/table '
+                        'comments) alongside the HTML; use - for stdout. Does not '
+                        'include notes/groups/TableGroup (deferred)')
+    g.add_argument('--emit-plantuml', metavar='FILE.puml', default=argparse.SUPPRESS,
+                   help='Also write a PlantUML entity-relationship export of the '
+                        'schema (tables/columns/PK-FK markers/relationships) '
+                        'alongside the HTML; use - for stdout. Does not include '
+                        'notes/groups')
+    g.add_argument('--emit-json', metavar='FILE.json', default=argparse.SUPPRESS,
                    help='Also write a canonical JSON schema snapshot (with provenance and '
                         'a content fingerprint) alongside the HTML; use - for stdout. The '
                         'HTML is still generated')
-    p.add_argument('--emit-config', metavar='FILE.(yml|yaml|json)', default=argparse.SUPPRESS,
+    g.add_argument('--emit-config', metavar='FILE.(yml|yaml|json)', default=argparse.SUPPRESS,
                    help='Also write the final merged schema as a config-authoring file, '
                         're-importable via --config for a semantically-equivalent (not '
                         'byte-identical) round trip; dispatches on extension — .yml/.yaml '
                         'for YAML (needs PyYAML installed) or .json for JSON; use - for '
                         'stdout, which is always JSON. The HTML is still generated')
-    p.add_argument('--emit-digest', metavar='FILE.md', default=argparse.SUPPRESS,
+    g.add_argument('--emit-digest', metavar='FILE.md', default=argparse.SUPPRESS,
                    help='Also write a token-efficient Markdown digest of the schema '
                         '(with design notes) for LLMs/agents, alongside the HTML; use '
                         '- for stdout. Drops provenance and (by default) nullable/'
                         'default/sql_type — see --digest-verbose')
-    p.add_argument('--digest-verbose', action='store_true',
+    g.add_argument('--digest-verbose', action='store_true',
                    help='With --emit-digest, also include nullable/default/sql_type '
                         'per column (omitted by default to keep the digest small)')
-    p.add_argument('--emit-dbml', metavar='FILE.dbml', default=argparse.SUPPRESS,
-                   help='Also write a minimal DBML export of the schema '
-                        '(tables/columns/indexes/single-column-FK relations/table '
-                        'comments) alongside the HTML; use - for stdout. Does not '
-                        'include notes/groups/TableGroup (deferred)')
-    p.add_argument('--emit-mermaid', metavar='FILE.mmd', default=argparse.SUPPRESS,
-                   help='Also write a Mermaid erDiagram export of the schema '
-                        '(tables/columns/PK-FK markers/relationships) alongside the '
-                        'HTML; use - for stdout. Does not include notes/groups')
-    p.add_argument('--emit-plantuml', metavar='FILE.puml', default=argparse.SUPPRESS,
-                   help='Also write a PlantUML entity-relationship export of the '
-                        'schema (tables/columns/PK-FK markers/relationships) '
-                        'alongside the HTML; use - for stdout. Does not include '
-                        'notes/groups')
-    p.add_argument('--excel-template', metavar='FILE.xlsx', default=argparse.SUPPRESS,
-                   help="Override the workbook's colors/fonts/borders from a template "
-                        '.xlsx — see excel-template.xlsx and its Styles sheet for the '
-                        '5-cell contract (default: built-in styling)')
-    p.add_argument('--diff', metavar='SNAPSHOT.json', default=None,
+
+    g = p.add_argument_group('Compare', 'what changed since an earlier --emit-json snapshot')
+    g.add_argument('--diff', metavar='SNAPSHOT.json', default=None,
                    help='Compare this run against a previously-saved --emit-json snapshot '
                         'instead of generating any output (CLI-only, not a config key). '
                         'level1 comparison — materially the same schema, not byte-identical '
@@ -86,67 +133,40 @@ def main():
                         'string default and no default at all are never distinguished by '
                         'any provider, so this cannot detect that specific change (a known '
                         'level1 limit)')
-    p.add_argument('--diff-provenance', action='store_true',
-                   help='With --diff, also compare association provenance/sources '
-                        '(ignored by default)')
-    p.add_argument('--diff-exit-zero', action='store_true',
-                   help='With --diff, exit 0 even when a difference is found (a load/usage '
-                        'error still exits 2)')
-    p.add_argument('--diff-format', choices=('text', 'json'), default='text',
-                   help='With --diff, render the difference as human-readable text '
-                        '(default) or as deterministic JSON')
-    p.add_argument('--diff-html', metavar='FILE.html', default=None,
+    g.add_argument('--diff-html', metavar='FILE.html', default=None,
                    help='With --diff, also write the difference as an interactive diagram: '
                         'added / removed / changed tables, columns and relations are '
                         'marked, removed ones stay visible. Exit codes are unchanged')
-    p.add_argument('--lint', action='store_true',
+    g.add_argument('--diff-format', choices=('text', 'json', 'markdown'), default='text',
+                   help='With --diff, render the difference as human-readable text '
+                        '(default), as deterministic JSON, or as Markdown with a Mermaid '
+                        'diagram of the changes, for a pull request comment or a CI job '
+                        'summary')
+    g.add_argument('--diff-provenance', action='store_true',
+                   help='With --diff, also compare association provenance/sources '
+                        '(ignored by default)')
+    g.add_argument('--diff-exit-zero', action='store_true',
+                   help='With --diff, exit 0 even when a difference is found (a load/usage '
+                        'error still exits 2)')
+
+    g = p.add_argument_group('Review', 'problems in the schema itself')
+    g.add_argument('--lint', action='store_true',
                    help='Also review the schema and print the findings to stdout: tables '
                         'without a primary key, foreign keys without an index, foreign '
                         'keys whose type differs from the referenced key, isolated tables. '
                         'Affected tables are marked in the HTML. Index and type checks '
-                        'need a database or db/schema.rb as the source')
-    p.add_argument('--lint-fail', action='store_true',
+                        'need a database, db/schema.rb or a .sql file as the source')
+    g.add_argument('--lint-fail', action='store_true',
                    help='With --lint, exit 1 when there is at least one warning (after '
                         'writing all outputs)')
-    p.add_argument('--lint-format', choices=('text', 'json'), default='text',
+    g.add_argument('--lint-format', choices=('text', 'json'), default='text',
                    help='With --lint, print the findings as text (default) or JSON')
-    p.add_argument('--lint-ignore', action='append', metavar='RULE[:TABLE]',
+    g.add_argument('--lint-ignore', action='append', metavar='RULE[:TABLE]',
                    default=argparse.SUPPRESS,
                    help='With --lint, ignore a rule, optionally only for tables matching a '
                         'glob (e.g. fk-without-index:legacy_*; `*:audit_*` for every rule). '
                         'Repeatable; comma-separated lists accepted; also settable as '
                         'config `lint_ignore`')
-    p.add_argument('--max-rows', type=int, default=argparse.SUPPRESS,
-                   help='Max column rows shown per table before scrolling (default: 15)')
-    p.add_argument('--only', action='append', metavar='PATTERN', default=argparse.SUPPRESS,
-                   help='Include only tables matching the glob pattern(s). '
-                        'Repeatable; comma-separated lists accepted (e.g. --only "user*,post*")')
-    p.add_argument('--exclude', action='append', metavar='PATTERN', default=argparse.SUPPRESS,
-                   help='Exclude tables matching the glob pattern(s). Same syntax as --only')
-    p.add_argument('--infer-fk', action='store_true', default=argparse.SUPPRESS,
-                   help='Guess relations from *_id column names when no real '
-                        'association/FK backs them (off by default: unbacked guesses '
-                        'can be wrong, and both the FK badge and the "PK/FK" column '
-                        'view only ever show columns from real associations)')
-    p.add_argument('--table-map', action='append', metavar='Class=table', default=argparse.SUPPRESS,
-                   help="Rails / Laravel only: override a model's table when static analysis "
-                        "can't determine it (e.g. table_name set inside a concern "
-                        "that lives in a gem). Repeatable; comma-separated lists "
-                        "accepted, e.g. --table-map 'Widget=crm_widgets,Foo=bar_table'")
-    p.add_argument('--config', metavar='PATH',
-                   help='Config file (JSON, or YAML if PyYAML is installed) providing '
-                        'defaults for the options above, plus the DB connection as '
-                        'host/port/user/database (no password field — see README) and '
-                        '`relations` (manual FK declarations). An explicit CLI flag or '
-                        'argument always wins over the same key in the config. '
-                        'Auto-discovered as .erdscope.json/.yml/.yaml in the current '
-                        'directory if not given')
-    p.add_argument('--no-config', action='store_true',
-                   help='Skip config auto-discovery even if .erdscope.* exists in the cwd')
-    p.add_argument('--no-open', action='store_true',
-                   help='Skip automatically opening a browser after generating. Only '
-                        'relevant to `erdscope demo` (which opens one by default); '
-                        'accepted but has no effect on a normal run')
     args = p.parse_args()
 
     if getattr(args, 'no_html', False) and hasattr(args, 'output'):
@@ -239,7 +259,9 @@ def _run_pipeline(args):
     adapter_paths = list(cfg_adapters) + list(getattr(args, 'adapter', []) or [])
     if adapter_paths:
         load_adapter_plugins(adapter_paths)
-    url = args.database or assemble_config_url(config)
+    sql_file = args.database if (args.database or '').lower().endswith('.sql') \
+        and '://' not in args.database else None
+    url = None if sql_file else args.database or assemble_config_url(config)
     # DB is optional now (§10): a schema can also come from --models and/or
     # config.tables. Only a NON-EMPTY url with an unrecognized scheme is an
     # error (a mistyped/wrong argument); a missing url just skips the DB layer.
@@ -271,6 +293,9 @@ def _run_pipeline(args):
     for key, default in CONFIG_DEFAULTS.items():
         if not hasattr(args, key):  # not explicitly passed on the CLI
             setattr(args, key, config.get(key, default))
+    if args.lang is not None and args.lang not in viewer_languages():
+        sys.exit(f'Error: --lang {args.lang!r} is not available (available: '
+                 f'{", ".join(viewer_languages())})')
     # --models is repeatable (append) and config `models` may be str or list;
     # normalize both to a list of paths, in given order (§10: later wins on ties)
     if args.models is None:
@@ -291,9 +316,9 @@ def _run_pipeline(args):
     # ── valid-input check (§10): at least one SCHEMA source (DB / Framework /
     #    config.tables / config.sources). relations alone is not a source — it
     #    needs a base. ──
-    if not (url or models_list or config_tables or config_sources):
+    if not (url or sql_file or models_list or config_tables or config_sources):
         sys.exit('Error: no schema input. Provide at least one of: a database URL '
-                 '(mysql:// or postgres://) as the argument or config `database`; '
+                 '(mysql:// or postgres://) as the argument or config `database`; a .sql file; '
                  '--models pointing at a Rails/Prisma/Django project; a config `sources` '
                  'entry; or a config file with a `tables:` section.')
 
@@ -313,7 +338,7 @@ def _run_pipeline(args):
     # then dispatch through the source-type registry. Cross-kind priority still
     # comes from _PHYSICAL_RANK/_LOGICAL_RANK, not list order, so a schema
     # layer listed before a framework layer still resolves ties correctly.
-    specs = normalize_input_specs(models_list, config_sources)
+    specs = normalize_input_specs(models_list, config_sources, sql_file)
     layers += run_input_specs(specs, args.table_map)
     fw_root = specs[0]['path'] if specs else None  # first spec drives the title fallback (§10)
 
@@ -448,6 +473,12 @@ def _script_json(payload):
     database)."""
     return (json.dumps(payload, ensure_ascii=False)
             .replace('<', '\\u003c').replace('>', '\\u003e'))
+
+
+def viewer_languages():
+    """Codes of the languages the diagram page can open in."""
+    table = re.search(r'const LOCALES = (\{.*?\n\});\n', HTML_TEMPLATE, re.S)
+    return ['en', *json.loads(table.group(1))]
 
 
 def _render_html(max_rows, title, data_json):
@@ -615,18 +646,23 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
             else:
                 diff_result = schema_diff(left_schema, right_schema,
                                           include_provenance=getattr(args, 'diff_provenance', False))
-            rendered = (render_json(diff_result) if args.diff_format == 'json'
-                       else render_text(diff_result))
             diff_html = getattr(args, 'diff_html', None)
-            if diff_html:
-                payload = {'tables': diff_viewer_tables(
+            if diff_html or args.diff_format == 'markdown':
+                marked_tables = diff_viewer_tables(
                     serialize_for_viewer(tables), serialize_for_viewer(right_schema['tables']),
                     left_schema, right_schema, diff_result,
-                    include_provenance=getattr(args, 'diff_provenance', False))}
+                    include_provenance=getattr(args, 'diff_provenance', False))
+            rendered = (render_json(diff_result) if args.diff_format == 'json'
+                        else render_diff_markdown(diff_result, marked_tables)
+                        if args.diff_format == 'markdown' else render_text(diff_result))
+            if diff_html:
+                payload = {'tables': marked_tables}
                 if notes_data:
                     payload['notes'] = notes_data
                 if groups_data:
                     payload['groups'] = groups_data
+                if getattr(args, 'lang', None):
+                    payload['lang'] = args.lang
                 payload['diff'] = diff_viewer_summary(diff_result, Path(diff_path).name)
                 diff_page = _render_html(args.max_rows, f'{title_name} — schema diff',
                                          _script_json(payload))
@@ -704,6 +740,8 @@ def _finish(tables, args, title_name, notes=None, notes_label='config',
             payload['notes'] = notes_data
         if groups_data:  # same byte-equality guarantee as notes
             payload['groups'] = groups_data
+        if getattr(args, 'lang', None):
+            payload['lang'] = args.lang
         html = _render_html(args.max_rows, title_name, _script_json(payload))
 
         out_path = getattr(args, 'output', 'erd.html')

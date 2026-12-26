@@ -266,6 +266,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <a class="sec" href="#troubleshooting">トラブルシューティング</a>
   <a class="sec" href="#extending">拡張</a>
   <span class="nav-sep"></span>
+  <a class="util" href="try.html?lang=ja">SQLを貼って試す</a>
   <a class="util" href="index.html">ライブデモ</a>
   <a class="util" href="recipes.ja.html">レシピ集</a>
   <a class="util" href="https://github.com/orapli/erdscope">GitHub</a>
@@ -408,7 +409,10 @@ erdscope mysql://readonly@127.0.0.1:3306/myapp_production \
 erdscope postgres://readonly@127.0.0.1:5432/myapp_production -o erd.html
 
 # SQLite: ファイルを指すだけ — サーバー不要、インストール不要
-erdscope sqlite:///path/to/app.db -o erd.html</code></pre>
+erdscope sqlite:///path/to/app.db -o erd.html
+
+# 接続できるデータベースがないとき: CREATE TABLE 文の入った .sql ファイル
+erdscope schema.sql -o erd.html</code></pre>
 </div>
 <p>生成された <code>erd.html</code> を任意のブラウザで開いてください — すべてが1ファイルに内包されている
 ので、メールで送ったり、Wiki にコミットしたり、共有ドライブに置いたりできます。</p>
@@ -487,9 +491,10 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <tr><td>PostgreSQL</td><td><strong>16</strong> — CI 上の実サーバー統合テスト（<code>pg_catalog</code>/<code>information_schema</code>）</td></tr>
 <tr><td>SQLite</td><td>CPython 同梱の <code>sqlite3</code> モジュール（サポート対象の 3.x すべて）</td></tr>
 <tr><td>Rails <code>schema.rb</code></td><td>Rails <strong>7.x / 8.x</strong> が出力する形式（<code>ActiveRecord::Schema[7.x]</code>、および旧来のバージョン表記なしヘッダー）</td></tr>
-<tr><td>Rails モデル</td><td>Rails <strong>7.x / 8.x</strong> 時点のアソシエーション DSL — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>、<code>through:</code>、<code>polymorphic:</code>、STI、concern、独自基底クラス。Mastodon の実コードベースでも動作確認済み。動的に計算される定義（および <code>structure.sql</code>）は対象外</td></tr>
+<tr><td>Rails モデル</td><td>Rails <strong>7.x / 8.x</strong> 時点のアソシエーション DSL — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>、<code>through:</code>、<code>polymorphic:</code>、STI、concern、独自基底クラス。Mastodon の実コードベースでも動作確認済み。動的に計算される定義は対象外（<code>structure.sql</code> は <code>.sql</code> ファイルとして読み込めます）</td></tr>
 <tr><td>Prisma</td><td>Prisma <strong>5 / 6</strong> 時点のスキーマ言語 — <code>@map</code>/<code>@@map</code>、enum、名前付きリレーション、暗黙・明示の多対多、自己参照、複合 <code>@@id</code>/<code>@@unique</code>、<code>@@schema</code></td></tr>
 <tr><td>Django</td><td>Django <strong>4.2 / 5.x</strong> 時点のモデル — FK / OneToOne / M2M（<code>through=</code> 含む）、抽象基底、<code>db_table</code>/<code>db_column</code>、<code>GenericForeignKey</code>（ポリモーフィックのマーカーとして保持）。swappable な <code>AUTH_USER_MODEL</code> への FK はカラムを保持しエッジのみスキップ</td></tr>
+<tr><td>SQL ファイル（<code>schema.sql</code>、<code>sources[].type: sql</code>）</td><td><code>pg_dump</code> 16、<code>mysqldump</code>（MariaDB）、<code>sqlite3 .schema</code> が出力する <code>CREATE TABLE</code>・<code>ALTER TABLE</code>・<code>CREATE INDEX</code>・<code>COMMENT ON</code>、および SQL Server のスクリプトと手書きの DDL</td></tr>
 <tr><td>DBML（<code>sources[].type: dbml</code>）</td><td><a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> に記載の構文 — <code>Table</code>/カラム設定（<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/インライン <code>ref</code>）、<code>indexes { (a, b) [pk] }</code> による複合主キー、独立文・ブロック双方の <code>Ref</code>（4種類のシンボルすべて）、<code>Enum</code>（認識はするが素通り）。<code>TableGroup</code>・独立した <code>Note</code> オブジェクト・複合（複数カラム）<code>Ref</code> は今回のスコープ外 — <a href="#input-sources">型付き入力ソース</a>参照</td></tr>
 <tr><td>Mermaid <code>erDiagram</code>（<code>sources[].type: mermaid.er</code>）</td><td><a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram 構文</a> — エンティティブロック（<code>PK</code>/<code>FK</code>/<code>UK</code>、クォート付きコメント）とリレーション行（実線・破線を問わずcrow's-foot記法の全組み合わせ）。単体の <code>.mmd</code>/<code>.mermaid</code> ファイルのみ対応 — Markdown フェンス抽出は未対応</td></tr>
 <tr><td>SQLAlchemy（<code>sources[].type: sqlalchemy.models</code>）</td><td>従来型 <code>declarative_base()</code>・2.0 <code>DeclarativeBase</code> 両スタイルの宣言的モデル — 型オブジェクト明示の <code>Column(...)</code>/<code>mapped_column(...)</code>、<code>ForeignKey</code>、<code>relationship(secondary=...)</code> の多対多。静的 AST 解析のみ（モデルを import しない）。2.0 の型注釈のみのカラム・関連は <code>Mapped[...]</code> から読み取り（型・null 許可・対象クラス・多重度）</td></tr>
@@ -557,7 +562,7 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <code>--models</code>／設定の <code>models</code> は、パスがどんな種類のプロジェクトかを自動判別します
 （Rails の <code>app/models</code> ディレクトリ、<code>schema.prisma</code>、Django プロジェクト、
 Laravel アプリ、SQLAlchemy モデルのディレクトリ — パスがファイルの場合、<code>db/schema.rb</code>
-（Rails の静的スキーマダンプ）であることも判別します）。
+（Rails の静的スキーマダンプ）や <a href="#sql-files"><code>.sql</code> ファイル</a>であることも判別します）。
 設定ファイル専用の <code>sources:</code> キーは、これに代わる型指定の方法です — <code>{ id, type, path }</code>
 オブジェクトのリストで、各エントリが自分の <code>type</code> を名乗るため判別が一切不要になります。
 <code>models</code> とは独立していて、両方指定すればどちらも適用されます（順序は <code>sources</code>
@@ -623,6 +628,18 @@ sources:
 生の DB FK の機械的な名前よりも優先されます。<code>schema.rb</code> 由来の外部キーをモデルの
 <code>belongs_to</code> も宣言している場合は、1本のエッジにマージされ（モデル側の名前が採用され、来歴は
 <code>declared</code> になります）— これは実 DB FK に対してすでに行われているのと同じ調停です。
+</p>
+<p id="sql-files">
+<strong><code>sql</code></strong> は <code>.sql</code> ファイルを読み込みます。<code>pg_dump -s</code>、
+<code>mysqldump --no-data</code>、SQLite の <code>.schema</code>、SQL Server のスクリプト、Rails の
+<code>structure.sql</code>、手書きの DDL に対応しています。データベース URL の代わりに渡す
+（<code>erdscope schema.sql</code>）ほか、<code>--models schema.sql</code>、またはここで
+<code>type: sql</code> として指定できます。ファイルは読むだけで、実行はしません。<code>CREATE TABLE</code>・
+<code>ALTER TABLE</code>・<code>CREATE INDEX</code>・<code>COMMENT ON</code> を上から順に読み、テーブル、カラム、
+デフォルト値、コメント、キー、インデックス、外部キーを取り出します。データ、関数、ビュー、パーティションは対象外です。
+ファイル内にないテーブルへの参照など、使えなかった箇所は行番号付きで警告します。複数カラムの外部キーはカラムごとに
+1本の関連として描き、式インデックスは省きます。優先順位は <code>rails.schema</code> と同じです。インストールせずに
+試すには<a href="try.html?lang=ja">ブラウザ用ページ</a>を使ってください。SQL の読み方は同じで、何も送信しません。
 </p>
 <p>
 <strong><code>dbml</code></strong> は <a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">DBML</a> ファイルをテキスト解析だけで静的に解析します — テーブル・カラム・
@@ -829,8 +846,8 @@ Associations として持つ側</strong> — <code>belongs_to</code> なら FK �
 <code>has_and_belongs_to_many</code>）を取ります。関連に
 <strong>一致しない</strong>場合も、<strong>複数一致</strong>する場合も、メモの <code>id</code> を含む
 ハードエラーになります — どの関連を指しているかをサイレントに推測することはありません。</li>
-<li><strong><code>global</code></strong> — <code>{ type: global }</code>。図の凡例／概要パネルに
-表示され、どのテーブルがチェック/非表示になっていても常に表示されます。</li>
+<li><strong><code>global</code></strong> — <code>{ type: global }</code>。図の凡例と、テーブルを選択していないときの右ペインの
+スキーマ概要に表示されます。どのテーブルがチェック/非表示になっていても変わりません。</li>
 </ul>
 <p>
 <strong>検証は2段階</strong>です。上の <code>tables:</code> と同様に、構文は設定の読み込み時にチェックされます
@@ -908,8 +925,8 @@ http(s) のみに限定されているのと同じ、第一防衛線としての
 ビューアでは、グループの枠は図の最背面に描画され（ノードとエッジは常にその上に描かれるため、
 テーブルのクリックやドラッグを妨げることはありません）、メンバーの移動に合わせてリアルタイムに
 追従します。グループのタイトルチップをドラッグすると、メンバー全員を一度にまとめて移動できます。
-ツールバーの「Groups」トグルで全ての枠をまとめて表示/非表示にできます — 設定に <code>groups:</code>
-が無い場合はこのトグル自体が表示されないため、この機能導入前と全く同じツールバーに見えます。PNG・SVG
+View settings の「Groups」で全ての枠をまとめて表示/非表示にできます — 設定に <code>groups:</code>
+が無い場合、このボタンは表示されません。PNG・SVG
 のいずれのエクスポートも、表示中の枠を含みます。
 </p>
 <p>
@@ -930,11 +947,11 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <pre><code>erdscope [mysql://user@host/db | postgres://user@host/db | sqlite:///file.db | demo] [options]</code></pre>
 <table>
 <tr><th>引数</th><th>説明</th></tr>
-<tr><td><code>mysql://…</code>、<code>postgres://…</code>、または <code>sqlite:///…</code></td><td>位置引数。データベース接続 URL。<code>postgres://</code> は任意の <code>?schema=name</code>（デフォルト <code>public</code>）を受け付けます。<code>postgresql://</code> という表記も使えます。<code>sqlite:///path/to/app.db</code> は標準ライブラリの <code>sqlite3</code> でローカルファイルを読みます（サーバー不要・インストール不要）。MySQL/PostgreSQL/SQLite は設定ファイルの <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> から組み立てることもできます（パスワード用のフィールドはありません。<code>engine: sqlite</code> の場合 <code>database</code> はファイルパスで <code>host</code>/<code>port</code>/<code>user</code> は指定できません — <a href="#config-file">設定ファイル</a>参照）。</td></tr>
+<tr><td><code>mysql://…</code>、<code>postgres://…</code>、<code>sqlite:///…</code>、または <code>schema.sql</code></td><td>位置引数。データベース接続 URL、または <code>CREATE TABLE</code> 文の入った <code>.sql</code> ファイル（<a href="#sql-files">SQL ファイル</a>参照）。<code>postgres://</code> は任意の <code>?schema=name</code>（デフォルト <code>public</code>）を受け付けます。<code>postgresql://</code> という表記も使えます。<code>sqlite:///path/to/app.db</code> は標準ライブラリの <code>sqlite3</code> でローカルファイルを読みます（サーバー不要・インストール不要）。MySQL/PostgreSQL/SQLite は設定ファイルの <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> から組み立てることもできます（パスワード用のフィールドはありません。<code>engine: sqlite</code> の場合 <code>database</code> はファイルパスで <code>host</code>/<code>port</code>/<code>user</code> は指定できません — <a href="#config-file">設定ファイル</a>参照）。</td></tr>
 <tr><td><code>demo</code></td><td>位置引数。実際のデータベースの代わりに、同梱のサンプル e コマースデータベースから生成します — 一時ディレクトリに使い捨ての SQLite コピーを作成し、通常のパイプラインを実行して、結果をブラウザで開きます。この表の他のオプションもすべて併用できます。設定ファイルの自動検出は強制的に無効化され、明示的な <code>--config</code> 指定も警告付きで無視されるため、カレントディレクトリの状態に関わらずデモは常に同じ結果になります。デフォルトの出力先は（<code>erd.html</code> ではなく）<code>erd_demo.html</code> なので、通常実行の出力を上書きしません</td></tr>
 <tr><td><code>-o, --output OUTPUT</code></td><td>出力 HTML ファイル（デフォルト: <code>erd.html</code>）</td></tr>
 <tr><td><code>--no-html</code></td><td>HTML 図を一切生成せず、指定した他の出力だけを書き出します — <code>--emit-*</code> ファイルや <code>--excel</code> ワークブックの生成が目的の CI 実行で便利です。<code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> のいずれか1つ以上が必須で、指定がないと何も出力されないためエラー終了します。<code>-o/--output</code> とは併用不可</td></tr>
-<tr><td><code>--models PATH</code></td><td>アプリケーションコードから解析した関連セマンティクスをマージ: Rails プロジェクト（または <code>app/models</code> ディレクトリ）、<code>schema.prisma</code>、Django プロジェクト、SQLAlchemy のモデルディレクトリ、Laravel の <code>app/Models</code> ディレクトリ、または Rails の <code>db/schema.rb</code> ファイル — ソースは自動判別されます。繰り返し指定して複数のフレームワークをマージできます（競合時は後に指定した方が優先）。曖昧さのない、型を明示した代替手段については設定の<a href="#input-sources"><code>sources:</code></a>を参照してください</td></tr>
+<tr><td><code>--models PATH</code></td><td>アプリケーションコードから解析した関連セマンティクスをマージ: Rails プロジェクト（または <code>app/models</code> ディレクトリ）、<code>schema.prisma</code>、Django プロジェクト、SQLAlchemy のモデルディレクトリ、Laravel の <code>app/Models</code> ディレクトリ、Rails の <code>db/schema.rb</code> ファイル、または <code>.sql</code> ファイル — ソースは自動判別されます。繰り返し指定して複数のフレームワークをマージできます（競合時は後に指定した方が優先）。曖昧さのない、型を明示した代替手段については設定の<a href="#input-sources"><code>sources:</code></a>を参照してください</td></tr>
 <tr><td><code>--adapter PATH</code></td><td>独自のデータベースアダプタ（<code>DBAdapter</code>）やフレームワークオーバーレイ（<code>FrameworkOverlay</code>）を登録する Python プラグインを読み込みます — <a href="#extending">拡張</a>を参照。繰り返し指定可。config の <code>adapters</code> でも指定できます</td></tr>
 <tr><td><code>--excel FILE.xlsx</code></td><td>テーブル定義書も出力: 概要シート＋テーブルごとのシート</td></tr>
 <tr><td><code>--excel-template FILE.xlsx</code></td><td>ワークブックの色/フォント/罫線をテンプレート <code>.xlsx</code> から上書き — 5セル契約については<a href="#excel-template">エクスポート</a>を参照。<code>--excel</code> なしでは効果がなく（警告が出ます）</td></tr>
@@ -943,7 +960,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>--diff SNAPSHOT.json</code></td><td>出力を生成する代わりに、保存済みの <code>--emit-json</code> スナップショットと比較します — <a href="#diff">エクスポート</a>参照。CLI 専用（config キーなし）。<code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> とは併用不可</td></tr>
 <tr><td><code>--diff-provenance</code></td><td><code>--diff</code> で、association の provenance/sources も比較する（デフォルトでは無視）</td></tr>
 <tr><td><code>--diff-exit-zero</code></td><td><code>--diff</code> で、差分があっても終了コード 0 にする</td></tr>
-<tr><td><code>--diff-format text|json</code></td><td><code>--diff</code> の出力形式を人間可読テキスト（デフォルト）または決定論的な JSON にする</td></tr>
+<tr><td><code>--diff-format text|json|markdown</code></td><td><code>--diff</code> の出力形式を人間可読テキスト（デフォルト）、決定論的な JSON、Mermaid の図つき Markdown のいずれかにする</td></tr>
 <tr><td><code>--diff-html FILE.html</code></td><td><code>--diff</code> で、差分をインタラクティブな図としても書き出す — <a href="#diff-html">差分の図</a>参照</td></tr>
 <tr><td><code>--lint</code></td><td>スキーマを点検し、結果を表示する — <a href="#lint">スキーマの点検</a>参照</td></tr>
 <tr><td><code>--lint-fail</code></td><td><code>--lint</code> で、警告が1件以上あれば終了コード 1 にする</td></tr>
@@ -955,6 +972,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>--emit-mermaid FILE.mmd</code></td><td>スキーマの Mermaid <code>erDiagram</code> エクスポート（テーブル/カラム/PK・FKマーカー/リレーション）も書き出します — <a href="#emit-mermaid">エクスポート</a>参照。<code>-</code> で標準出力へ。notes/groups は含みません。HTML も生成されます（<code>--no-html</code> 指定時を除く）</td></tr>
 <tr><td><code>--emit-plantuml FILE.puml</code></td><td>スキーマの PlantUML エンティティ関連図エクスポート（テーブル/カラム/PK・FKマーカー/リレーション）も書き出します — <a href="#emit-plantuml">エクスポート</a>参照。<code>-</code> で標準出力へ。notes/groups は含みません。HTML も生成されます（<code>--no-html</code> 指定時を除く）</td></tr>
 <tr><td><code>--max-rows N</code></td><td>テーブルごとにスクロールなしで表示するカラム数の上限（デフォルト: 15）</td></tr>
+<tr><td><code>--lang CODE</code></td><td>図の画面を開くときの言語（例: <code>ja</code>）。既定は読み手のブラウザの言語です。画面の「表示設定」でも切り替えられます。設定ファイルのキーは <code>lang</code></td></tr>
 <tr><td><code>--only 'user*,post*'</code></td><td>指定した glob パターンに一致するテーブルのみを含める。繰り返し指定可、カンマ区切りリストも可</td></tr>
 <tr><td><code>--exclude '*_logs'</code></td><td>指定した glob パターンに一致するテーブルを除外。<code>--only</code> と同じ構文</td></tr>
 <tr><td><code>--infer-fk</code></td><td>実際の association/FK による裏付けがない場合に、<code>*_id</code> というカラム名から関連を推測する。デフォルトはオフ — <a href="#faq-infer-fk">トラブルシューティング</a>参照</td></tr>
@@ -994,12 +1012,51 @@ CLI については触れません。読みながら<a href="https://orapli.gith
 <h3 id="viewer-panes">ペイン <a class="anchor-link" href="#viewer-panes">#</a></h3>
 <p>ページは3つのペインで構成されています: <strong>Tables</strong>（左 — チェックボックス付きの
 テーブル一覧と検索）、<strong>diagram</strong>（中央の図）、<strong>Details</strong>（右 —
-選択中の対象のカラム・インデックス・関連）です。</p>
+選択中の対象のカラム・インデックス・関連）です。何も選択していないときの右ペインには、
+<strong>スキーマ概要</strong>（規模、関連の多いテーブル、<code>--lint</code> の指摘、<code>global</code> メモ）が表示されます。
+テーブル名をクリックすると、図のその場所へ移動します。</p>
 <ul>
 <li><strong>リサイズ</strong> — サイドペインと図の間にある細い区切り線をドラッグします（幅は140px〜560pxの範囲に制限されます）。</li>
 <li><strong>折りたたみ / 展開</strong> — ペインのタイトルバーにある ◀/▶ ボタンで折りたたみ、その端に現れる小さなタブから再表示できます。</li>
 <li>ペイン幅と折りたたみ状態は、次にこの図を開いたときのためにブラウザに記憶されます。</li>
+<li><strong>Legend / Controls</strong>（図の左上）に、線の意味と操作方法があります。最初は閉じていて、クリックすると開きます。</li>
+<li><strong><span class="btn-example">⚙ 表示設定</span></strong>（右下）に、図の見た目に関する設定（カラム、名前、レイアウト、関連の自動表示、ダークモード、言語）をまとめています。</li>
+<li><strong>スマートフォン</strong>（幅760px以下）では、図が画面いっぱいに表示されます。左端のタブからテーブル一覧を開き、テーブルをタップすると下から詳細が開きます。ツールバーと上部バーは横にスクロールできます。</li>
+<li><strong>タッチ操作</strong> — ドラッグで移動、ピンチで拡大/縮小、タップで選択、ダブルタップでフォーカス。テーブルを動かすときは、一度タップしてからドラッグします。</li>
 </ul>
+
+<h3 id="viewer-language">画面の言語 <a class="anchor-link" href="#viewer-language">#</a></h3>
+<p>画面はブラウザの言語で開きます（日本語と英語。それ以外の言語では英語）。<span class="btn-example">⚙ 表示設定</span>の「言語」で切り替えると、
+ブラウザが選択を記憶します。<code>--lang ja</code> または設定ファイルの <code>lang: ja</code> で、生成する図を開くときの言語を
+指定できます。テーブル名、コメント、ノートの内容は翻訳しません。書き出すデータの見出しは英語のままです。言語を追加する方法は
+<a href="https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md#translations">Translations</a>（英語）をご覧ください。</p>
+<p>このマニュアルの説明と画像は英語の画面のものです。日本語の画面での名前は次のとおりです。</p>
+<table>
+<tr><th>英語の画面</th><th>日本語の画面</th></tr>
+<tr><td>Views ▾</td><td>ビュー ▾</td></tr>
+<tr><td>💾 Save this view</td><td>💾 今の表示を保存</td></tr>
+<tr><td>🔗 Share</td><td>🔗 共有</td></tr>
+<tr><td>⬇ Export</td><td>⬇ 書き出し</td></tr>
+<tr><td>⚙ View settings</td><td>⚙ 表示設定</td></tr>
+<tr><td>Columns: All / PK/FK / Name</td><td>カラム: すべて / PK/FK / 名前だけ</td></tr>
+<tr><td>Table names: Both / Physical / Logical</td><td>テーブル名: 両方 / 物理名 / 論理名</td></tr>
+<tr><td>Also show: Labels / Groups</td><td>追加表示: ラベル / グループ</td></tr>
+<tr><td>Layout: Auto / Vertical / Horizontal</td><td>レイアウト: 自動 / 縦 / 横</td></tr>
+<tr><td>↺ Rearrange / Auto-tidy</td><td>↺ 並べ直す / 自動整列</td></tr>
+<tr><td>Auto-expand</td><td>関連を自動表示</td></tr>
+<tr><td>Depth</td><td>深さ</td></tr>
+<tr><td>Direction: Both / Deps / Dependents</td><td>方向: 両方 / 参照先 / 参照元</td></tr>
+<tr><td>AUTO / KEPT</td><td>自動 / 保持</td></tr>
+<tr><td>Exit focus</td><td>解除</td></tr>
+<tr><td>Apply to checks</td><td>チェックに反映</td></tr>
+<tr><td>Unban all</td><td>除外をすべて解除</td></tr>
+<tr><td>📋 Grid</td><td>📋 一覧表</td></tr>
+<tr><td>+ Proposed Table</td><td>＋テーブル案</td></tr>
+<tr><td>+ Proposed Column</td><td>＋カラム案</td></tr>
+<tr><td>Legend / Controls</td><td>凡例・操作方法</td></tr>
+<tr><td>Align / Distribute</td><td>整列 / 等間隔</td></tr>
+<tr><td>Notes</td><td>ノート</td></tr>
+</table>
 
 <h3 id="viewer-focus">フォーカスと探索 <a class="anchor-link" href="#viewer-focus">#</a></h3>
 <p>テーブル（一覧上でもキャンバス上でも可）を<strong>ダブルクリック</strong>するとそのテーブルに
@@ -1015,7 +1072,7 @@ CLI については触れません。読みながら<a href="https://orapli.gith
 <tr><th>コントロール</th><th>選択肢</th><th>効果</th></tr>
 <tr><td>Depth（深度）</td><td><code>1</code> / <code>2</code> / <code>3</code> / <code>∞</code></td><td>フォーカス中のテーブルから何ホップ先の関連まで含めるか</td></tr>
 <tr><td>Direction（方向）</td><td><code>Both</code> / <code>Deps</code> / <code>Dependents</code></td><td><code>Deps</code> はこのテーブルが依存しているもの（FK で参照している親）をたどります。<code>Dependents</code> はこのテーブルに依存しているもの（このテーブルを参照している子）をたどります。Auto-expand の設定に関わらず、各テーブルの <code>⊕</code> ボタンにもこの設定が適用されます。</td></tr>
-<tr><td>Auto-expand（自動展開）</td><td>ツールバーのチェックボックス</td><td>オンにすると、全体表示で<em>チェックされている</em>すべてのテーブルが起点となり、現在の深度/方向の範囲でその関連テーブルを引き込みます。フォーカスモードでは、この設定に関わらず常にフォーカス中のテーブルから展開します。</td></tr>
+<tr><td>Auto-expand（自動展開）</td><td>View settings のチェックボックス</td><td>オンにすると、全体表示で<em>チェックされている</em>すべてのテーブルが起点となり、現在の深度/方向の範囲でその関連テーブルを引き込みます。フォーカスモードでは、この設定に関わらず常にフォーカス中のテーブルから展開します。</td></tr>
 </table>
 <p>Auto-expand を<strong>オフ</strong>にすると、それ以上の展開が止まるだけで、既に引き込まれていた
 テーブルが取り消されることはありません。それらのテーブルは、通常の破線（現在も自動展開でライブに
@@ -1034,7 +1091,7 @@ KEPT テーブルをチェックするとタグは新しいものに変わるの
 従って）一時的に引き込みます — それ自体が新たな展開の起点になることはないため、1回のクリックでスキーマ
 全体が芋づる式に広がることはありません。</p>
 <img class="shot" loading="lazy" src="img/focus.png" alt="orders テーブルに depth 2・Deps 方向でフォーカスした状態。orders とその上流の依存先（shipments、users、addresses）が表示されている">
-<p class="cap"><code>orders</code> にフォーカス — depth 2、<code>Deps</code> 方向。フォーカスバーに両方の設定が表示されています。ツールバーの depth/direction コントロールは、フォーカス中か Auto-expand がオンのときだけ表示されます。</p>
+<p class="cap"><code>orders</code> にフォーカス — depth 2、<code>Deps</code> 方向。フォーカスバーに両方の設定が表示されています。全体図では、同じ設定が View settings にあります（Depth は Auto-expand がオンのときだけ）。</p>
 
 <h3 id="viewer-hiding">テーブルの非表示 — 2段階 <a class="anchor-link" href="#viewer-hiding">#</a></h3>
 <p>erdscope にはテーブルを表示から外す独立した2つの方法があり、強さが異なります。</p>
@@ -1057,7 +1114,7 @@ KEPT テーブルをチェックするとタグは新しいものに変わるの
 <p>erdscope には性質の異なる2つの検索ボックスがあります。</p>
 <div class="grid-cards">
 <div class="card"><h4>フィルタ（左ペイン、"Search tables / columns…"）</h4><p>テーブル名・カラム名・カラムのコメント・テーブルのコメント、およびテーブル・関連・図全体に付いた<a href="#notes">メモ</a>に一致します。入力するたびにテーブル一覧をその場でフィルタします。<strong>Enter</strong> を押すと図の中の最有力候補にジャンプし（表示から外れていれば戻し）、一致したカラムをハイライトします。</p></div>
-<div class="card"><h4>ハイライト（ツールバー、"Highlight…"）</h4><p>一致対象はおおむねフィルタと同じですが、表示からは何も取り除きません — 一致したテーブル/カラムに印を付け、それ以外を薄暗くするだけの、あくまでオーバーレイです。table/relation メモにも一致しますが、図のノードにしか印を付けられない性質上、テーブルを持たない <code>global</code> メモには一致しません — そちらはフィルタ側で見つけてください。<strong>Enter</strong>/<strong>Shift+Enter</strong> で次/前の一致に移動します。選択状態と違い、ハイライトの検索語は PNG/SVG エクスポートにも引き継がれます。</p></div>
+<div class="card"><h4>ハイライト（左下の <code>🔍</code>）</h4><p>一致対象はおおむねフィルタと同じですが、表示からは何も取り除きません — 一致したテーブル/カラムに印を付け、それ以外を薄暗くするだけの、あくまでオーバーレイです。table/relation メモにも一致しますが、図のノードにしか印を付けられない性質上、テーブルを持たない <code>global</code> メモには一致しません — そちらはフィルタ側で見つけてください。<strong>Enter</strong>/<strong>Shift+Enter</strong> で次/前の一致に移動します。選択状態と違い、ハイライトの検索語は PNG/SVG エクスポートにも引き継がれます。</p></div>
 </div>
 <p>どちらのボックスも、独立した <code>Aa</code>（大文字小文字を区別）と <code>.*</code>（正規表現）の
 切り替えボタンを持っています — フィルタ側で正規表現モードを有効にしても、ハイライト側には影響しません。</p>
@@ -1067,36 +1124,36 @@ KEPT テーブルをチェックするとタグは新しいものに変わるの
 <h3 id="viewer-layout">レイアウトと選択 <a class="anchor-link" href="#viewer-layout">#</a></h3>
 <ul>
 <li><strong>パン</strong> — 何もないキャンバス上をドラッグするか、2本指でスクロールします。</li>
-<li><strong>ズーム</strong> — ピンチ操作 / Ctrl+スクロール、またはツールバーの <code>+</code> / <code>−</code> / <code>1:1</code> / <code>⊡ Fit</code> ボタン。</li>
+<li><strong>ズーム</strong> — ピンチ操作 / Ctrl+スクロール、またはツールバーの <code>+</code> / <code>−</code> / <code>⊡</code>（全体を表示）ボタン。<code>1:1</code> は View settings にあります。</li>
 <li><strong>複数選択</strong> — クリックで1つだけ選択、<kbd>Shift</kbd>-クリックまたは <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>-クリックで選択に追加/削除、何もないキャンバス上から <kbd>Shift</kbd>-ドラッグでラバーバンド選択。何もないキャンバスをクリックするとすべて選択解除されます。</li>
 <li><strong>ドラッグで移動</strong> — 選択中のテーブルをドラッグすると、選択中のもの全体が一緒に動きます。ドラッグ中の端は近くのテーブルの端/中心に数ピクセル以内でスナップし、赤いガイド線（Figma のような）が表示されます — ドラッグ中に <kbd>Alt</kbd> を押すとスナップを無効化できます。</li>
 <li><strong><a href="#groups">グループ</a>のドラッグ</strong> — グループのタイトルチップをドラッグすると、そのグループのメンバー全員が一緒に動きます（スナップなし）。グループの枠もリアルタイムに追従します。</li>
 <li><strong>整列 / 分布</strong> — 2つ以上選択すると、右ペインに <span class="btn-example">⇤ Left</span> / <span class="btn-example">⇡ Top</span> / <span class="btn-example">↔ Center</span> / <span class="btn-example">↕ Middle</span> が表示されます。3つ以上選択すると <span class="btn-example">⇔ Horiz.</span> / <span class="btn-example">⇕ Vert.</span> の分布も使えるようになります（両端のテーブルは固定したまま、間の間隔を均等にします）。選択したテーブルの合計幅が、それらが占めている範囲より広い場合、重ならずに並べる配置は存在しないため、反対側の端を外へ押し出す代わりに何もしません — 先に選択範囲を広げてください。整列は重なりを理由に拒否されません（同じ行を左揃えすれば重なるのは描画ツールと同じです）が、整列・分布の結果それまで重なっていなかったテーブルが重なった場合は、トーストに件数が表示され該当テーブルが点滅します — Undo で元に戻せます。</li>
-<li><strong>Layout（レイアウト向き）</strong> — <code>↺</code> / Auto-tidy の近くにあるツールバー操作で、概要の自動配置がグラフをどう詰めるかを選びます。トップバーの <strong>Direction</strong>（Both / Deps / Dependents）とは別物で、そちらは Auto-expand やフォーカス深さの<strong>関係たどり方向</strong>だけを制御します。
+<li><strong>Layout（レイアウト向き）</strong> — View settings の <code>↺ Rearrange</code> と Auto-tidy の上にある選択肢で、概要の自動配置がグラフをどう詰めるかを選びます。<strong>Direction</strong>（Both / Deps / Dependents）とは別物で、そちらは Auto-expand やフォーカス深さの<strong>関係たどり方向</strong>だけを制御します。
   <ul>
     <li><strong>Vertical</strong>（既定）— 従来どおりの上下方向・BFS 深さ行配置。欠落・古い・不正な保存値はここにフォールバックします。</li>
     <li><strong>Horizontal</strong> — 連結成分ごとにハブを中心付近に置き、depth-1 ブランチを部分木の負荷で左右に分けます（依存先は左・被依存は右を弱いタイブレークとして使用）。深いテーブルはそのブランチ側で外側へ進みます。</li>
     <li><strong>Auto</strong> — 概要の全体再配置（Layout 切替、<code>↺</code>、Auto-tidy の全体詰め直し）のたびに、現在のビューポートに対して Vertical / Horizontal の有界候補を採点し、決定論的に選びます。順位は「重なり・グループ枠侵入なし → 実質的に良い fit scale → 総エッジ長が短い」。ほぼ同点のときは <strong>Vertical</strong>（相対許容差は実装で固定）。ウィンドウリサイズだけでは再評価しません。</li>
   </ul>
   適用範囲は<strong>概要（overview）のみ</strong>です。Auto-tidy の全体再配置と概要の <code>↺</code> が向きを使います。<strong>フォーカス中は常に従来の Vertical 配置</strong>で、Layout 操作は無効になります。Layout を切り替える（または概要で <code>↺</code> を押す）と、手動座標は置き換えられ、1回の再配置・1回の描画・ビューポートの再フィットがすぐ走ります（Auto-tidy が OFF でも同様）。Undo は位置だけを戻し、選ばれている Layout 方針自体は変えません。名前付きビューと共有リンクは方針を短いキーで保存し、復元時は保存座標を優先して、次の明示的な再配置まで詰め直しません。</li>
-<li><strong>Auto-tidy</strong> — 表示中のテーブルやそのサイズが変わるたびに、全体のレイアウトを自動的に再配置し、手動で置いた位置を置き換えるツールバーのトグルです（既定はOFFなので、有効化しない限り手動配置は変更されません）。<code>↺</code> ボタンは Auto-tidy の設定に関わらず、その場で即座に再配置し、必ずビューポートを再フィットします。概要ではどちらも現在の Layout 向きを使います。</li>
+<li><strong>Auto-tidy</strong> — 表示中のテーブルやそのサイズが変わるたびに、全体のレイアウトを自動的に再配置し、手動で置いた位置を置き換える、View settings のスイッチです（既定はOFFなので、有効化しない限り手動配置は変更されません）。<code>↺</code> ボタンは Auto-tidy の設定に関わらず、その場で即座に再配置し、必ずビューポートを再フィットします。概要ではどちらも現在の Layout 向きを使います。</li>
 <li><strong>Undo/redo</strong> — ツールバーの <code>↶</code>/<code>↷</code> ボタン、または <kbd>Ctrl/Cmd+Z</kbd> / <kbd>Ctrl/Cmd+Shift+Z</kbd>（もしくは <kbd>Ctrl/Cmd+Y</kbd>）。対象はテーブルの位置変更のみで、Layout 向きの選択自体は含みません。フォーカスの開始/終了や保存済みビューの読み込みはレイアウト全体を置き換えるため、その際に履歴はクリアされます。</li>
 </ul>
 <img class="shot" loading="lazy" src="img/multiselect.png" alt="payments・shipments・order_coupons の3テーブルが青くハイライトされて複数選択され、右ペインの Align と Distribute のボタングループが両方とも有効になっている">
 <p class="cap">3テーブルを選択した状態 — 3つ以上選択すると、<strong>Align</strong>（整列）と<strong>Distribute</strong>（分布）の両方が使えるようになります（2つの選択では Align のみ有効）。</p>
 
 <h3 id="viewer-columns">カラム表示モード <a class="anchor-link" href="#viewer-columns">#</a></h3>
-<p>ツールバーのコントロールで、すべてのテーブルの表示を <code>All</code>（全カラム）、
+<p>View settings で、すべてのテーブルの表示を <code>All</code>（全カラム）、
 <code>PK/FK</code>（主キー・外部キーのみ）、<code>Name</code>（テーブル名のみ、カラムなし）の
 いずれかに切り替えられます。各ノードにも独自の <code>▤</code> ボタンがあり、<em>そのテーブルだけ</em>の
 表示モードを個別に切り替えられます — 1つの大きなテーブルだけを詳しく見つつ、残りはコンパクトに保ちたい
 ときに便利です。全体のモードを切り替えると、テーブルごとの個別設定はリセットされます。</p>
-<img class="shot" loading="lazy" src="img/colmodes.png" alt="全テーブルが PK/FK モードで主キー・外部キーのみを表示する中、categories だけが個別に Name モードへ切り替えられている図。下部ツールバーでは PK/FK が選択されている">
-<p class="cap">全体は <code>PK/FK</code> モード（ツールバーで選択中）、<code>categories</code> だけ <code>▤</code> ボタンで <code>Name</code> モードに個別上書きした状態。各ノードの「+N cols」は畳まれたカラム数を示します。</p>
+<img class="shot" loading="lazy" src="img/colmodes.png" alt="全テーブルが PK/FK モードで主キー・外部キーのみを表示する中、categories だけが個別に Name モードへ切り替えられている図。View settings で PK/FK が選択されている">
+<p class="cap">全体は <code>PK/FK</code> モード（View settings で選択中）、<code>categories</code> だけ <code>▤</code> ボタンで <code>Name</code> モードに個別上書きした状態。各ノードの「+N cols」は畳まれたカラム数を示します。</p>
 
 <h3 id="viewer-names">論理名 <a class="anchor-link" href="#viewer-names">#</a></h3>
 <p>テーブルの DB コメントは、検索可能な「論理名」を兼ねます — 例えば <code>users（Customer accounts）</code>
-のように表示されます。ツールバーのトグルで、ライブビューの表示を <code>Both</code> / <code>Physical</code> /
+のように表示されます。View settings で、ライブビューの表示を <code>Both</code> / <code>Physical</code> /
 <code>Logical</code> のいずれかに切り替えられます。エクスポートにはエクスポートパネル内に<em>独自の</em>、
 独立した Both/Phys./Log. の選択肢があります（<a href="#exports">エクスポート</a>参照）— 今見ている表示を
 変えても、エクスポートされる内容は変わりません（その逆も同様です）。</p>
@@ -1104,26 +1161,26 @@ KEPT テーブルをチェックするとタグは新しいものに変わるの
 <p class="cap"><code>Logical</code> 表示 — 各テーブルは論理名（DB コメント）で表示されます。コメントのない <code>shipments</code> は物理名のままになる、という自然なフォールバックも見て取れます。</p>
 
 <h3 id="viewer-views">名前付きビューと共有 <a class="anchor-link" href="#viewer-views">#</a></h3>
-<p><span class="btn-example">💾 Save</span> は名前の入力を求め、現在のビューをその名前で保存します
+<p>上部バーの <span class="btn-example">Views ▾</span> メニューを開きます。<span class="btn-example">💾 Save this view</span> は名前の入力を求め、現在のビューをその名前で保存します
 （既存の名前を指定すると上書きされます）。保存されるビューには、除外テーブル、禁止テーブル、
 Auto-expand をオフにした後も画面に残っている（KEPT）テーブル、Auto-expand、depth、direction、
 カラム表示モード、そして現在表示中の各テーブルの位置が含まれます。</p>
 <div class="note"><strong>保存済みビューに<em>含まれない</em>もの</strong>
 名前表示モード（Both/Physical/Logical）、ダークモード、max-rows、ラベルの表示/非表示は、保存済みビューや
 共有リンクには含まれません — これらはページ全体に対する別個の設定です。</div>
-<p><span class="btn-example">Views…</span> ドロップダウンから保存済みビューを読み込むか、<code>🗑</code>
-で削除できます。<span class="btn-example">🔗</span> は<strong>共有リンク</strong>をコピーします —
+<p><span class="btn-example">Views…</span> の一覧から保存済みビューを読み込むか、<span class="btn-example">🗑 Delete the selected view</span>
+で削除できます。<span class="btn-example">🔗 Share</span> は<strong>共有リンク</strong>をコピーします —
 現在のビューを JSON エンコードしてページ自身の URL に付加したものです。そのリンクを開くと自動的に
 同じビューが再現されるので、PR の説明文やチャットにそのまま貼り付けられます。</p>
-<img class="shot" loading="lazy" src="img/views.png" alt="ビューを Order fulfillment という名前で保存した直後のトップバー。Views セレクタに Order fulfillment と表示され、隣に Save・削除・共有リンクのボタンが並ぶ">
-<p class="cap">「Order fulfillment」として保存した直後のトップバー — セレクタに適用中のビュー名が表示され、隣に <span class="btn-example">💾 Save</span>・<code>🗑</code>（削除）・<code>🔗</code>（共有リンク）が並びます。</p>
+<img class="shot" loading="lazy" src="img/views.png" alt="ビューを Order fulfillment という名前で保存した直後の Views メニュー。適用中のビューが選択され、下に保存と削除のボタンが並ぶ">
+<p class="cap">「Order fulfillment」として保存した直後の Views メニュー。一覧に適用中のビュー名が表示されます。</p>
 
 <h3 id="viewer-edges">エッジの種類 <a class="anchor-link" href="#viewer-edges">#</a></h3>
 <p><strong>経路:</strong> 関連線は、パスが空いている限りテーブル枠間の<strong>直線</strong>を優先します — 近接テーブル、斜め配置、複数 association を1本にまとめたペアでも同様です。表示中の別テーブルが直線を遮る場合は、<strong>直角に折れてテーブルを迂回</strong>します。迂回する線はまとめて経路を決めるため、それぞれ別のレーンを通り、別の位置でテーブルに接続し、交差もできるだけ避けます。テーブルのドラッグ中は簡易な経路で追従し、離したときに引き直します。関連が数百本ある大きな図では、一部の線が簡易な経路のままになります。<strong>自己関連</strong>は従来どおり小さなループです。関連の本数を曲線で表現することはありません。グループ枠は見た目のコンテナであり、経路障害にはしません。</p>
 <p>図には3種類の関連が反映されますが、キャンバス上の線のスタイルは<strong>2種類</strong>しかなく、
 残りは Details ペインのバッジで区別されます。</p>
 <ul>
-<li><strong>実線</strong> — デフォルト: <code>--models</code> による宣言済みの association、実際の DB FK 制約、または Rails の <code>db/schema.rb</code> から静的に解析された外部キー（<a href="#input-sources"><code>sources[].type: rails.schema</code></a>）。キャンバス上ではこの3つとも同じ見た目です。Details ペインの関連一覧では、制約に基づくエッジには <span class="badge badge-dbfk">DB FK</span> バッジ、<code>schema.rb</code> 由来のエッジには <span class="badge badge-schemafk">schema FK</span> バッジが付き、単なる宣言済み association にはバッジが付きません。</li>
+<li><strong>実線</strong> — デフォルト: <code>--models</code> による宣言済みの association、実際の DB FK 制約、または Rails の <code>db/schema.rb</code> （<a href="#input-sources"><code>sources[].type: rails.schema</code></a>）や <code>.sql</code> ファイルから静的に解析された外部キー。キャンバス上ではこの3つとも同じ見た目です。Details ペインの関連一覧では、制約に基づくエッジには <span class="badge badge-dbfk">DB FK</span> バッジ、<code>schema.rb</code> や <code>.sql</code> ファイル由来のエッジには <span class="badge badge-schemafk">schema FK</span> バッジが付き、単なる宣言済み association にはバッジが付きません。</li>
 <li><strong>破線</strong> — 多対多の関連（join テーブル経由でしか到達できないもの / <code>has_and_belongs_to_many</code> / <code>through</code>。直接の <code>belongs_to</code>/<code>has_one</code> がない場合）。</li>
 <li><strong>薄い点線</strong> — <code>--infer-fk</code> による名前ベースの推測。そのエッジを支える association がすべて推測によるものである場合のみ表示されます。Details ペインには <span class="badge badge-inf">inferred</span> バッジが付きます。カラム一覧の「FK」バッジは、推測だけでは<em>決して</em>付与されません — 実際の association がある場合のみです。</li>
 </ul>
@@ -1225,7 +1282,7 @@ Config JSON のエクスポートはこれをさらに悪化させます: 提案
 そしてこのマニュアルへのリンクをビューア内で直接確認できます。</p>
 <table>
 <tr><th>キー</th><th>動作</th></tr>
-<tr><td><kbd>Esc</kbd></td><td>状況に応じて、次の優先順で実行されます: 開いているツールバーのメニュー（Export または <span class="btn-example">?</span> help）を閉じる → フィルタボックスにフォーカスがあり空でなければクリア → ハイライトボックスも同様にクリア → フォーカスモードを終了 → それ以外の場合はすべての選択を解除</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>状況に応じて、次の優先順で実行されます: 開いているメニューを閉じる → フィルタボックスにフォーカスがあり空でなければクリア → ハイライトボックスも同様にクリア → フォーカスモードを終了 → それ以外の場合はすべての選択を解除</td></tr>
 <tr><td><kbd>Ctrl/Cmd+Z</kbd></td><td>直前のレイアウト変更を取り消す</td></tr>
 <tr><td><kbd>Ctrl/Cmd+Shift+Z</kbd> または <kbd>Ctrl/Cmd+Y</kbd></td><td>やり直す</td></tr>
 <tr><td><kbd>Enter</kbd>（フィルタボックス内）</td><td>最有力候補のテーブル/カラムにジャンプ</td></tr>
@@ -1233,9 +1290,8 @@ Config JSON のエクスポートはこれをさらに悪化させます: 提案
 </table>
 
 <h3 id="viewer-dark">ダークモード <a class="anchor-link" href="#viewer-dark">#</a></h3>
-<p><code>🌙</code> ツールバーボタンで図のダークモードを切り替えます。これは手動での切り替えのみです —
-ビューアは OS/ブラウザのカラースキームを自動的には追従しません — 選択内容は次回開いたときのために
-ブラウザに記憶されます。エクスポート（PNG/SVG）は、現在どちらのモードで見ていても常にライトパレットで
+<p>View settings の <code>🌙</code> で図のダークモードを切り替えます。ボタンを押すまでは
+OS/ブラウザのカラースキームに従います。押した後は、その選択がこの図の設定としてブラウザに記憶されます。エクスポート（PNG/SVG）は、現在どちらのモードで見ていても常にライトパレットで
 描画されます。</p>
 <img class="shot" loading="lazy" src="img/darkmode.png" alt="ビューアのダークモード全景。3ペインすべてが暗色になり、右ペインの orders 詳細ではバッジや設計メモも暗色配色で表示されている">
 <p class="cap"><code>🌙</code> トグルによるダークモード — 図と両ペイン、バッジ、設計メモまで配色が切り替わります（このマニュアルのテーマとは独立した、ビューア自身の設定です）。</p>
@@ -1248,7 +1304,7 @@ Config JSON のエクスポートはこれをさらに悪化させます: 提案
 
 <section id="exports" class="prose">
 <h2>エクスポート <a class="anchor-link" href="#exports">#</a></h2>
-<p class="section-lead">ツールバーの <span class="btn-example">⬇ Export</span> ボタンを押すと、上部に画像オプション、その下に
+<p class="section-lead">上部バーの <span class="btn-example">⬇ Export</span> ボタンを押すと、上部に画像オプション、その下に
 <strong>Diagram</strong>・<strong>Schema markup</strong>・<strong>Save proposed changes</strong> の3グループが
 フォーマットごとの行として並んだパネルが開きます。各行には <strong>Copy</strong> と
 <strong>Download</strong> の別々のボタンがあります — 画像をクリップボードに書き込めるブラウザであっても、
@@ -1425,7 +1481,7 @@ association は常に <code>manual</code> として表示されます。複合�
 <p><a href="#viewer-notes-live">ブラウザでのメモ編集</a>と<a href="#viewer-tobe">提案スキーマ
 （ToBe）</a>で行った変更はすべて、作業しているそばからブラウザの LocalStorage に自動保存され、
 同じ図を次に開いたときに復元されます（下の<a href="#viewer-drafts">LocalStorage の下書き</a>を参照） — ただし LocalStorage はブラウザの外に出ることはありません。コミットしたり、添付したり、CLI に戻したりできるファイルにするには、
-ツールバーの <span class="btn-example">⬇ Export</span> メニューの<strong>Save proposed
+上部バーの <span class="btn-example">⬇ Export</span> メニューの<strong>Save proposed
 changes</strong>セクションを使うか、Export ボタンの隣に常時表示されているステータス表示を
 クリックしてください — 保留中の変更がなければ緑の <code>✓ Changes exported</code>、メモを
 編集するか提案テーブル/カラムを追加した直後は琥珀色の <code>⚠️ Unexported changes</code>に
@@ -1486,7 +1542,8 @@ retarget（またはそのフラグ下での provenance のみの変更）は「
 する場合、2つは自明に同一であるとみなされ、完全な比較はスキップされます。<code>--diff-format text</code>
 （デフォルト）はサマリー件数と <code>+added</code>/<code>-removed</code>/<code>~changed</code>
 の行を出力し、<code>--diff-format json</code> は同じ構造をスクリプト用に決定論的な JSON として
-出力します。<code>--emit-config</code> と同様に、空文字列のカラム default とデフォルト値なしを
+出力します。<code>--diff-format markdown</code> は変更点の Mermaid 図と一覧を出力し、
+<a href="recipes.ja.html#pr-diagram">プルリクエストのコメント</a>に使えます。<code>--emit-config</code> と同様に、空文字列のカラム default とデフォルト値なしを
 区別できるプロバイダは存在しないため、<code>--diff</code> もその変更だけは検出できません —
 これは既知の level1 の限界であり、特別扱いする価値のあるものではありません。</p>
 
@@ -1512,7 +1569,7 @@ PNG と SVG は通常どおり使えます。</p>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>参照先の主キーと型が違う外部キーカラム（例: <code>integer</code> → <code>bigint</code>）</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>ほかのどのテーブルとも関連がないテーブル</td></tr>
 </table>
-<p>外部キーの2つのルールには、データベースまたは <code>db/schema.rb</code> の入力が必要です。アプリケーション
+<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、<code>.sql</code> ファイルのいずれかの入力が必要です。アプリケーション
 コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
 表示されます。<code>missing-primary-key</code> も、アプリケーションコードにしか現れないテーブルは対象外です。
 <code>schema.rb</code> では、省略された <code>id</code> が <code>integer</code>（SQLite や古い Rails）か

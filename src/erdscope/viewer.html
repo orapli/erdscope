@@ -7,31 +7,20 @@
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;
-  background:#f1f5f9;color:#1e293b;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+  background:#f1f5f9;color:#1e293b;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
 
 /* ── top bar ── */
 #topbar{height:44px;background:#1e293b;color:#f8fafc;display:flex;align-items:center;
   padding:0 14px;gap:14px;flex-shrink:0;user-select:none}
 #topbar h1{font-size:14px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
 #topbar .sep{flex:1}
-#topbar label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:#94a3b8}
-#topbar label input[type=checkbox]{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer}
-#topbar label:hover{color:#f8fafc}
-#topbar .ae-on{color:#93c5fd}
-#depth-ctrl{display:none;align-items:center;gap:4px;font-size:11px;color:#64748b}
-#depth-ctrl.visible{display:flex}
-#depth-ctrl span,#dir-ctrl span{color:#64748b;font-size:11px}
-#dir-ctrl{display:flex;align-items:center;gap:4px;font-size:11px;color:#64748b}
-.dep-btn{padding:2px 7px;font-size:11px;border:1px solid #334155;background:transparent;
-  color:#94a3b8;border-radius:4px;cursor:pointer}
-.dep-btn:hover{border-color:#94a3b8;color:#f8fafc}
-.dep-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
-#info-bar{font-size:11px;color:#475569;white-space:nowrap}
-#view-sel{background:#0f172a;color:#cbd5e1;border:1px solid #334155;border-radius:4px;
-  font-size:11px;padding:2px 4px;max-width:150px}
-.tb-btn{background:transparent;color:#94a3b8;border:1px solid #334155;border-radius:4px;
-  font-size:11px;padding:2px 7px;cursor:pointer;white-space:nowrap}
+#info-bar{font-size:11px;color:#94a3b8;white-space:nowrap}
+#topbar{gap:8px}
+.tb-btn{background:transparent;color:#cbd5e1;border:1px solid #475569;border-radius:4px;
+  font-size:12px;height:28px;padding:0 10px;cursor:pointer;white-space:nowrap}
 .tb-btn:hover{color:#f8fafc;border-color:#94a3b8}
+.tb-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+.tb-btn.primary:hover{background:#1d4ed8}
 
 /* ── schema diff (--diff-html) and lint (--lint) marks; EXPORT_CSS has the same
    rules for exported images ── */
@@ -98,6 +87,7 @@ body.diffmode .schema-out,body.diffmode #config-dirty-badge,body.diffmode #btn-g
 #left-controls button{flex:1;min-width:0;padding:4px 5px;font-size:10px;border:1px solid #e2e8f0;
   background:#f8fafc;border-radius:4px;cursor:pointer;color:#475569;white-space:nowrap}
 #left-controls button:hover{background:#e2e8f0}
+body:not(.focus-mode) #btn-unfocus{display:none}
 #search-box{padding:6px 8px;border-bottom:1px solid #f1f5f9;flex-shrink:0;
   display:flex;align-items:center;gap:2px;border:1px solid transparent}
 #search-box input{flex:1;min-width:0;padding:4px 8px;font-size:12px;border:1px solid #e2e8f0;
@@ -175,7 +165,7 @@ body.dark .table-item.word-hit label{box-shadow:inset 3px 0 0 #fbbf24}
   background-image:linear-gradient(rgba(148,163,184,.13) 1px,transparent 1px),
     linear-gradient(90deg,rgba(148,163,184,.13) 1px,transparent 1px);
   background-size:24px 24px}
-#er-svg{width:100%;height:100%;cursor:grab;display:block}
+#er-svg{width:100%;height:100%;cursor:grab;display:block;touch-action:none}
 #er-svg.panning{cursor:grabbing}
 #er-svg.node-drag{cursor:grabbing}
 .snap-guide{stroke:#ef4444;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
@@ -189,34 +179,44 @@ body.dark .snap-guide{stroke:#f87171}
   border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;
   font-size:13px;color:#475569;box-shadow:0 1px 3px rgba(0,0,0,.08);white-space:nowrap}
 .diag-btn:hover{background:#f1f5f9}
-.diag-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.diag-btn.active{background:#dbeafe;border-color:#93c5fd;color:#1d4ed8}
 .diag-btn:disabled{opacity:.4;cursor:not-allowed}
 .diag-btn:disabled:hover{background:white}
-#colmode-group,#namemode-group,#layout-orient-group,.seg-group{display:flex;box-shadow:0 1px 3px rgba(0,0,0,.08);border-radius:6px}
-#colmode-group .diag-btn,#namemode-group .diag-btn,#layout-orient-group .diag-btn,.seg-group .diag-btn{box-shadow:none;border-radius:0;font-size:11px;margin-left:-1px}
-#colmode-group .diag-btn:first-child,#namemode-group .diag-btn:first-child,#layout-orient-group .diag-btn:first-child,.seg-group .diag-btn:first-child{border-radius:6px 0 0 6px;margin-left:0}
-#colmode-group .diag-btn:last-child,#namemode-group .diag-btn:last-child,#layout-orient-group .diag-btn:last-child,.seg-group .diag-btn:last-child{border-radius:0 6px 6px 0}
-#layout-orient-group .lo-label{display:flex;align-items:center;padding:0 6px;font-size:10px;font-weight:600;
-  color:#64748b;background:#f8fafc;border:1px solid #e2e8f0;border-right:0;border-radius:6px 0 0 6px;height:30px}
-body.dark #layout-orient-group .lo-label{color:#94a3b8;background:#1e293b;border-color:#334155}
-/* label is the visual first cell; first real button loses the left-radius from the rule above */
-#layout-orient-group .lo-btn:first-of-type{border-radius:0;margin-left:0}
-#layout-orient-group .lo-btn:last-child{border-radius:0 6px 6px 0}
-.tb-popup .seg-group{box-shadow:none;border:1px solid #e2e8f0}
-body.dark .tb-popup .seg-group{border-color:#334155}
+.seg-group{display:flex;border-radius:6px}
+.seg-group .diag-btn{box-shadow:none;border-radius:0;font-size:11px;margin-left:-1px}
+.seg-group .diag-btn:first-child{border-radius:6px 0 0 6px;margin-left:0}
+.seg-group .diag-btn:last-child{border-radius:0 6px 6px 0}
 .tb-popup .seg-group .diag-btn{width:auto;flex:1;font-size:10px;padding:0 6px}
-/* toolbar grouping — clusters of related controls (what tables show /
-   where they sit / how you're viewing them / getting output out),
-   separated by a thin rule rather than merging into one pill: unlike
-   colmode-group these aren't a single radio control, just neighbors */
 .tb-group{display:flex;gap:4px;align-items:center;flex-wrap:nowrap}
-.tb-sep{width:1px;height:18px;background:#e2e8f0;flex-shrink:0}
-body.dark .tb-sep{background:#334155}
-#export-group{position:relative}
+#export-group,#views-group,#settings-group{position:relative}
 .tb-popup{position:absolute;bottom:36px;right:0;display:none;flex-direction:column;gap:4px;
   background:white;border:1px solid #e2e8f0;border-radius:8px;padding:6px;
   box-shadow:0 4px 16px rgba(0,0,0,.15);min-width:220px;z-index:7}
 .tb-popup.open{display:flex}
+#topbar .tb-popup{bottom:auto;top:36px;color:#334155}
+/* the settings are all rows of a label and a control */
+#settings-menu{width:384px;gap:6px;padding:10px;max-height:calc(100vh - 120px);overflow-y:auto}
+.set-row{display:grid;grid-template-columns:104px 1fr;gap:10px;align-items:center;justify-items:start;font-size:12px;color:#334155;padding:0 6px}
+.set-row .seg-group,.set-row .set-btns{width:100%}
+.set-btns{display:flex;flex-wrap:wrap;gap:4px}
+#settings-menu .diag-btn{width:auto;justify-content:center;font-size:11px;padding:0 8px}
+#settings-menu .set-btns .diag-btn{box-shadow:none}
+.tb-popup select{height:30px;padding:0 6px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#475569;font-size:12px}
+.set-row select{width:100%}
+label.set-row{cursor:pointer}
+#auto-expand{accent-color:#3b82f6;width:15px;height:15px}
+#depth-ctrl{display:none;margin-bottom:6px}
+#depth-ctrl.visible{display:grid}
+/* the same two controls sit in the focus bar while a table is focused */
+#reach-focus{flex-shrink:0}
+#reach-focus #reach-ctrl{display:flex;gap:10px}
+#reach-focus .set-row{white-space:nowrap;display:flex;gap:6px;margin:0;padding:0;color:inherit;font-size:11px}
+#focus-bar .seg-group .diag-btn{height:24px;min-width:24px;border-radius:0;padding:0 7px}
+#btn-highlight{margin-right:auto}
+body.highlighting #btn-highlight{display:none}
+body:not(.highlighting) #word-search-box{display:none}
+body.dark .set-row{color:#cbd5e1}
+body.dark .tb-popup select{background:#0f172a;border-color:#334155;color:#cbd5e1}
 .schema-out{display:flex;flex-direction:column;gap:4px}
 .tb-popup .diag-btn{width:100%;justify-content:flex-start;font-size:11px;padding:0 10px}
 body.dark .tb-popup{background:#1e293b;border-color:#334155}
@@ -278,9 +278,9 @@ body.focus-mode #focus-bar{display:flex}
 #focus-bar-label{font-weight:700;white-space:nowrap}
 #focus-bar .fb-hint{color:#64748b;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #focus-bar .fb-sep{flex:1}
-#focus-bar button{border:1px solid #bfdbfe;background:#fff;border-radius:5px;
+#focus-bar>button{border:1px solid #bfdbfe;background:#fff;border-radius:5px;
   padding:3px 9px;font-size:11px;color:#1d4ed8;cursor:pointer;white-space:nowrap}
-#focus-bar button:hover{background:#dbeafe}
+#focus-bar>button:hover{background:#dbeafe}
 #focus-bar-close{font-weight:600}
 body.focus-mode #legend{top:46px}
 body.focus-mode #center-pane{box-shadow:inset 0 0 0 2px #3b82f6}
@@ -315,6 +315,25 @@ body.focus-mode #table-list input[type=checkbox]{opacity:.35}
   display:flex;flex-direction:column;overflow:hidden;min-height:0}
 #table-details{flex:1;overflow-y:auto;padding:12px;min-height:0}
 .empty-state{color:#94a3b8;font-size:12px;text-align:center;margin-top:40px;line-height:1.8}
+/* ── schema overview: the right pane while nothing is selected ── */
+.ov-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ov-stat{padding:8px 10px;border-radius:6px;background:#f8fafc}
+.ov-num{font-size:20px;font-weight:700;color:#1e293b;line-height:1.2;font-variant-numeric:tabular-nums}
+.ov-lbl{font-size:10px;color:#64748b}
+.ov-row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;width:100%;padding:4px 6px;border:none;
+  border-radius:4px;background:none;color:#334155;text-align:left;cursor:pointer;font:11px 'SF Mono','Fira Code',monospace}
+.ov-row:hover{background:#f1f5f9}
+.ov-row .ov-name{overflow-wrap:anywhere}
+.ov-row .ov-cnt{color:#64748b}
+.ov-bar{grid-column:1/-1;height:3px;border-radius:2px;background:#3b82f6}
+.ov-hint{margin-top:16px;font-size:11px;line-height:1.6;color:#64748b}
+.ov-made{display:inline-block;margin-top:14px;font-size:10px;color:#64748b;text-decoration:none}
+.ov-made:hover{text-decoration:underline}
+body.dark .ov-stat{background:#1e293b}
+body.dark .ov-num{color:#e2e8f0}
+body.dark .ov-row{color:#cbd5e1}
+body.dark .ov-row:hover{background:#1e293b}
+body.dark .ov-lbl,body.dark .ov-row .ov-cnt,body.dark .ov-hint,body.dark .ov-made{color:#94a3b8}
 .detail-name{font-size:15px;font-weight:700;font-family:'SF Mono','Fira Code',monospace;
   color:#1e293b;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid #1e293b;word-break:break-all}
 .word-mark{background:#fde68a;color:#713f12;border-radius:2px;padding:0 1px}
@@ -501,12 +520,11 @@ body.dark #center-pane{background:#0b1220;
     linear-gradient(90deg,rgba(148,163,184,.07) 1px,transparent 1px)}
 body.dark #legend,body.dark .diag-btn,body.dark .expand-tab{background:#0f172a;border-color:#334155;color:#cbd5e1}
 body.dark .diag-btn:hover{background:#1e293b}
-body.dark .diag-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
+body.dark .diag-btn.active{background:#1e3a5f;border-color:#3b82f6;color:#bfdbfe}
 body.dark .diag-btn:disabled:hover{background:#0f172a}
-body.dark #max-rows{background:#0f172a;color:#cbd5e1}
 body.dark #focus-bar{background:#172554;border-color:#3b82f6;color:#bfdbfe}
 body.dark #focus-bar .fb-hint{color:#93c5fd}
-body.dark #focus-bar button{background:#0f172a;border-color:#1e40af;color:#93c5fd}
+body.dark #focus-bar>button{background:#0f172a;border-color:#1e40af;color:#93c5fd}
 body.dark #hidden-bar{background:#450a0a;border-color:#7f1d1d;color:#fca5a5}
 body.dark #canvas-empty{color:#94a3b8}
 body.dark .detail-name{color:#e2e8f0;border-color:#e2e8f0}
@@ -553,6 +571,47 @@ body.dark .er-node.ring-3 .n-hdr{fill:#525f78}
 body.dark .er-node.sel .n-hdr,body.dark .er-node.center .n-hdr{fill:#3b82f6}
 body.dark .er-edge .e-lbg{fill:#0b1220}
 body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
+
+/* ── small screens: the diagram gets the full width, the table list slides in
+   from the left and the details come up from the bottom. The width is also in
+   the script (smallScreen). ── */
+@media (max-width:760px){
+  #topbar{gap:8px;padding:0 10px;overflow-x:auto;scrollbar-width:none}
+  #topbar>*{flex-shrink:0}
+  #topbar h1{max-width:48vw;overflow:hidden;text-overflow:ellipsis}
+  #main{position:relative}
+  .divider{display:none}
+  #left-pane,#right-pane{position:absolute;bottom:0;left:0;z-index:20;box-shadow:0 0 24px rgba(15,23,42,.28)}
+  #left-pane{top:0;width:min(300px,84vw)!important}
+  #right-pane{right:0;width:auto!important;height:min(56%,460px);border-left:none;border-radius:14px 14px 0 0}
+  .collapse-btn{min-width:40px;min-height:32px;font-size:0}
+  .collapse-btn::after{content:'✕';font-size:15px}
+  .expand-tab{width:28px;height:60px;font-size:12px}
+  .table-item label{padding:8px 10px}
+  .table-item .hide-btn{visibility:visible;padding:6px}
+  #left-controls button{padding:8px 5px}
+  /* iOS zooms the page in on a focused input below 16px */
+  input[type=text],textarea,select{font-size:16px!important}
+  #diagram-toolbar{left:0;right:0;bottom:0;padding:8px 10px;flex-wrap:nowrap;justify-content:flex-start;
+    overflow-x:auto;scrollbar-width:none;background:rgba(248,250,252,.92);border-top:1px solid #e2e8f0}
+  #diagram-toolbar>*{flex-shrink:0}
+  .diag-btn{height:36px;min-width:36px}
+  #info-bar{display:none}
+  .tb-btn{height:32px}
+  #word-search-box{height:36px;margin-right:0}
+  /* fixed: the scrolling toolbar would clip them */
+  #topbar .tb-popup,.tb-popup{position:fixed;left:10px;right:10px;top:auto;bottom:62px;width:auto;max-height:70vh;max-height:70dvh;overflow-y:auto;z-index:30}
+  #topbar .tb-btn{padding:0 9px}
+  #settings-menu{width:auto}
+  #focus-bar{height:auto;min-height:36px;flex-wrap:wrap;padding:6px 12px}
+  #focus-bar .fb-hint{display:none}
+  #toast{bottom:70px;max-width:92vw}
+  .modal-dialog{width:100vw;height:100vh;height:100dvh;border-radius:0}
+  body.dark #diagram-toolbar{background:rgba(11,18,32,.92);border-color:#334155}
+}
+@media (pointer:coarse){
+  #er-svg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+}
 
 /* ── print ── */
 @media print{
@@ -704,6 +763,7 @@ body.dark .modal-close {
   text-align: left;
 }
 .schema-grid-table th {
+  white-space: nowrap;
   position: sticky;
   top: 0;
   background: #f1f5f9;
@@ -949,26 +1009,98 @@ body.dark .badge-proposed {
 <div id="topbar">
   <h1>__TITLE__</h1>
   <span class="sep"></span>
-  <select id="view-sel" title="Load a saved view"><option value="">Views...</option></select>
-  <button id="view-save" class="tb-btn" title="Save the current view (checks, bans, positions, expansion settings) under a name">💾 Save</button>
-  <button id="view-del" class="tb-btn" title="Delete the selected view">🗑</button>
-  <button id="view-share" class="tb-btn" title="Copy a share link with the current view embedded (opening it reproduces this view)">🔗</button>
   <span id="info-bar"></span>
-  <label id="ae-label" title="ON: automatically shows tables related to every checked root. OFF: stops expanding further — tables it already showed stay on screen (dashed KEPT) until you promote or remove them individually.">
-    <input type="checkbox" id="auto-expand"> Auto-expand
-  </label>
-  <div id="depth-ctrl">
-    <span>Depth:</span>
-    <button class="dep-btn active" data-d="1">1</button>
-    <button class="dep-btn" data-d="2">2</button>
-    <button class="dep-btn" data-d="3">3</button>
-    <button class="dep-btn" data-d="0">∞</button>
+  <div class="tb-group" id="views-group">
+    <button class="tb-btn" id="btn-views" title="Save the current view, or go back to a saved one" aria-haspopup="true">Views ▾</button>
+    <div id="views-menu" class="tb-popup">
+      <select id="view-sel" title="Load a saved view"><option value="">Views...</option></select>
+      <button id="view-save" class="diag-btn" title="Save the current view (checks, bans, positions, expansion settings) under a name">💾 Save this view</button>
+      <button id="view-del" class="diag-btn" title="Delete the selected view">🗑 Delete the selected view</button>
+    </div>
   </div>
-  <div id="dir-ctrl" title="Also used by each table's ⊕ button, regardless of Auto-expand">
-    <span>Direction:</span>
-    <button class="dep-btn dir-btn active" data-dir="both" title="Follow relations in both directions">Both</button>
-    <button class="dep-btn dir-btn" data-dir="out" title="Follow what this table depends on (parents it references via FK)">Deps</button>
-    <button class="dep-btn dir-btn" data-dir="in" title="Follow what depends on this table (children referencing it via FK)">Dependents</button>
+  <button id="view-share" class="tb-btn" title="Copy a share link with the current view embedded (opening it reproduces this view)">🔗 Share</button>
+  <div class="tb-group" id="export-group">
+    <button class="tb-btn primary" id="btn-export-toggle" title="Export the diagram" aria-haspopup="true">⬇ Export</button>
+    <span id="config-dirty-badge" class="config-dirty-badge hidden" title="Unexported proposed changes exist (auto-saved locally). Click to export Config JSON or Updated HTML.">⚠️ Unexported changes</span>
+    <div id="export-menu" class="tb-popup">
+      <div class="tb-popup-caption">Image options</div>
+      <label class="tb-popup-check"><input type="checkbox" id="export-opt-labels" checked> Join-table labels (⇢)</label>
+      <label class="tb-popup-check"><input type="checkbox" id="export-opt-roots"> ✓ root badges</label>
+      <div class="tb-export-row" style="grid-template-columns:60px 1fr" title="Independent of the live view's own Both/Physical/Logical toggle in the toolbar">
+        <span class="tb-export-fmt">Names</span>
+        <div id="export-namemode-group" class="seg-group">
+          <button class="diag-btn" data-xnm="0">Both</button>
+          <button class="diag-btn" data-xnm="1">Phys.</button>
+          <button class="diag-btn" data-xnm="2">Log.</button>
+        </div>
+      </div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Diagram</div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">PNG</span>
+        <button class="diag-btn" id="btn-export" title="Falls back to a file download if the browser can't write images to the clipboard">Copy</button>
+        <button class="diag-btn" id="btn-export-download">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">SVG</span>
+        <button class="diag-btn" id="btn-export-svg-copy">Copy</button>
+        <button class="diag-btn" id="btn-export-svg">Download</button>
+      </div>
+      <div class="schema-out">
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Schema markup</div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">Mermaid</span>
+        <button class="diag-btn" id="btn-export-mmd" title="Covers displayed tables; paste into READMEs/PRs">Copy</button>
+        <button class="diag-btn" id="btn-export-mmd-download">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">PlantUML</span>
+        <button class="diag-btn" id="btn-export-puml" title="Covers displayed tables; paste into PlantUML renderers">Copy</button>
+        <button class="diag-btn" id="btn-export-puml-download">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt">DBML</span>
+        <button class="diag-btn" id="btn-export-dbml" title="Covers displayed tables; paste into dbdiagram.io">Copy</button>
+        <button class="diag-btn" id="btn-export-dbml-download">Download</button>
+      </div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Save proposed changes</div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt" style="font-size:11px">Config JSON</span>
+        <button class="diag-btn" id="btn-export-config-copy" title="Copy current schema config (with notes and groups) as JSON">Copy</button>
+        <button class="diag-btn" id="btn-export-config-download" title="Download current schema config as JSON file">Download</button>
+      </div>
+      <div class="tb-export-row">
+        <span class="tb-export-fmt" style="font-size:11px">Updated HTML</span>
+        <button class="diag-btn" id="btn-export-html-copy" title="Copy updated self-contained HTML source code to clipboard">Copy</button>
+        <button class="diag-btn" id="btn-export-html-download" title="Download updated self-contained HTML file with all changes embedded">Download</button>
+      </div>
+      </div>
+    </div>
+  </div>
+  <div class="tb-group" id="help-group">
+    <button class="tb-btn" id="btn-help" title="Shortcuts &amp; help" aria-haspopup="true">?</button>
+    <div id="help-menu" class="tb-popup">
+      <div class="tb-popup-caption">Mouse</div>
+      <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag bg / Ctrl+wheel</span></div>
+      <div class="help-row"><span>Focus a table (again to exit)</span><span class="help-k">double-click</span></div>
+      <div class="help-row"><span>Move (hold Alt: no snap)</span><span class="help-k">drag table</span></div>
+      <div class="help-row"><span>Multi-select</span><span class="help-k">Shift+click / Shift+drag</span></div>
+      <div class="help-row"><span>Move a whole group</span><span class="help-k">drag its title</span></div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Touch</div>
+      <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag / pinch</span></div>
+      <div class="help-row"><span>Details / focus a table</span><span class="help-k">tap / double-tap</span></div>
+      <div class="help-row"><span>Move</span><span class="help-k">tap, then drag table</span></div>
+      <div class="tb-popup-sep"></div>
+      <div class="tb-popup-caption">Keyboard</div>
+      <div class="help-row"><span>Close menu / clear search / exit focus / deselect</span><span class="help-k">Esc</span></div>
+      <div class="help-row"><span>Undo / redo layout</span><span class="help-k">Ctrl/Cmd+Z / +Shift+Z</span></div>
+      <div class="help-row"><span>Next / prev search hit</span><span class="help-k">Enter / Shift+Enter</span></div>
+      <div class="tb-popup-sep"></div>
+      <a class="help-link" id="manual-link" href="https://orapli.github.io/erdscope/manual.html" target="_blank" rel="noopener">Full manual ↗</a>
+    </div>
   </div>
 </div>
 
@@ -1005,6 +1137,7 @@ body.dark .badge-proposed {
     </div>
     <div id="focus-bar">
       <span id="focus-bar-label"></span>
+      <span id="reach-focus"></span>
       <span class="fb-hint">Checkboxes control the overview only (they do not affect this view)</span>
       <span class="fb-sep"></span>
       <button id="focus-bar-apply" title="Re-check exactly the tables shown here so the overview matches this view">Apply to checks</button>
@@ -1019,13 +1152,13 @@ body.dark .badge-proposed {
       </defs>
       <g id="er-main"></g>
     </svg>
-    <div id="legend">
-      <div id="legend-head"><span>Legend / Controls</span><button id="legend-toggle" title="Collapse/expand the legend">▾</button></div>
+    <div id="legend" class="collapsed">
+      <div id="legend-head"><span>Legend / Controls</span><button id="legend-toggle" title="Collapse/expand the legend">▸</button></div>
       <div id="legend-body">
         <div class="lr"><svg class="lsvg" width="30" height="12" viewBox="0 0 30 12"><path d="M2 6 H20 M7 2 V10 M28 6 L20 2 M28 6 L20 10 M28 6 L20 6" stroke="#64748b" stroke-width="1.2" fill="none"/></svg>one to many</div>
         <div class="lr"><svg class="lsvg" width="30" height="12" viewBox="0 0 30 12"><path d="M2 6 H28 M7 2 V10 M23 2 V10" stroke="#64748b" stroke-width="1.2" fill="none"/></svg>one to one</div>
         <div class="lr"><svg class="lsvg" width="30" height="12" viewBox="0 0 30 12"><path d="M10 6 H20" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 2" fill="none"/><path d="M2 6 L10 2 M2 6 L10 10 M2 6 L10 6 M28 6 L20 2 M28 6 L20 10 M28 6 L20 6" stroke="#64748b" stroke-width="1.2" fill="none"/></svg>many to many (via join table)</div>
-        <div class="lr" style="color:#94a3b8">⇢name … join-table label (toggle with Labels)</div>
+        <div class="lr" style="color:#94a3b8">⇢name: join-table label (switch it off with Labels)</div>
         <div class="lr" style="color:#94a3b8">◎ in list / ✓ on node = expansion root (checked)　dashed AUTO = shown live by auto-expand　finer-dashed KEPT = left on screen after auto-expand was turned off</div>
         <div class="lr" style="color:#94a3b8">faint dotted = relation inferred from FK column name</div>
         <div class="lhint">Framework association names (has_many etc.) appear in the right pane<br>
@@ -1033,7 +1166,7 @@ body.dark .badge-proposed {
           shift-drag on empty canvas = rubber-band select<br>
           2+ selected: align/distribute buttons appear in the right pane<br>
           List: click = locate in diagram, double-click = focus<br>
-          Toolbar "Highlight" box: marks matches everywhere (doesn't filter), survives exports.<br>
+          🔍 (bottom left): marks matches everywhere (doesn't filter), survives exports<br>
           Enter = next match, Shift+Enter = previous match<br>
           Esc: exit focus</div>
         <div id="legend-notes" style="display:none"></div>
@@ -1051,127 +1184,71 @@ body.dark .badge-proposed {
         <button class="srch-tgl" id="ws-regex" title="Use regular expression" aria-pressed="false">.*</button>
         <button id="word-search-clear" title="Clear highlight" aria-label="Clear highlight">✕</button>
       </div>
-      <div class="tb-group">
-        <select class="diag-btn" id="max-rows" title="Max column rows per table (scroll with the wheel for the rest)">
-          <option value="5">5 rows</option>
-          <option value="10">10 rows</option>
-          <option value="15">15 rows</option>
-          <option value="20">20 rows</option>
-          <option value="30">30 rows</option>
-          <option value="9999">All rows</option>
-        </select>
-        <div id="colmode-group" title="Column display (all tables)">
-          <button class="diag-btn" data-cm="0">All</button>
-          <button class="diag-btn" data-cm="1">PK/FK</button>
-          <button class="diag-btn" data-cm="2">Name</button>
-        </div>
-        <div id="namemode-group" title="Table name display (physical vs. logical/comment name)">
-          <button class="diag-btn" data-nm="0">Both</button>
-          <button class="diag-btn" data-nm="1">Physical</button>
-          <button class="diag-btn" data-nm="2">Logical</button>
-        </div>
-        <button class="diag-btn" id="btn-labels" title="Show/hide join-table labels (⇢) in this view — exports have their own toggle in the Export menu">Labels</button>
-        <button class="diag-btn" id="btn-groups" title="Show/hide group frames around related tables">Groups</button>
-      </div>
-      <div class="tb-sep"></div>
-      <div class="tb-group">
-        <button class="diag-btn" id="btn-undo" title="Undo layout change (Ctrl/Cmd+Z)" disabled>↶</button>
-        <button class="diag-btn" id="btn-redo" title="Redo layout change (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
-        <button class="diag-btn" id="btn-reset" title="Re-layout now (repack to fill the screen)">↺</button>
-        <div id="layout-orient-group" title="Layout orientation for the overview (Auto / Vertical / Horizontal). Independent of Direction (Both/Deps/Dependents). Overview Auto-tidy and ↺ only — not Focus mode.">
-          <span class="lo-label">Layout</span>
-          <button type="button" class="diag-btn lo-btn" data-lo="auto" title="Auto: pick Vertical or Horizontal for the current viewport on overview full layouts (near-ties keep Vertical)">Auto</button>
-          <button type="button" class="diag-btn lo-btn active" data-lo="vertical" title="Vertical: top/bottom depth rows (compatibility default)">↕ Vertical</button>
-          <button type="button" class="diag-btn lo-btn" data-lo="horizontal" title="Horizontal: hub-centered left/right branches (overview full layouts only)">↔ Horizontal</button>
-        </div>
-        <button class="diag-btn" id="btn-autolayout" title="Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change">Auto-tidy</button>
-      </div>
-      <div class="tb-sep"></div>
-      <div class="tb-group">
-        <button class="diag-btn" id="btn-zoom-in" title="Zoom in">+</button>
-        <button class="diag-btn" id="btn-zoom-out" title="Zoom out">−</button>
-        <button class="diag-btn" id="btn-zoom-100" title="Zoom to 100% (text at natural size)">1:1</button>
-        <button class="diag-btn" id="btn-fit" title="Fit all">⊡</button>
-      </div>
-      <div class="tb-sep"></div>
-      <div class="tb-group" id="export-group">
-        <button class="diag-btn" id="btn-export-toggle" title="Export the diagram" aria-haspopup="true">⬇ Export</button>
-        <span id="config-dirty-badge" class="config-dirty-badge hidden" title="Unexported proposed changes exist (auto-saved locally). Click to export Config JSON or Updated HTML.">⚠️ Unexported changes</span>
-        <div id="export-menu" class="tb-popup">
-          <div class="tb-popup-caption">Image options</div>
-          <label class="tb-popup-check"><input type="checkbox" id="export-opt-labels" checked> Join-table labels (⇢)</label>
-          <label class="tb-popup-check"><input type="checkbox" id="export-opt-roots"> ✓ root badges</label>
-          <div class="tb-export-row" style="grid-template-columns:60px 1fr" title="Independent of the live view's own Both/Physical/Logical toggle in the toolbar">
-            <span class="tb-export-fmt">Names</span>
-            <div id="export-namemode-group" class="seg-group">
-              <button class="diag-btn" data-xnm="0">Both</button>
-              <button class="diag-btn" data-xnm="1">Phys.</button>
-              <button class="diag-btn" data-xnm="2">Log.</button>
-            </div>
-          </div>
+      <button class="diag-btn" id="btn-highlight" title="Highlight matching tables/columns in the diagram (does not filter)">🔍</button>
+      <button class="diag-btn" id="btn-undo" title="Undo layout change (Ctrl/Cmd+Z)" disabled>↶</button>
+      <button class="diag-btn" id="btn-redo" title="Redo layout change (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
+      <button class="diag-btn" id="btn-zoom-out" title="Zoom out">−</button>
+      <button class="diag-btn" id="btn-zoom-in" title="Zoom in">+</button>
+      <button class="diag-btn" id="btn-fit" title="Fit all">⊡</button>
+      <div class="tb-group" id="settings-group">
+        <button class="diag-btn" id="btn-settings" title="What tables show, how they are arranged, theme and language" aria-haspopup="true">⚙ View settings</button>
+        <div id="settings-menu" class="tb-popup">
+          <div class="tb-popup-caption">Tables</div>
+          <div class="set-row"><span>Columns</span>
+            <div id="colmode-group" class="seg-group" title="Column display (all tables)">
+              <button class="diag-btn" data-cm="0">All</button>
+              <button class="diag-btn" data-cm="1">PK/FK</button>
+              <button class="diag-btn" data-cm="2">Name</button>
+            </div></div>
+          <div class="set-row"><span>Rows per table</span>
+            <select id="max-rows" title="Max column rows per table (scroll with the wheel for the rest)">
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="15">15</option>
+              <option value="20">20</option>
+              <option value="30">30</option>
+              <option value="9999">All</option>
+            </select></div>
+          <div class="set-row"><span>Table names</span>
+            <div id="namemode-group" class="seg-group" title="Table name display (physical vs. logical/comment name)">
+              <button class="diag-btn" data-nm="0">Both</button>
+              <button class="diag-btn" data-nm="1">Physical</button>
+              <button class="diag-btn" data-nm="2">Logical</button>
+            </div></div>
+          <div class="set-row"><span>Also show</span><div class="set-btns">
+            <button class="diag-btn" id="btn-labels" title="Show/hide join-table labels (⇢) in this view — exports have their own toggle in the Export menu">Labels</button>
+            <button class="diag-btn" id="btn-groups" title="Show/hide group frames around related tables">Groups</button></div></div>
           <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Diagram</div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">PNG</span>
-            <button class="diag-btn" id="btn-export" title="Falls back to a file download if the browser can't write images to the clipboard">Copy</button>
-            <button class="diag-btn" id="btn-export-download">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">SVG</span>
-            <button class="diag-btn" id="btn-export-svg-copy">Copy</button>
-            <button class="diag-btn" id="btn-export-svg">Download</button>
-          </div>
-          <div class="schema-out">
+          <div class="tb-popup-caption">Arrangement</div>
+          <div class="set-row"><span>Layout</span>
+            <div id="layout-orient-group" class="seg-group">
+              <button type="button" class="diag-btn lo-btn" data-lo="auto">Auto</button>
+              <button type="button" class="diag-btn lo-btn active" data-lo="vertical">↕ Vertical</button>
+              <button type="button" class="diag-btn lo-btn" data-lo="horizontal">↔ Horizontal</button>
+            </div></div>
+          <div class="set-row"><span></span><div class="set-btns">
+            <button class="diag-btn" id="btn-reset" title="Re-layout now (repack to fill the screen)">↺ Rearrange</button>
+            <button class="diag-btn" id="btn-autolayout" title="Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change">Auto-tidy</button>
+            <button class="diag-btn" id="btn-zoom-100" title="Zoom to 100% (text at natural size)">1:1</button></div></div>
           <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Schema markup</div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">Mermaid</span>
-            <button class="diag-btn" id="btn-export-mmd" title="Covers displayed tables; paste into READMEs/PRs">Copy</button>
-            <button class="diag-btn" id="btn-export-mmd-download">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">PlantUML</span>
-            <button class="diag-btn" id="btn-export-puml" title="Covers displayed tables; paste into PlantUML renderers">Copy</button>
-            <button class="diag-btn" id="btn-export-puml-download">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt">DBML</span>
-            <button class="diag-btn" id="btn-export-dbml" title="Covers displayed tables; paste into dbdiagram.io">Copy</button>
-            <button class="diag-btn" id="btn-export-dbml-download">Download</button>
-          </div>
+          <div class="tb-popup-caption">Related tables</div>
+          <label class="set-row" id="ae-label" title="ON: automatically shows tables related to every checked root. OFF: stops expanding further — tables it already showed stay on screen (dashed KEPT) until you promote or remove them individually."><span>Auto-expand</span>
+            <input type="checkbox" id="auto-expand"></label>
+          <div id="reach-settings"><div id="reach-ctrl">
+            <div id="depth-ctrl" class="set-row"><span>Depth</span><div class="seg-group">
+              <button class="diag-btn dep-btn active" data-d="1">1</button>
+              <button class="diag-btn dep-btn" data-d="2">2</button>
+              <button class="diag-btn dep-btn" data-d="3">3</button>
+              <button class="diag-btn dep-btn" data-d="0">∞</button></div></div>
+            <div id="dir-ctrl" class="set-row" title="Also used by each table's ⊕ button, regardless of Auto-expand"><span>Direction</span><div class="seg-group">
+              <button class="diag-btn dep-btn dir-btn active" data-dir="both" title="Follow relations in both directions">Both</button>
+              <button class="diag-btn dep-btn dir-btn" data-dir="out" title="Follow what this table depends on (parents it references via FK)">Deps</button>
+              <button class="diag-btn dep-btn dir-btn" data-dir="in" title="Follow what depends on this table (children referencing it via FK)">Dependents</button></div></div>
+          </div></div>
           <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Save proposed changes</div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt" style="font-size:11px">Config JSON</span>
-            <button class="diag-btn" id="btn-export-config-copy" title="Copy current schema config (with notes and groups) as JSON">Copy</button>
-            <button class="diag-btn" id="btn-export-config-download" title="Download current schema config as JSON file">Download</button>
-          </div>
-          <div class="tb-export-row">
-            <span class="tb-export-fmt" style="font-size:11px">Updated HTML</span>
-            <button class="diag-btn" id="btn-export-html-copy" title="Copy updated self-contained HTML source code to clipboard">Copy</button>
-            <button class="diag-btn" id="btn-export-html-download" title="Download updated self-contained HTML file with all changes embedded">Download</button>
-          </div>
-          </div>
-        </div>
-      </div>
-      <div class="tb-sep"></div>
-      <button class="diag-btn" id="btn-dark" title="Toggle dark mode (exports always use the light palette)">🌙</button>
-      <div class="tb-group" id="help-group">
-        <button class="diag-btn" id="btn-help" title="Shortcuts &amp; help" aria-haspopup="true">?</button>
-        <div id="help-menu" class="tb-popup">
-          <div class="tb-popup-caption">Mouse</div>
-          <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag bg / Ctrl+wheel</span></div>
-          <div class="help-row"><span>Focus a table (again to exit)</span><span class="help-k">double-click</span></div>
-          <div class="help-row"><span>Move (hold Alt: no snap)</span><span class="help-k">drag table</span></div>
-          <div class="help-row"><span>Multi-select</span><span class="help-k">Shift+click / Shift+drag</span></div>
-          <div class="help-row"><span>Move a whole group</span><span class="help-k">drag its title</span></div>
-          <div class="tb-popup-sep"></div>
-          <div class="tb-popup-caption">Keyboard</div>
-          <div class="help-row"><span>Close menu / clear search / exit focus / deselect</span><span class="help-k">Esc</span></div>
-          <div class="help-row"><span>Undo / redo layout</span><span class="help-k">Ctrl/Cmd+Z / +Shift+Z</span></div>
-          <div class="help-row"><span>Next / prev search hit</span><span class="help-k">Enter / Shift+Enter</span></div>
-          <div class="tb-popup-sep"></div>
-          <a class="help-link" href="https://orapli.github.io/erdscope/manual.html" target="_blank" rel="noopener">Full manual ↗</a>
+          <div class="tb-popup-caption">Page</div>
+          <div class="set-row"><span>Dark mode</span><button class="diag-btn" id="btn-dark" title="Toggle dark mode (exports always use the light palette)" aria-label="Dark mode">🌙</button></div>
+          <div class="set-row"><span>Language</span><select id="lang-sel" aria-label="Language"></select></div>
         </div>
       </div>
     </div>
@@ -1181,7 +1258,7 @@ body.dark .badge-proposed {
 
   <div id="right-pane">
     <div class="pane-title"><button class="collapse-btn" id="collapse-right" title="Collapse right pane">▶</button><span>Details</span></div>
-    <div id="table-details"><div class="empty-state">Click a table<br>to see its details</div></div>
+    <div id="table-details"></div>
   </div>
 </div>
 
@@ -1191,8 +1268,8 @@ body.dark .badge-proposed {
       <div class="modal-title-area">
         <span class="modal-title-text">Data Dictionary</span>
         <div class="modal-tabs" id="grid-tab-buttons">
-          <button class="modal-tab-btn active" id="tab-btn-tables" data-tab="tables">Tables (<span id="grid-cnt-tables">0</span>)</button>
-          <button class="modal-tab-btn" id="tab-btn-columns" data-tab="columns">Columns (<span id="grid-cnt-cols">0</span>)</button>
+          <button class="modal-tab-btn active" id="tab-btn-tables" data-tab="tables"><span>Tables</span> (<span id="grid-cnt-tables">0</span>)</button>
+          <button class="modal-tab-btn" id="tab-btn-columns" data-tab="columns"><span>Columns</span> (<span id="grid-cnt-cols">0</span>)</button>
         </div>
       </div>
       <div class="modal-ctrls">
@@ -1234,7 +1311,7 @@ body.dark .badge-proposed {
     </div>
     <div class="modal-bdy" style="padding:16px;display:flex;flex-direction:column;gap:12px">
       <p style="font-size:13px;line-height:1.5;margin:0;color:#334155">
-        Proposed changes are auto-saved in your browser. Export Config JSON or Download Updated HTML to share or use with CLI <code>--config</code> / <code>--diff</code>.
+        Proposed changes are auto-saved in your browser. Export Config JSON or Download Updated HTML to share or use with the command line (--config, --diff).
       </p>
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
         <button class="diag-btn" id="btn-unsaved-download" style="background:#2563eb;color:#fff;border:none;padding:8px 16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px">
@@ -1285,7 +1362,7 @@ body.dark .badge-proposed {
       </div>
       <div style="display:flex;flex-direction:column;gap:4px">
         <label style="font-size:12px;font-weight:600">Logical Name (Optional)</label>
-        <input type="text" id="prop-table-logical" placeholder="e.g. 注文提案テーブル" style="padding:6px;border:1px solid #cbd5e1;border-radius:4px" />
+        <input type="text" id="prop-table-logical" placeholder="e.g. Proposed orders" style="padding:6px;border:1px solid #cbd5e1;border-radius:4px" />
       </div>
       <div style="display:flex;flex-direction:column;gap:4px">
         <label style="font-size:12px;font-weight:600">Comment (Optional)</label>
@@ -1320,7 +1397,7 @@ body.dark .badge-proposed {
       </div>
       <div style="display:flex;flex-direction:column;gap:4px">
         <label style="font-size:12px;font-weight:600">Logical Name (Optional)</label>
-        <input type="text" id="prop-col-logical" placeholder="e.g. ステータスコード" style="padding:6px;border:1px solid #cbd5e1;border-radius:4px" />
+        <input type="text" id="prop-col-logical" placeholder="e.g. Status code" style="padding:6px;border:1px solid #cbd5e1;border-radius:4px" />
       </div>
       <div style="display:flex;gap:12px">
         <div style="flex:1;display:flex;flex-direction:column;gap:4px">
@@ -1410,6 +1487,69 @@ const ERD_DATA_RAW = _erdDataEl.textContent;
 const DATA = JSON.parse(ERD_DATA_RAW);
 _erdDataEl.textContent = '';
 const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+
+// ── Languages ──────────────────────────────────────────────────────────────
+// The English text in this file is the source and the lookup key. Translations
+// come from src/erdscope/locales/<code>.json, inlined by the build; text that
+// has none stays English. See "Translations" in CONTRIBUTING.md.
+const LOCALES = __LOCALES__;
+let LANG = 'en', STRINGS = {};
+// T`Added ${n} table(s)` looks up "Added {0} table(s)". A translation may be an
+// object of plural forms; the first number in the text picks one.
+function T(parts, ...args){
+  const key = parts.reduce((text, part, i) => `${text}{${i-1}}${part}`);
+  let text = Object.hasOwn(STRINGS, key) ? STRINGS[key] : key;
+  if(typeof text === 'object')
+    text = text[new Intl.PluralRules(LANG).select(args.find(a => typeof a === 'number'))] ?? text.other;
+  return text.replace(/\{(\d)\}/g, (_, i) => args[i]);
+}
+// the closest language there is a translation for: ja-JP -> ja
+function knownLanguage(tag){
+  const codes = ['en', ...Object.keys(LOCALES)], want = String(tag).toLowerCase();
+  return codes.find(c => c.toLowerCase() === want) || codes.find(c => c.toLowerCase() === want.split('-')[0]);
+}
+function useLanguage(code){
+  LANG = code;
+  STRINGS = LOCALES[code]?.strings || {};
+  document.documentElement.lang = code;
+}
+// Text and attributes of the static page. Collected once, before anything is
+// drawn, so user data (table names, comments, notes) can never be translated.
+const STATIC_TEXT = (() => {
+  const found = [], add = (text, set) => {
+    const key = text.replace(/\s+/g, ' ').trim();
+    if(key) found.push([key, translated => set(text.replace(/\S[^]*\S|\S/, () => translated))]);
+  };
+  document.querySelectorAll('body *:not(script, style, h1)').forEach(el => {
+    el.childNodes.forEach(n => { if(n.nodeType === 3) add(n.data, v => { n.data = v; }); });
+    for(const a of ['title', 'placeholder', 'aria-label'])
+      if(el.hasAttribute(a)) add(el.getAttribute(a), v => el.setAttribute(a, v));
+  });
+  return found;
+})();
+function translateStaticText(){
+  STATIC_TEXT.forEach(([key, set]) => set(Object.hasOwn(STRINGS, key) ? STRINGS[key] : key));
+}
+// What lint.py can report. The text arrives in English, because reports and
+// JSON use it too.
+const LINT_MESSAGES = [
+  KEY`no primary key`, KEY`no relation to any other table`, KEY`{0} is {1}, but {2}.{3} is {4}`,
+  KEY`{0} (references {1}) is not the first column of any index`,
+  KEY`({0}) (references {1}): no index starts with these columns`, KEY`{0} (polymorphic) is not in any index`,
+].map(key => [key, new RegExp('^' + key.replace(/[().]/g, '\\$&').replace(/\{\d\}/g, '(.+?)') + '$')]);
+function KEY(parts){ return parts[0]; } // marks a key for translation without looking it up
+function lintMessage(message){
+  for(const [key, pattern] of LINT_MESSAGES){
+    const m = pattern.exec(message);
+    if(m) return T(key.split(/\{\d\}/), ...m.slice(1));
+  }
+  return message;
+}
+const lintText = t => t.lint.map(f => `${f.rule}: ${lintMessage(f.message)}`).join('\n');
+useLanguage(knownLanguage(localStorage.getItem('erd:lang')) || knownLanguage(DATA.lang)
+  || (navigator.languages || []).map(knownLanguage).find(Boolean) || 'en');
+translateStaticText();
+
 // notes Phase 1: viewer-ready sidecar, already validated/resolved server-side
 // (resolve_and_validate_notes in providers.py) — DATA.notes is absent when no
 // notes were configured (demo byte-equality), so default to [] here.
@@ -1422,6 +1562,8 @@ const GROUPS = DATA.groups || [];
 // the tables/columns/indexes/associations as `diff` (diff_viewer_tables in diff.py)
 const DIFF = DATA.diff || null;
 const DIFF_SIGN = {added:'+', removed:'−', changed:'~'};
+const diffLabel = kind => ({added:T`added`, removed:T`removed`, changed:T`changed`})[kind];
+const tableDiffTitle = kind => ({added:T`Table added`, removed:T`Table removed`, changed:T`Table changed`})[kind];
 const diffCls = x => x?.diff ? ' d-'+x.diff : '';
 // LocalStorage keys are namespaced per project so multiple ERD pages
 // served from the same origin don't share table selections
@@ -1801,7 +1943,7 @@ function overviewDisplayKind(name, displaySet) {
 function addTables(names, label){
   const cur=new Set(getDisplayTables());
   const add=[...names].filter(t=>!cur.has(t)&&!hiddenTables.has(t)&&DATA.tables[t]);
-  if(!add.length){ showToast('No related tables to add'); return; }
+  if(!add.length){ showToast(T`No related tables to add`); return; }
   if(focusedTable){
     add.forEach(t=>manualExpanded.add(t));
     switchFocusTable(); // re-run hub-spoke including the new tables
@@ -1810,7 +1952,7 @@ function addTables(names, label){
     saveState();
   }
   refreshView(); renderTableList();
-  showToast(`Added ${add.length} table(s)${label?` related to ${label}`:''}`);
+  showToast(label ? T`Added ${add.length} table(s) related to ${label}` : T`Added ${add.length} table(s)`);
 }
 
 function getDisplayEdges(tables) {
@@ -1832,7 +1974,7 @@ function getDisplayEdges(tables) {
 }
 
 // ── Column mode ────────────────────────────────────────────────────────────
-const COL_LABELS = ['All', 'PK/FK', 'Name'];
+const colModeLabel = mode => [T`All`, 'PK/FK', T`Name`][mode];
 
 function effColMode(name) { return colOverride[name] ?? colMode; }
 // a column counts as FK only when a real association actually backs it
@@ -1895,11 +2037,17 @@ function applyDiffScope(scope){
   hiddenTables.clear(); retainedExpandedTables.clear(); noAutoExpandRoot.clear();
   autoExpand=false;
 }
+function updateDiffCounts(){
+  if(!DIFF) return;
+  for(const k of ['added','removed','changed'])
+    document.getElementById('diff-n-'+k).textContent=`${DIFF_SIGN[k]} ${DIFF[k]} ${diffLabel(k)}`;
+  document.getElementById('diff-other').textContent=
+    (DIFF.added+DIFF.removed+DIFF.changed ? T`tables vs ${DIFF.base}` : T`No table differences vs ${DIFF.base}`)
+    +(DIFF.other ? ' · '+T`${DIFF.other} note/group difference(s), see the text report` : '');
+}
 function initDiffBar(){
   if(!DIFF) return;
   document.body.classList.add('diffmode');
-  document.getElementById('legend').classList.add('collapsed'); // leave the changes in view
-  document.getElementById('legend-toggle').textContent='▸';
   // an earlier report's column mode must not hide changed columns either
   colMode=0; colOverride={};
   // tall tables open at their first change
@@ -1907,11 +2055,7 @@ function initDiffBar(){
     const at=t.diff==='changed' ? t.columns.findIndex(c=>c.diff) : -1;
     if(at>=maxRows) colScroll[name]=at-Math.floor(maxRows/2);
   }
-  for(const k of ['added','removed','changed'])
-    document.getElementById('diff-n-'+k).textContent=`${DIFF_SIGN[k]} ${DIFF[k]} ${k}`;
-  document.getElementById('diff-other').textContent=
-    (DIFF.added+DIFF.removed+DIFF.changed ? 'tables' : 'No table differences')+` vs ${DIFF.base}`
-    +(DIFF.other ? ` · ${DIFF.other} note/group difference(s), see the text report` : '');
+  updateDiffCounts();
   document.querySelectorAll('#diff-bar [data-ds]').forEach(b=>b.addEventListener('click',()=>{
     if(focusedTable) clearFocus();
     applyDiffScope(b.dataset.ds);
@@ -3339,11 +3483,13 @@ function fitView() {
   if (!isFinite(x0)) return;
   const gW=x1-x0, gH=y1-y0;
   const top=DIFF ? document.getElementById('diff-bar').offsetHeight : 0; // it covers the canvas
+  // so does the toolbar, which wraps to more rows on a narrow window
+  const bottom=Math.min(document.getElementById('diagram-toolbar').offsetHeight+12, R.height*.3);
   // Allow more zoom for small focused views
   const maxZoom = tables.length<=3 ? 4.0 : tables.length<=8 ? 2.5 : tables.length<=20 ? 1.8 : 1.4;
-  vs = Math.min(maxZoom, Math.min(R.width/gW, (R.height-top)/gH)) * 0.92;
+  vs = Math.min(maxZoom, Math.min(R.width/gW, (R.height-top-bottom)/gH)) * 0.92;
   vx = (R.width  - gW*vs)/2 - x0*vs;
-  vy = top + (R.height - top - gH*vs)/2 - y0*vs;
+  vy = top + (R.height - top - bottom - gH*vs)/2 - y0*vs;
   setTransform();
 }
 
@@ -3383,8 +3529,8 @@ function renderDiagram() {
   const ce=document.getElementById('canvas-empty');
   ce.classList.toggle('visible', tables.length===0);
   if(tables.length===0){
-    ce.innerHTML='No tables are displayed<br>Check tables in the list on the left, or press "All"'
-      +(hiddenTables.size?`<br>(${hiddenTables.size} table(s) banned with 🚫 stay hidden)`:'');
+    ce.innerHTML=T`No tables are displayed`+'<br>'+T`Check tables in the list on the left, or press "All"`
+      +(hiddenTables.size?'<br>'+T`(${hiddenTables.size} table(s) banned with 🚫 stay hidden)`:'');
   }
   // keep this in sync regardless of which caller invoked renderDiagram()
   // directly (not every caller goes through refreshView()) — see its
@@ -3395,8 +3541,8 @@ function renderDiagram() {
 function updateInfoBar(shown) {
   const total = allTables().filter(t => !hiddenTables.has(t)).length;
   const el = document.getElementById('info-bar');
-  const cnt = shown === total ? `${total} tables` : `${shown} / ${total} tables`;
-  el.textContent = focusedTable ? `Focused: ${focusedTable} · ${cnt}` : cnt;
+  const cnt = shown === total ? T`${total} tables` : T`${shown} / ${total} tables`;
+  el.textContent = focusedTable ? T`Focused: ${focusedTable}`+' · '+cnt : cnt;
 }
 
 // ── Groups (groups Phase 1) — visual table grouping ─────────────────────────
@@ -3642,7 +3788,7 @@ function drawNode(parent, name, displaySet) {
     const rb=svgEl('text',{x:12,y:HDR_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-root'});
     rb.textContent='✓';
     const rbTitle=svgEl('title',{});
-    rbTitle.textContent='Checked (expansion root)';
+    rbTitle.textContent=T`Checked (expansion root)`;
     rb.appendChild(rbTitle);
     g.appendChild(rb);
   } else if(isAuto || isKept){
@@ -3658,8 +3804,8 @@ function drawNode(parent, name, displaySet) {
     rb.textContent='＋';
     const rbTitle=svgEl('title',{});
     rbTitle.textContent = isKept
-      ? 'Kept after Auto-expand was turned off — click to check it (stays shown even if Auto-expand changes again)'
-      : 'Click to check this table (stays shown even if Auto-expand changes)';
+      ? T`Kept after Auto-expand was turned off — click to check it (stays shown even if Auto-expand changes again)`
+      : T`Click to check this table (stays shown even if Auto-expand changes)`;
     rb.appendChild(rbTitle);
     rb.addEventListener('mousedown', e=>e.stopPropagation());
     rb.addEventListener('dblclick', e=>e.stopPropagation());
@@ -3683,7 +3829,7 @@ function drawNode(parent, name, displaySet) {
     const rb=svgEl('text',{x:sz.w-46,y:HDR_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-mode'});
     rb.textContent='⊖';
     const rbTitle=svgEl('title',{});
-    rbTitle.textContent='Remove this table from the diagram';
+    rbTitle.textContent=T`Remove this table from the diagram`;
     rb.appendChild(rbTitle);
     rb.addEventListener('mousedown', e=>e.stopPropagation());
     rb.addEventListener('dblclick', e=>e.stopPropagation());
@@ -3698,7 +3844,7 @@ function drawNode(parent, name, displaySet) {
   const eb=svgEl('text',{x:sz.w-28,y:HDR_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-mode'});
   eb.textContent='⊕';
   const ebTitle=svgEl('title',{});
-  ebTitle.textContent='Add this table\u2019s related tables to the view (deep dive)';
+  ebTitle.textContent=T`Add this table’s related tables to the view (deep dive)`;
   eb.appendChild(ebTitle);
   eb.addEventListener('mousedown', e=>e.stopPropagation());
   eb.addEventListener('dblclick', e=>e.stopPropagation());
@@ -3712,7 +3858,7 @@ function drawNode(parent, name, displaySet) {
   const mb=svgEl('text',{x:sz.w-10,y:HDR_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-mode'});
   mb.textContent='▤';
   const mbTitle=svgEl('title',{});
-  mbTitle.textContent=`Columns: ${COL_LABELS[effColMode(name)]} (click to cycle for this table only)`;
+  mbTitle.textContent=T`Columns: ${colModeLabel(effColMode(name))} (click to cycle for this table only)`;
   mb.appendChild(mbTitle);
   mb.addEventListener('mousedown', e=>e.stopPropagation());
   mb.addEventListener('dblclick', e=>e.stopPropagation());
@@ -3727,7 +3873,7 @@ function drawNode(parent, name, displaySet) {
     // place. Auto-tidy ON: this table's size did change, so it now
     // correctly re-lays-out instead of silently not noticing (Sol review).
     refreshView();
-    showToast(`${name}: ${COL_LABELS[next]}`);
+    showToast(T`${name}: ${COL_LABELS[next]}`);
   });
   g.appendChild(mb);
 
@@ -3779,14 +3925,14 @@ function drawNode(parent, name, displaySet) {
   if(scrollable){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
     const away=cols.filter((c,i)=>c.diff&&(i<off||i>=off+view.length)).length;
-    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length}`+(away?` · ${away} more changed`:' cols'+(hidden>0?` (+${hidden})`:''));
+    mt.textContent=`⇅ ${off+1}–${off+view.length} / ${cols.length}`+(away?' · '+T`${away} more changed`:' '+T`cols`+(hidden>0?` (+${hidden})`:''));
     g.appendChild(mt);
   } else if(hidden>0){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
-    mt.textContent=`+${hidden} cols`; g.appendChild(mt);
+    mt.textContent=T`+${hidden} cols`; g.appendChild(mt);
   } else if(allCols.length===0 && t?.schema_missing){
     const mt=svgEl('text',{x:sz.w/2,y:footY+ROW_H/2+1,'text-anchor':'middle','dominant-baseline':'middle',class:'n-more'});
-    mt.textContent='(no schema info)'; g.appendChild(mt);
+    mt.textContent=T`(no schema info)`; g.appendChild(mt);
   }
 
   // corner marks sit on the border, so they never change a node's size
@@ -3797,8 +3943,8 @@ function drawNode(parent, name, displaySet) {
     const tt=svgEl('title',{}); tt.textContent=title;
     m.appendChild(tx); m.appendChild(tt); g.appendChild(m);
   };
-  if(t?.diff) mark(0, 'd-'+t.diff, DIFF_SIGN[t.diff], `Table ${t.diff}`);
-  if(t?.lint) mark(sz.w, 'lint-'+lintLevel(t), '!', t.lint.map(f=>`${f.rule}: ${f.message}`).join('\n'));
+  if(t?.diff) mark(0, 'd-'+t.diff, DIFF_SIGN[t.diff], tableDiffTitle(t.diff));
+  if(t?.lint) mark(sz.w, 'lint-'+lintLevel(t), '!', lintText(t));
 
   if(scrollable){
     g.addEventListener('wheel', e => {
@@ -3836,6 +3982,7 @@ function drawNode(parent, name, displaySet) {
     if(dragMoved){ dragMoved=false; return; } // end of a drag, not a click
     if(e.shiftKey||e.ctrlKey||e.metaKey) toggleSelect(name);
     else selectOnly(name);
+    revealDetails(name);
   });
   g.addEventListener('dblclick', e => {
     e.stopPropagation();
@@ -4613,9 +4760,9 @@ function updateEdgeHighlight(){
 // locateTable: find the table in the current diagram — pan to it, select
 // and flash. No relayout. (list click / search Enter)
 function locateTable(name){
-  if(hiddenTables.has(name)){ showToast(`${name} is banned (click 🚫 to unban)`); return; }
+  if(hiddenTables.has(name)){ showToast(T`${name} is banned (click 🚫 to unban)`); return; }
   if(!getDisplayTables().includes(name)){
-    showToast(`${name} is not displayed (check it in the list to show)`);
+    showToast(T`${name} is not displayed (check it in the list to show)`);
     return;
   }
   const p=nodePos[name];
@@ -4626,6 +4773,7 @@ function locateTable(name){
   setTransform();
   selectOnly(name);
   renderTableList();
+  revealDetails(name);
   flashNode(name);
 }
 
@@ -4650,7 +4798,7 @@ function flashNode(name){
 // (list / diagram double-click, detail-pane link)
 function focusTable(name) {
   if(hiddenTables.has(name)){
-    showToast(`${name} is banned (click 🚫 to unban)`);
+    showToast(T`${name} is banned (click 🚫 to unban)`);
     return;
   }
   if(focusedTable===name){
@@ -4665,7 +4813,7 @@ function focusTable(name) {
   refreshView(true);
   showDetails(); renderTableList();
   updateDepthCtrl(); updateFocusUI();
-  if(!wasInFocus) showToast(`Focused: ${name} — double-click or Esc to exit`);
+  if(!wasInFocus) showToast(T`Focused: ${name} — double-click or Esc to exit`);
 }
 
 function clearFocus(){
@@ -4676,7 +4824,7 @@ function clearFocus(){
   refreshView(true);
   showDetails(); renderTableList();
   updateDepthCtrl(); updateFocusUI();
-  showToast('Focus cleared — back to the overview');
+  showToast(T`Focus cleared — back to the overview`);
 }
 
 // Ban/unban a table — fully hidden, even from auto-expand and focus views,
@@ -4741,7 +4889,7 @@ function promoteAuto(name){
   refreshView(); renderTableList(); showDetails();
   if(wasImplicit){
     flashNode(name);
-    showToast(`${name}: checked — stays shown even if Auto-expand is turned off`);
+    showToast(T`${name}: checked — stays shown even if Auto-expand is turned off`);
   }
 }
 
@@ -4792,10 +4940,10 @@ function renderTableList(){
       const gitem=document.createElement('div');
       gitem.className='table-item note-banner';
       const glbl=document.createElement('label');
-      glbl.innerHTML=`🌐 <span class="note-hit">📝 global note: ${escMark(globalHits[0].title||globalHits[0].text)}</span>`;
-      glbl.title='Click to open the legend and view the global note(s)';
+      glbl.innerHTML=`🌐 <span class="note-hit">${T`📝 global note: ${escMark(globalHits[0].title||globalHits[0].text)}`}</span>`;
+      glbl.title=T`Click to open the legend and view the global note(s)`;
       glbl.addEventListener('click', ()=>{
-        document.getElementById('legend').classList.remove('collapsed');
+        setLegendCollapsed(false);
       });
       gitem.appendChild(glbl);
       list.appendChild(gitem);
@@ -4849,9 +4997,9 @@ function renderTableList(){
       const cb=document.createElement('input');
       cb.type='checkbox'; cb.checked=!excludedTables.has(name);
       cb.disabled=isHidden||(autoShown && !isOverviewAutoShown);
-      if(kind==='retained') cb.title='Kept after Auto-expand was turned off — check it to keep it shown even if Auto-expand changes again';
-      else if(isOverviewAutoShown) cb.title='Shown by auto-expansion — check it to keep it shown even if Auto-expand changes';
-      else if(autoShown) cb.title='Shown by auto-expansion (checkbox locked while focused)';
+      if(kind==='retained') cb.title=T`Kept after Auto-expand was turned off — check it to keep it shown even if Auto-expand changes again`;
+      else if(isOverviewAutoShown) cb.title=T`Shown by auto-expansion — check it to keep it shown even if Auto-expand changes`;
+      else if(autoShown) cb.title=T`Shown by auto-expansion (checkbox locked while focused)`;
       cb.addEventListener('change', e => {
         e.stopPropagation();
         if(cb.checked){ promoteAuto(name); return; }
@@ -4890,16 +5038,16 @@ function renderTableList(){
       // (selectedTables' blue header highlight).
       if(kind==='root'){
         const ri=document.createElement('span'); ri.className='root-icon'; ri.textContent='◎';
-        ri.title='ROOT — checked expansion root';
+        ri.title=T`ROOT — checked expansion root`;
         ri.setAttribute('role','img');
-        ri.setAttribute('aria-label','ROOT — checked expansion root');
+        ri.setAttribute('aria-label',T`ROOT — checked expansion root`);
         lbl.appendChild(ri);
       } else if(kind==='auto'||kind==='retained'){
         const kt=document.createElement('span'); kt.className='kind-tag kind-tag-'+kind;
-        kt.textContent = {auto:'AUTO', retained:'KEPT'}[kind];
+        kt.textContent = {auto:T`AUTO`, retained:T`KEPT`}[kind];
         kt.title = {
-          auto: 'Shown live by auto-expansion',
-          retained: 'Kept on screen after Auto-expand was turned off',
+          auto: T`Shown live by auto-expansion`,
+          retained: T`Kept on screen after Auto-expand was turned off`,
         }[kind];
         lbl.appendChild(kt);
       }
@@ -4907,7 +5055,7 @@ function renderTableList(){
         const dt=document.createElement('span');
         dt.className='diff-tag '+(t.diff ? 'd-'+t.diff : 'lint-'+lintLevel(t));
         dt.textContent=t.diff ? DIFF_SIGN[t.diff] : '!';
-        dt.title=t.diff ? `Table ${t.diff}` : t.lint.map(f=>`${f.rule}: ${f.message}`).join('\n');
+        dt.title=t.diff ? tableDiffTitle(t.diff) : lintText(t);
         lbl.appendChild(dt);
       }
       const lg=logicalName(name);
@@ -4917,7 +5065,7 @@ function renderTableList(){
       const nhit=noteHit(name);
       if(nhit){
         const nb=document.createElement('span'); nb.className='note-hit';
-        nb.textContent='📝 note: '+(nhit.title||nhit.text).slice(0,40);
+        nb.textContent=T`📝 note: ${(nhit.title||nhit.text).slice(0,40)}`;
         lbl.appendChild(nb);
       }
       // Relation count + ban button live in a `.tail` wrapper pinned to the
@@ -4928,7 +5076,7 @@ function renderTableList(){
       if(ac>0){const b=document.createElement('span');b.className='rel-badge';b.textContent=ac;tail.appendChild(b);}
       const hb=document.createElement('button');
       hb.className='hide-btn'; hb.type='button'; hb.textContent='🚫';
-      hb.title=isHidden?'Unban':'Ban completely (never shown, even by auto-expand)';
+      hb.title=isHidden?T`Unban`:T`Ban completely (never shown, even by auto-expand)`;
       hb.addEventListener('click', e => {
         e.stopPropagation(); e.preventDefault();
         toggleBan(name);
@@ -4988,7 +5136,7 @@ function updateHiddenBar(){
   const bar=document.getElementById('hidden-bar');
   const n=hiddenTables.size;
   bar.classList.toggle('visible', n>0);
-  document.getElementById('hidden-count').textContent=`🚫 banned: ${n} table(s)`;
+  document.getElementById('hidden-count').textContent=T`🚫 banned: ${n} table(s)`;
 }
 document.getElementById('hidden-clear').addEventListener('click', () => {
   hiddenTables.clear(); saveState();
@@ -4997,13 +5145,58 @@ document.getElementById('hidden-clear').addEventListener('click', () => {
   showDetails();
 });
 
+// What the right pane shows while no table is selected: the size of the schema,
+// where to start reading, and the notes about the schema as a whole.
+function renderSchemaOverview(el){
+  const names=allTables(), edges=getDisplayEdges(names);
+  const near={};
+  names.forEach(n=>{ near[n]=0; });
+  edges.forEach(e=>{ if(e.source!==e.target){ near[e.source]++; near[e.target]++; } });
+  const hubs=names.filter(n=>near[n]).sort((a,b)=>near[b]-near[a]||(a<b?-1:1)).slice(0,5);
+  const cols=names.reduce((sum,n)=>sum+(DATA.tables[n].columns||[]).length, 0);
+  const flagged=names.filter(n=>DATA.tables[n].lint);
+  const stat=(n,label)=>`<div class="ov-stat"><div class="ov-num">${n.toLocaleString(LANG)}</div><div class="ov-lbl">${label}</div></div>`;
+  const row=(n,right,bar='')=>`<button type="button" class="ov-row" data-goto="${esc(n)}"><span class="ov-name">${esc(n)}</span><span class="ov-cnt">${right}</span>${bar}</button>`;
+  let h='<div class="sec-title" style="margin-top:0">'+T`Schema overview`+'</div><div class="ov-stats">'
+    +stat(names.length,T`tables`)+stat(cols,T`columns`)+stat(edges.length,T`related pairs`)
+    +stat(names.filter(n=>DATA.tables[n].comment).length,T`tables with a comment`)+'</div>';
+  if(hubs.length) h+='<div class="sec-title">'+T`Most connected tables`+'</div>'
+    +hubs.map(n=>row(n, near[n], `<span class="ov-bar" style="width:${near[n]/near[hubs[0]]*100}%"></span>`)).join('');
+  if(flagged.length) h+=`<div class="sec-title">${flagged.length===1 ? T`Lint findings (1 table)` : T`Lint findings (${flagged.length} tables)`}</div>`
+    +flagged.sort((a,b)=>(lintLevel(DATA.tables[b])==='warning')-(lintLevel(DATA.tables[a])==='warning')).slice(0,8)
+      .map(n=>row(n, `<span class="diff-tag lint-${lintLevel(DATA.tables[n])}">${DATA.tables[n].lint.length}</span>`)).join('');
+  const gs=NOTES.filter(n=>n.scope==='global');
+  if(gs.length) h+='<div class="sec-title">'+T`Design notes`+'</div><div class="note-list">'+gs.map(noteBlockHtml).join('')+'</div>';
+  h+='<div class="ov-hint">'+T`Click a table to see its details. Double-click it to show only the tables related to it.`+'</div>'
+    +'<a class="ov-made" href="https://github.com/orapli/erdscope" target="_blank" rel="noopener">'+T`Made with erdscope`+' ↗</a>';
+  el.innerHTML=h;
+  el.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>locateTable(b.dataset.goto)));
+  wireNoteActions(el);
+}
+function wireNoteActions(el){
+  el.querySelectorAll('[data-note-edit]').forEach(a=>{
+    a.addEventListener('click', e=>{
+      e.stopPropagation();
+      const nid=a.getAttribute('data-note-edit');
+      const n=NOTES.find(item=>ensureNoteId(item)===nid);
+      if(n) openNoteModal(n);
+    });
+  });
+  el.querySelectorAll('[data-note-delete]').forEach(a=>{
+    a.addEventListener('click', e=>{
+      e.stopPropagation();
+      deleteNote(a.getAttribute('data-note-delete'));
+    });
+  });
+}
+
 // ── Right pane ─────────────────────────────────────────────────────────────
 function showDetails(){
   const el=document.getElementById('table-details');
   if(selectedTables.size>=2){ renderMultiSelectDetails(el); return; }
   const name = selectionAnchor && selectedTables.has(selectionAnchor)
     ? selectionAnchor : [...selectedTables][0];
-  if(!name||!DATA.tables[name]){el.innerHTML='<div class="empty-state">Click a table<br>to see its details</div>';return;}
+  if(!name||!DATA.tables[name]){ renderSchemaOverview(el); return; }
   const t=DATA.tables[name];
   const cols=t.columns||[], assocs=t.associations||[];
   // notes gating (Sol review finding 2): a stale selection can outlive its
@@ -5016,17 +5209,17 @@ function showDetails(){
   // via the legend.
   const anchorVisible = getDisplayTables().includes(name);
   const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
-  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${t.diff}</span>`:''}</div>`+was(t);
-  if(t.lint) h+='<div class="sec-title">Lint</div>'+t.lint.map(f=>
-    `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.rule)}: ${esc(f.message)}</div>`).join('');
+  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}</div>`+was(t);
+  if(t.lint) h+='<div class="sec-title">'+T`Lint`+'</div>'+t.lint.map(f=>
+    `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${f.severity==='warning' ? T`warning` : T`info`}</span> ${esc(f.rule)}: ${esc(lintMessage(f.message))}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
   if(t.schema_missing && cols.length===0){
-    h+='<div class="sec-title">Columns</div>'
-      +'<div class="empty-state" style="margin-top:8px;text-align:left">No column info — this table is not in '
-      +'schema.rb / structure.sql (likely managed by a gem or another database).</div>';
+    h+='<div class="sec-title">'+T`Columns`+'</div>'
+      +'<div class="empty-state" style="margin-top:8px;text-align:left">'
+      +T`No column info — this table is not in schema.rb / structure.sql (likely managed by a gem or another database).`+'</div>';
   }
   if(cols.length>0){
-    h+='<div class="sec-title">Columns</div><div class="col-list">';
+    h+='<div class="sec-title">'+T`Columns`+'</div><div class="col-list">';
     cols.forEach(c=>{
       const isPK=c.primary, isFK=!isPK&&isFkCol(name, c.name);
       const bc=isPK?'badge bdg-pk':isFK?'badge bdg-fk':'badge bdg-mt';
@@ -5039,7 +5232,7 @@ function showDetails(){
   }
   const idxs=t.indexes||[];
   if(idxs.length>0){
-    h+='<div class="sec-title">Indexes</div><div class="idx-list">';
+    h+='<div class="sec-title">'+T`Indexes`+'</div><div class="idx-list">';
     idxs.forEach(ix=>{
       const uq=ix.unique?'<span class="badge-uq">UNIQUE</span>':'';
       h+=`<div class="idx-entry${diffCls(ix)}"><div class="idx-name">${esc(ix.name)}${uq}</div>`
@@ -5051,48 +5244,48 @@ function showDetails(){
     const dispTables=new Set(getDisplayTables());
     // plain-language descriptions for members not familiar with Rails
     const DESC={
-      has_many:'one-to-many — one row here owns many rows there',
-      belongs_to:'many-to-one — belongs to one row there (this side holds the FK)',
-      has_one:'one-to-one — one row here owns exactly one row there',
-      has_and_belongs_to_many:'many-to-many — both sides own many, via a join table',
+      has_many:T`one-to-many — one row here owns many rows there`,
+      belongs_to:T`many-to-one — belongs to one row there (this side holds the FK)`,
+      has_one:T`one-to-one — one row here owns exactly one row there`,
+      has_and_belongs_to_many:T`many-to-many — both sides own many, via a join table`,
     };
-    h+='<div class="sec-title">Associations</div><div class="assoc-list">';
+    h+='<div class="sec-title">'+T`Associations`+'</div><div class="assoc-list">';
     assocs.forEach(a=>{
       const cls='t-'+(a.type==='has_and_belongs_to_many'?'habtm':a.through?'through':a.type);
       let desc=a.through
-        ?`many-to-many (through) — reached via the join table "${a.through}"`
+        ?T`many-to-many (through) — reached via the join table "${a.through}"`
         :(DESC[a.type]||'');
-      if(a.inferred) desc+=' (inferred from the FK column name; no association is declared)';
-      if(a.db_fk) desc+=' (from a database foreign-key constraint)';
-      if(a.schema_fk) desc+=' (from a foreign-key definition in db/schema.rb)';
-      if(a.manual) desc+=' (manually declared in the config file)';
+      if(a.inferred) desc+=' '+T`(inferred from the FK column name; no association is declared)`;
+      if(a.db_fk) desc+=' '+T`(from a database foreign-key constraint)`;
+      if(a.schema_fk) desc+=' '+T`(from a foreign-key definition in the schema file)`;
+      if(a.manual) desc+=' '+T`(manually declared in the config file)`;
       const inView=dispTables.has(a.target);
       const isHidden=hiddenTables.has(a.target);
       const link=a.polymorphic
-        ?`<span class="not-in-view" title="Polymorphic association (target table is decided at runtime)">(polymorphic)</span>`
+        ?`<span class="not-in-view" title="${T`Polymorphic association (target table is decided at runtime)`}">${T`(polymorphic)`}</span>`
         :inView
           ?`<a data-goto="${esc(a.target)}">${escMark(a.target)}</a>`
           :isHidden
-            ?`<span class="not-in-view" title="Banned with 🚫">${escMark(a.target)} 🚫</span>`
-            :`<a class="add-target" data-add="${esc(a.target)}" title="Not displayed — click to add to the diagram">${escMark(a.target)} ＋</a>`;
+            ?`<span class="not-in-view" title="${T`Banned with 🚫`}">${escMark(a.target)} 🚫</span>`
+            :`<a class="add-target" data-add="${esc(a.target)}" title="${T`Not displayed — click to add to the diagram`}">${escMark(a.target)} ＋</a>`;
       const thr=a.through?`<div class="athrough">through: :${esc(a.through)}</div>`:'';
       const relNotes=anchorVisible ? NOTES.filter(n=>relNoteMatches(n, name, a)) : [];
       const relNotesHtml=relNotes.length
         ? '<div class="assoc-notes">'+relNotes.map(noteBlockHtml).join('')+'</div>' : '';
       // plain-language description appears as a tooltip on hover
-      h+=`<div class="assoc-entry ${cls}${diffCls(a)}" title="${esc(desc)}"><div class="atype">${esc(a.type)}${a.inferred?' <span class="badge-inf">inferred</span>':''}${a.db_fk?' <span class="badge-dbfk">DB FK</span>':''}${a.schema_fk?' <span class="badge-schemafk">schema FK</span>':''}${a.manual?' <span class="badge-manual">manual</span>':''}</div><div class="aname">:${escMark(a.name)}</div><div class="atarget">→ ${link}</div>${thr}${relNotesHtml}</div>`;
+      h+=`<div class="assoc-entry ${cls}${diffCls(a)}" title="${esc(desc)}"><div class="atype">${esc(a.type)}${a.inferred?` <span class="badge-inf">${T`inferred`}</span>`:''}${a.db_fk?' <span class="badge-dbfk">DB FK</span>':''}${a.schema_fk?` <span class="badge-schemafk">${T`schema FK`}</span>`:''}${a.manual?` <span class="badge-manual">${T`manual`}</span>`:''}</div><div class="aname">:${escMark(a.name)}</div><div class="atarget">→ ${link}</div>${thr}${relNotesHtml}</div>`;
     });
     h+='</div>';
   }
   const tableNotes=anchorVisible ? NOTES.filter(n=>n.scope==='table' && n.table===name) : [];
   h+=`<div class="sec-title" style="display:flex;justify-content:space-between;align-items:center">
-    <span>Notes</span>
-    <button class="diag-btn" id="btn-add-table-note" data-add-note-table="${esc(name)}" style="padding:2px 8px;font-size:11px;font-weight:600">＋ Add Note</button>
+    <span>${T`Notes`}</span>
+    <button class="diag-btn" id="btn-add-table-note" data-add-note-table="${esc(name)}" style="padding:2px 8px;font-size:11px;font-weight:600">＋ ${T`Add Note`}</button>
   </div><div class="note-list">`;
   if(tableNotes.length){
     tableNotes.forEach(n=> h+=noteBlockHtml(n));
   } else {
-    h+='<div class="empty-state" style="margin:4px 0;text-align:left;font-size:11px;color:#94a3b8">No table notes attached</div>';
+    h+='<div class="empty-state" style="margin:4px 0;text-align:left;font-size:11px;color:#94a3b8">'+T`No table notes attached`+'</div>';
   }
   h+='</div>';
 
@@ -5104,21 +5297,7 @@ function showDetails(){
   });
   // not-in-view targets: click to pull them into the diagram
   el.querySelectorAll('[data-add]').forEach(a=>a.addEventListener('click',()=>addTables([a.dataset.add])));
-  el.querySelectorAll('[data-note-edit]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-edit');
-      const n=NOTES.find(item=>ensureNoteId(item)===nid);
-      if(n) openNoteModal(n);
-    });
-  });
-  el.querySelectorAll('[data-note-delete]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-delete');
-      deleteNote(nid);
-    });
-  });
+  wireNoteActions(el);
   el.querySelector('#btn-add-table-note')?.addEventListener('click', e=>{
     e.stopPropagation();
     const tbl=e.currentTarget.getAttribute('data-add-note-table');
@@ -5164,8 +5343,8 @@ function noteBlockHtml(n){
   const nid = ensureNoteId(n);
   const ttl = n.title ? `<div class="note-title">${escMark(n.title)}</div>` : '';
   const actions = DIFF ? '' : `<div style="display:flex;gap:8px;margin-top:4px;font-size:11px">
-    <a data-note-edit="${esc(nid)}" style="cursor:pointer;color:#2563eb;font-weight:600;text-decoration:none">✏️ Edit</a>
-    <a data-note-delete="${esc(nid)}" style="cursor:pointer;color:#dc2626;font-weight:600;text-decoration:none">🗑 Delete</a>
+    <a data-note-edit="${esc(nid)}" style="cursor:pointer;color:#2563eb;font-weight:600;text-decoration:none">✏️ ${T`Edit`}</a>
+    <a data-note-delete="${esc(nid)}" style="cursor:pointer;color:#dc2626;font-weight:600;text-decoration:none">🗑 ${T`Delete`}</a>
   </div>`;
   return `<div class="note-entry" data-note-id="${esc(nid)}">${ttl}<div class="note-text">${escMark(n.text)}</div>${noteLinksHtml(n.links)}${actions}</div>`;
 }
@@ -5211,22 +5390,8 @@ function renderGlobalNotes(){
   const gs=NOTES.filter(n=>n.scope==='global');
   if(!gs.length){ box.innerHTML=''; box.style.display='none'; return; }
   box.style.display='';
-  box.innerHTML='<div class="lgn-title">Design notes</div>'+gs.map(noteBlockHtml).join('');
-  box.querySelectorAll('[data-note-edit]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-edit');
-      const n=NOTES.find(item=>ensureNoteId(item)===nid);
-      if(n) openNoteModal(n);
-    });
-  });
-  box.querySelectorAll('[data-note-delete]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-delete');
-      deleteNote(nid);
-    });
-  });
+  box.innerHTML='<div class="lgn-title">'+T`Design notes`+'</div>'+gs.map(noteBlockHtml).join('');
+  wireNoteActions(box);
 }
 
 // ── Multi-select: align / distribute panel ─────────────────────────────────
@@ -5234,23 +5399,23 @@ function renderMultiSelectDetails(el){
   const names=[...selectedTables].filter(t=>DATA.tables[t]).sort();
   const canAlign=selectedPositioned().length>=2;
   const canDist=selectedPositioned().length>=3;
-  let h=`<div class="detail-name">${names.length} tables selected</div>`;
-  h+='<div class="sec-title">Align</div><div class="msel-btns">'
-    +`<button class="diag-btn" data-align="left" ${canAlign?'':'disabled'} title="Align left edges">⇤ Left</button>`
-    +`<button class="diag-btn" data-align="right" ${canAlign?'':'disabled'} title="Align right edges">⇥ Right</button>`
-    +`<button class="diag-btn" data-align="top" ${canAlign?'':'disabled'} title="Align top edges">⇡ Top</button>`
-    +`<button class="diag-btn" data-align="bottom" ${canAlign?'':'disabled'} title="Align bottom edges">⇣ Bottom</button>`
-    +`<button class="diag-btn" data-align="hcenter" ${canAlign?'':'disabled'} title="Align horizontal centers">↔ Center</button>`
-    +`<button class="diag-btn" data-align="vcenter" ${canAlign?'':'disabled'} title="Align vertical centers">↕ Middle</button>`
+  let h=`<div class="detail-name">${T`${names.length} tables selected`}</div>`;
+  h+='<div class="sec-title">'+T`Align`+'</div><div class="msel-btns">'
+    +`<button class="diag-btn" data-align="left" ${canAlign?'':'disabled'} title="${T`Align left edges`}">⇤ ${T`Left`}</button>`
+    +`<button class="diag-btn" data-align="right" ${canAlign?'':'disabled'} title="${T`Align right edges`}">⇥ ${T`Right`}</button>`
+    +`<button class="diag-btn" data-align="top" ${canAlign?'':'disabled'} title="${T`Align top edges`}">⇡ ${T`Top`}</button>`
+    +`<button class="diag-btn" data-align="bottom" ${canAlign?'':'disabled'} title="${T`Align bottom edges`}">⇣ ${T`Bottom`}</button>`
+    +`<button class="diag-btn" data-align="hcenter" ${canAlign?'':'disabled'} title="${T`Align horizontal centers`}">↔ ${T`Center`}</button>`
+    +`<button class="diag-btn" data-align="vcenter" ${canAlign?'':'disabled'} title="${T`Align vertical centers`}">↕ ${T`Middle`}</button>`
     +'</div>';
-  h+='<div class="sec-title">Distribute</div><div class="msel-btns">'
-    +`<button class="diag-btn" data-dist="h" ${canDist?'':'disabled'} title="Distribute horizontally — equalize the gaps">⇔ Horiz.</button>`
-    +`<button class="diag-btn" data-dist="v" ${canDist?'':'disabled'} title="Distribute vertically — equalize the gaps">⇕ Vert.</button>`
+  h+='<div class="sec-title">'+T`Distribute`+'</div><div class="msel-btns">'
+    +`<button class="diag-btn" data-dist="h" ${canDist?'':'disabled'} title="${T`Distribute horizontally — equalize the gaps`}">⇔ ${T`Horiz.`}</button>`
+    +`<button class="diag-btn" data-dist="v" ${canDist?'':'disabled'} title="${T`Distribute vertically — equalize the gaps`}">⇕ ${T`Vert.`}</button>`
     +'</div>';
-  h+='<div class="sec-title">Selected</div><div class="msel-list">';
+  h+='<div class="sec-title">'+T`Selected`+'</div><div class="msel-list">';
   names.forEach(t=>{
     h+=`<div class="msel-chip"><span class="msel-cn">${esc(t)}</span>`
-      +`<button class="msel-remove" data-remove="${esc(t)}" title="Remove from selection">✕</button></div>`;
+      +`<button class="msel-remove" data-remove="${esc(t)}" title="${T`Remove from selection`}">✕</button></div>`;
   });
   h+='</div>';
   el.innerHTML=h;
@@ -5295,20 +5460,20 @@ function pushUndoSnapshot(){
   updateUndoRedoUI();
 }
 function doUndo(){
-  if(!undoStack.length){ showToast('Nothing to undo'); return; }
+  if(!undoStack.length){ showToast(T`Nothing to undo`); return; }
   redoStack.push(snapshotPos());
   restorePos(undoStack.pop());
   updateUndoRedoUI();
   renderDiagram(); // redraw from the restored positions; keep pan/zoom as-is
-  showToast('Undid layout change');
+  showToast(T`Undid layout change`);
 }
 function doRedo(){
-  if(!redoStack.length){ showToast('Nothing to redo'); return; }
+  if(!redoStack.length){ showToast(T`Nothing to redo`); return; }
   undoStack.push(snapshotPos());
   restorePos(redoStack.pop());
   updateUndoRedoUI();
   renderDiagram();
-  showToast('Redid layout change');
+  showToast(T`Redid layout change`);
 }
 function updateUndoRedoUI(){
   const u=document.getElementById('btn-undo'), r=document.getElementById('btn-redo');
@@ -5368,7 +5533,7 @@ function reportRepositionOverlaps(msg, moved, before){
   const names=new Set();
   fresh.forEach(k=>k.split('\u0000').forEach(n=>names.add(n)));
   names.forEach(flashNode);
-  showToast(`${msg} — ${names.size} now overlap (Undo to revert)`);
+  showToast(T`${msg} — ${names.size} now overlap (Undo to revert)`);
 }
 
 function alignSelection(mode){
@@ -5400,7 +5565,7 @@ function alignSelection(mode){
     boxes.forEach(b=>{ nodePos[b.t].y=cy; });
   }
   afterManualReposition();
-  reportRepositionOverlaps(`Aligned ${ts.length} tables`, ts, overlapsBefore);
+  reportRepositionOverlaps(T`Aligned ${ts.length} tables`, ts, overlapsBefore);
 }
 
 // keeps the two outermost members fixed, equalizes the edge-to-edge gaps
@@ -5421,7 +5586,7 @@ function distributeSelection(axis){
   // wider than that span there is no such arrangement: packing them anyway
   // would keep the near end fixed and shove the far one outward, silently
   // breaking the contract. Do nothing instead — no move, no undo entry.
-  if(totalSize>totalSpan){ showToast('Not enough space to distribute without overlap'); return; }
+  if(totalSize>totalSpan){ showToast(T`Not enough space to distribute without overlap`); return; }
   const gap=(totalSpan-totalSize)/(items.length-1);
   // equalizing the gaps can still slide a member onto an unselected table
   // off to the side, even though the selection itself now fits
@@ -5433,7 +5598,7 @@ function distributeSelection(axis){
     edge+=it.half*2+gap;
   });
   afterManualReposition();
-  reportRepositionOverlaps(`Distributed ${ts.length} tables`, ts, overlapsBefore);
+  reportRepositionOverlaps(T`Distributed ${ts.length} tables`, ts, overlapsBefore);
 }
 
 // ── Toast ─────────────────────────────────────────────────────────────────
@@ -5500,7 +5665,7 @@ const EXPORT_CSS = `
 
 function buildExportSvg(){
   const tables=getDisplayTables();
-  if(!tables.length){showToast('No tables are displayed');return null;}
+  if(!tables.length){showToast(T`No tables are displayed`);return null;}
 
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   tables.forEach(name=>{
@@ -5509,7 +5674,7 @@ function buildExportSvg(){
     x0=Math.min(x0,p.x-s.w/2-24); y0=Math.min(y0,p.y-s.h/2-24);
     x1=Math.max(x1,p.x+s.w/2+24); y1=Math.max(y1,p.y+s.h/2+24);
   });
-  if(!isFinite(x0)){showToast('Export failed');return null;}
+  if(!isFinite(x0)){showToast(T`Export failed`);return null;}
   // group frames (groups Phase 1) extend past their member nodes' own bbox —
   // by GROUP_PAD for the rounded frame, and by an unbounded amount for a title
   // chip whose text is wider than its members. Measuring the live group-layer's
@@ -5595,19 +5760,19 @@ function buildSVGText(){
 function exportToSVG(){
   const text=buildSVGText();
   if(text==null) return;
-  downloadTextFile(text, 'erd.svg', 'image/svg+xml', 'Downloaded erd.svg ✓');
+  downloadTextFile(text, 'erd.svg', 'image/svg+xml', T`Downloaded ${'erd.svg'} ✓`);
 }
 function copySVGToClipboard(){
   const text=buildSVGText();
   if(text==null) return;
-  copyTextToClipboard(text, 'Copied SVG markup ✓',
-    ()=>downloadTextFile(text, 'erd.svg', 'image/svg+xml', 'Downloaded erd.svg ✓'));
+  copyTextToClipboard(text, T`Copied SVG markup ✓`,
+    ()=>downloadTextFile(text, 'erd.svg', 'image/svg+xml', T`Downloaded ${'erd.svg'} ✓`));
 }
 
 // Mermaid erDiagram markup (paste straight into READMEs / PRs)
 function buildMermaidText(){
   const tables=getDisplayTables();
-  if(!tables.length){showToast('No tables are displayed');return null;}
+  if(!tables.length){showToast(T`No tables are displayed`);return null;}
   const lines=['erDiagram'];
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
@@ -5632,13 +5797,13 @@ function buildMermaidText(){
 function exportToMermaid(){
   const text=buildMermaidText();
   if(text==null) return;
-  copyTextToClipboard(text, `Copied Mermaid markup ✓ (${getDisplayTables().length} tables)`,
-    ()=>downloadTextFile(text, 'erd.mmd', 'text/plain', 'Downloaded erd.mmd ✓'));
+  copyTextToClipboard(text, T`Copied ${'Mermaid'} markup ✓ (${getDisplayTables().length} tables)`,
+    ()=>downloadTextFile(text, 'erd.mmd', 'text/plain', T`Downloaded ${'erd.mmd'} ✓`));
 }
 function downloadMermaidFile(){
   const text=buildMermaidText();
   if(text==null) return;
-  downloadTextFile(text, 'erd.mmd', 'text/plain', 'Downloaded erd.mmd ✓');
+  downloadTextFile(text, 'erd.mmd', 'text/plain', T`Downloaded ${'erd.mmd'} ✓`);
 }
 
 // PlantUML entity-relationship markup (paste into any PlantUML renderer).
@@ -5647,7 +5812,7 @@ function downloadMermaidFile(){
 // identical; only the token spellings and entity-block syntax differ.
 function buildPlantUMLText(){
   const tables=getDisplayTables();
-  if(!tables.length){showToast('No tables are displayed');return null;}
+  if(!tables.length){showToast(T`No tables are displayed`);return null;}
   const lines=['@startuml','hide circle','skinparam linetype ortho',''];
   // PlantUML identifiers (used both as the entity's own alias and in every
   // relationship line referencing it) must themselves be \w+ — a table
@@ -5687,19 +5852,19 @@ function buildPlantUMLText(){
 function exportToPlantUML(){
   const text=buildPlantUMLText();
   if(text==null) return;
-  copyTextToClipboard(text, `Copied PlantUML markup ✓ (${getDisplayTables().length} tables)`,
-    ()=>downloadTextFile(text, 'erd.puml', 'text/plain', 'Downloaded erd.puml ✓'));
+  copyTextToClipboard(text, T`Copied ${'PlantUML'} markup ✓ (${getDisplayTables().length} tables)`,
+    ()=>downloadTextFile(text, 'erd.puml', 'text/plain', T`Downloaded ${'erd.puml'} ✓`));
 }
 function downloadPlantUMLFile(){
   const text=buildPlantUMLText();
   if(text==null) return;
-  downloadTextFile(text, 'erd.puml', 'text/plain', 'Downloaded erd.puml ✓');
+  downloadTextFile(text, 'erd.puml', 'text/plain', T`Downloaded ${'erd.puml'} ✓`);
 }
 
 // DBML markup (paste straight into dbdiagram.io)
 function buildDBMLText(){
   const tables=getDisplayTables();
-  if(!tables.length){showToast('No tables are displayed');return null;}
+  if(!tables.length){showToast(T`No tables are displayed`);return null;}
   const lines=[];
   function dbmlIdent(name){
     if(/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return name;
@@ -5780,13 +5945,13 @@ function buildDBMLText(){
 function exportToDBML(){
   const text=buildDBMLText();
   if(text==null) return;
-  copyTextToClipboard(text, `Copied DBML markup ✓ (${getDisplayTables().length} tables)`,
-    ()=>downloadTextFile(text, 'schema.dbml', 'text/plain', 'Downloaded schema.dbml ✓'));
+  copyTextToClipboard(text, T`Copied ${'DBML'} markup ✓ (${getDisplayTables().length} tables)`,
+    ()=>downloadTextFile(text, 'schema.dbml', 'text/plain', T`Downloaded ${'schema.dbml'} ✓`));
 }
 function downloadDBMLFile(){
   const text=buildDBMLText();
   if(text==null) return;
-  downloadTextFile(text, 'schema.dbml', 'text/plain', 'Downloaded schema.dbml ✓');
+  downloadTextFile(text, 'schema.dbml', 'text/plain', T`Downloaded ${'schema.dbml'} ✓`);
 }
 
 
@@ -5819,16 +5984,16 @@ async function rasterizePNGBlob(){
         ctx.drawImage(img,0,0,W,H); // background stays transparent
         URL.revokeObjectURL(url);
         canvas.toBlob(pngBlob=>{
-          if(!pngBlob) showToast('Export failed: diagram too large to rasterize — try SVG export instead');
+          if(!pngBlob) showToast(T`Export failed: diagram too large to rasterize — try SVG export instead`);
           resolve(pngBlob);
         },'image/png');
       }catch(err){
         URL.revokeObjectURL(url);
-        showToast('Export failed: diagram too large to rasterize — try SVG export instead');
+        showToast(T`Export failed: diagram too large to rasterize — try SVG export instead`);
         resolve(null);
       }
     };
-    img.onerror=()=>{URL.revokeObjectURL(url);showToast('Export failed');resolve(null);};
+    img.onerror=()=>{URL.revokeObjectURL(url);showToast(T`Export failed`);resolve(null);};
     img.src=url;
   });
 }
@@ -5845,7 +6010,7 @@ async function exportToPNG(){
   const pngUrl=URL.createObjectURL(pngBlob);
   if(navigator.clipboard?.write){
     navigator.clipboard.write([new ClipboardItem({'image/png':pngBlob})])
-      .then(()=>showToast('Copied to clipboard ✓'))
+      .then(()=>showToast(T`Copied to clipboard ✓`))
       .catch(()=>downloadPNG(pngUrl));
   } else { downloadPNG(pngUrl); }
 }
@@ -5860,7 +6025,7 @@ function downloadPNG(url){
   const a=document.createElement('a');
   a.href=url; a.download='erd.png'; a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  showToast('Downloaded erd.png ✓');
+  showToast(T`Downloaded ${'erd.png'} ✓`);
 }
 
 // ── Pan / zoom ─────────────────────────────────────────────────────────────
@@ -6059,6 +6224,76 @@ svg.addEventListener('wheel', e=>{
   setTransform();
 },{passive:false});
 
+// Touch: one finger pans, two pinch-zoom, a tap selects, a double-tap focuses. A
+// table that is already selected (or a group title) moves with the finger, by
+// replaying the gesture as the mouse drag above; on any other table the drag
+// pans, because on a phone tables cover most of the canvas.
+let touch=null, lastTap=null;
+function touchPan(t){ return {mode:'pan', x:t.clientX, y:t.clientY, vx, vy}; }
+function touchMouse(type, target, x, y){
+  target.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));
+}
+function touchPinch(ts){
+  const r=svg.getBoundingClientRect(), a=ts[0], b=ts[1];
+  return {x:(a.clientX+b.clientX)/2-r.left, y:(a.clientY+b.clientY)/2-r.top,
+    d:Math.max(1, Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY))};
+}
+svg.addEventListener('touchstart', e=>{
+  if(touch?.mode==='drag') touchMouse('mouseup', window, touch.x, touch.y);
+  if(e.touches.length>1){
+    const c=touchPinch(e.touches);
+    touch={mode:'pinch', d:c.d, s:vs, wx:(c.x-vx)/vs, wy:(c.y-vy)/vs};
+    return;
+  }
+  const node=e.target.closest('.er-node'), chip=e.target.closest('.grp-chip');
+  touch={...touchPan(e.touches[0]), mode:'tap',
+    name:e.target.closest('.n-mode') ? null : node?.dataset.name,
+    grab:chip || (node && selectedTables.has(node.dataset.name) ? node : null)};
+},{passive:true});
+svg.addEventListener('touchmove', e=>{
+  if(!touch) return;
+  if(touch.mode==='pinch'){
+    if(e.touches.length<2) return;
+    e.preventDefault();
+    const c=touchPinch(e.touches);
+    vs=Math.max(.06,Math.min(6,touch.s*c.d/touch.d));
+    vx=c.x-touch.wx*vs; vy=c.y-touch.wy*vs;
+    setTransform();
+    return;
+  }
+  const t=e.touches[0];
+  if(touch.mode==='tap'){
+    if(Math.hypot(t.clientX-touch.x, t.clientY-touch.y)<8) return;
+    touch.mode=touch.grab ? 'drag' : 'pan';
+    if(touch.grab) touchMouse('mousedown', touch.grab, touch.x, touch.y);
+  }
+  e.preventDefault();
+  if(touch.mode==='drag'){
+    touch.x=t.clientX; touch.y=t.clientY;
+    touchMouse('mousemove', window, touch.x, touch.y);
+  } else {
+    vx=touch.vx+t.clientX-touch.x; vy=touch.vy+t.clientY-touch.y;
+    setTransform();
+  }
+},{passive:false});
+function touchEnd(e){
+  if(!touch) return;
+  const {mode,name}=touch;
+  if(mode==='drag') touchMouse('mouseup', window, touch.x, touch.y);
+  // without this the browser follows up with mouse events and a click
+  if(mode!=='tap' && e.cancelable) e.preventDefault();
+  touch=e.touches.length ? touchPan(e.touches[0]) : null;
+  if(mode!=='tap' || e.type==='touchcancel'){ lastTap=null; return; }
+  if(name && lastTap?.name===name && e.timeStamp-lastTap.at<350){
+    e.preventDefault();
+    lastTap=null;
+    hidePanes();
+    focusedTable===name ? clearFocus() : focusTable(name);
+  } else lastTap={name, at:e.timeStamp};
+}
+svg.addEventListener('touchend', touchEnd);
+svg.addEventListener('touchcancel', touchEnd);
+
 svg.addEventListener('click', e=>{
   if(marqueeJustSelected){ marqueeJustSelected=false; return; } // end of a marquee, not a click
   // shift is "additive" everywhere else (shift-click a node adds it rather
@@ -6066,7 +6301,7 @@ svg.addEventListener('click', e=>{
   // (below the marquee's drag threshold) should be a no-op the same way,
   // not a destructive clear
   if(e.shiftKey) return;
-  if(e.target===svg||e.target===erMain) selectOnly(null);
+  if(e.target===svg||e.target===erMain){ hidePanes(); selectOnly(null); }
 });
 
 // Escape: open toolbar menu (export/help) → search → highlight → focus → selection, in that
@@ -6076,12 +6311,12 @@ svg.addEventListener('click', e=>{
 // highlight-clear; the ✕ button is there for that.
 window.addEventListener('keydown', e=>{
   if(e.key!=='Escape') return;
-  if(document.getElementById('export-menu').classList.contains('open')){ closeExportMenu(); return; }
-  if(document.getElementById('help-menu').classList.contains('open')){ closeHelpMenu(); return; }
+  if(closeMenus()) return;
   const sb=document.getElementById('search');
   if(document.activeElement===sb && sb.value){ sb.value=''; renderTableList(); return; }
   const wb=document.getElementById('word-search');
   if(document.activeElement===wb && wb.value){ wb.value=''; wordQuery=''; updateWordHighlight(); return; }
+  if(document.activeElement===wb){ showHighlight(false); return; }
   if(focusedTable){ clearFocus(); return; }
   if(selectedTables.size) selectOnly(null);
 });
@@ -6158,22 +6393,29 @@ document.querySelectorAll('.lo-btn').forEach(btn=>{
 // PNG/SVG/Mermaid used to be three separate always-visible buttons; now
 // tucked behind one "Export" toggle since they're each used ~once per
 // session, unlike the always-visible zoom/layout controls
-function closeExportMenu(){ document.getElementById('export-menu').classList.remove('open'); }
-document.getElementById('btn-export-toggle').addEventListener('click', e=>{
-  e.stopPropagation();
-  document.getElementById('export-menu').classList.toggle('open');
+const MENUS=[['btn-views','views-menu'],['btn-export-toggle','export-menu'],['btn-help','help-menu'],['btn-settings','settings-menu']];
+function setMenu([btn,id], open){
+  document.getElementById(id).classList.toggle('open', open);
+  document.getElementById(btn).setAttribute('aria-expanded', open);
+}
+const menuOpen=id=>document.getElementById(id).classList.contains('open');
+function closeMenus(){
+  const open=MENUS.filter(([,id])=>menuOpen(id));
+  open.forEach(m=>setMenu(m,false));
+  return open.length>0;
+}
+MENUS.forEach(menu=>{
+  setMenu(menu,false);
+  document.getElementById(menu[0]).addEventListener('click',()=>{
+    const open=!menuOpen(menu[1]);
+    closeMenus();
+    setMenu(menu,open);
+  });
 });
-document.addEventListener('click', e=>{
-  if(!document.getElementById('export-group').contains(e.target)) closeExportMenu();
-});
-function closeHelpMenu(){ document.getElementById('help-menu').classList.remove('open'); }
-document.getElementById('btn-help').addEventListener('click', e=>{
-  e.stopPropagation();
-  document.getElementById('help-menu').classList.toggle('open');
-});
-document.addEventListener('click', e=>{
-  if(!document.getElementById('help-group').contains(e.target)) closeHelpMenu();
-});
+// a press anywhere else closes the menu; on the way down, because the diagram keeps its clicks to itself
+['mousedown','touchstart'].forEach(type=>document.addEventListener(type, e=>{
+  if(!MENUS.some(([,id])=>document.getElementById(id).parentNode.contains(e.target))) closeMenus();
+}, {capture:true, passive:true}));
 document.getElementById('export-opt-labels').addEventListener('change', e=>{
   exportOptLabels=e.target.checked; saveState();
 });
@@ -6191,28 +6433,35 @@ document.querySelectorAll('#export-namemode-group .diag-btn').forEach(btn=>{
     saveState(); updateExportNameModeUI();
   });
 });
-document.getElementById('btn-export').addEventListener('click', ()=>{ exportToPNG(); closeExportMenu(); });
-document.getElementById('btn-export-download').addEventListener('click', ()=>{ downloadPNGFile(); closeExportMenu(); });
-document.getElementById('btn-export-svg-copy').addEventListener('click', ()=>{ copySVGToClipboard(); closeExportMenu(); });
-document.getElementById('btn-export-svg').addEventListener('click', ()=>{ exportToSVG(); closeExportMenu(); });
-document.getElementById('btn-export-mmd').addEventListener('click', ()=>{ exportToMermaid(); closeExportMenu(); });
-document.getElementById('btn-export-mmd-download').addEventListener('click', ()=>{ downloadMermaidFile(); closeExportMenu(); });
-document.getElementById('btn-export-puml').addEventListener('click', ()=>{ exportToPlantUML(); closeExportMenu(); });
-document.getElementById('btn-export-puml-download').addEventListener('click', ()=>{ downloadPlantUMLFile(); closeExportMenu(); });
-document.getElementById('btn-export-dbml').addEventListener('click', ()=>{ exportToDBML(); closeExportMenu(); });
-document.getElementById('btn-export-dbml-download').addEventListener('click', ()=>{ downloadDBMLFile(); closeExportMenu(); });
+document.getElementById('btn-export').addEventListener('click', ()=>{ exportToPNG(); closeMenus(); });
+document.getElementById('btn-export-download').addEventListener('click', ()=>{ downloadPNGFile(); closeMenus(); });
+document.getElementById('btn-export-svg-copy').addEventListener('click', ()=>{ copySVGToClipboard(); closeMenus(); });
+document.getElementById('btn-export-svg').addEventListener('click', ()=>{ exportToSVG(); closeMenus(); });
+document.getElementById('btn-export-mmd').addEventListener('click', ()=>{ exportToMermaid(); closeMenus(); });
+document.getElementById('btn-export-mmd-download').addEventListener('click', ()=>{ downloadMermaidFile(); closeMenus(); });
+document.getElementById('btn-export-puml').addEventListener('click', ()=>{ exportToPlantUML(); closeMenus(); });
+document.getElementById('btn-export-puml-download').addEventListener('click', ()=>{ downloadPlantUMLFile(); closeMenus(); });
+document.getElementById('btn-export-dbml').addEventListener('click', ()=>{ exportToDBML(); closeMenus(); });
+document.getElementById('btn-export-dbml-download').addEventListener('click', ()=>{ downloadDBMLFile(); closeMenus(); });
 document.getElementById('btn-dark').addEventListener('click',()=>{
   const on=!document.body.classList.contains('dark');
   document.body.classList.toggle('dark', on);
   setLS(LS('dk'), String(on));
 });
+// follows the system setting until 🌙 is used on this page
+const systemDark=matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(){
+  const saved=localStorage.getItem(LS('dk'));
+  document.body.classList.toggle('dark', saved===null ? systemDark.matches : saved==='true');
+}
+systemDark.addEventListener('change', applyTheme);
 document.getElementById('btn-autolayout').addEventListener('click',()=>{
   pushUndoSnapshot();
   autoLayout=!autoLayout;
   document.getElementById('btn-autolayout').classList.toggle('active',autoLayout);
   saveState();
   if(autoLayout) refreshView(false, true); // apply immediately, even though the display set itself hasn't changed
-  showToast(autoLayout?'Auto-tidy ON — rearranges the overview and replaces manual positions when displayed tables or sizes change':'Auto-tidy OFF');
+  showToast(autoLayout?T`Auto-tidy ON — rearranges the overview and replaces manual positions when displayed tables or sizes change`:T`Auto-tidy OFF`);
 });
 document.getElementById('btn-all').addEventListener('click',()=>{
   excludedTables.clear(); retainedExpandedTables.clear(); noAutoExpandRoot.clear(); saveState();
@@ -6235,21 +6484,23 @@ document.getElementById('focus-bar-apply').addEventListener('click',()=>{
   retainedExpandedTables.clear(); noAutoExpandRoot.clear();
   saveState();
   clearFocus();
-  showToast('Applied the focused view to the checkboxes');
+  showToast(T`Applied the focused view to the checkboxes`);
 });
 
 // depth control is relevant while focused or overview auto-expand is active
 function updateDepthCtrl(){
-  document.getElementById('depth-ctrl').className=(autoExpand||focusedTable)?'visible':'';
+  document.getElementById('depth-ctrl').classList.toggle('visible', !!(autoExpand||focusedTable));
 }
 
 // dialog-like focus bar + related styling
 function updateFocusUI(){
   document.body.classList.toggle('focus-mode', !!focusedTable);
+  // while focused, depth and direction are what one changes most
+  document.getElementById(focusedTable?'reach-focus':'reach-settings').appendChild(document.getElementById('reach-ctrl'));
   if(focusedTable){
     const d=expandDepth===0?'∞':expandDepth;
-    const dir=expandDir==='both'?'both':expandDir==='out'?'deps':'dependents';
-    document.getElementById('focus-bar-label').textContent=`🔍 Focused: ${focusedTable} (depth ${d}, ${dir})`;
+    const dir=expandDir==='both'?T`both`:expandDir==='out'?T`deps`:T`dependents`;
+    document.getElementById('focus-bar-label').textContent=T`🔍 Focused: ${focusedTable} (depth ${d}, ${dir})`;
   }
   // Layout is overview-only — disable the control while focused so a click
   // cannot run an overview full-layout against the focus node set
@@ -6257,9 +6508,7 @@ function updateFocusUI(){
 }
 
 // Layout orientation toolbar (Auto / Vertical / Horizontal). Overview-only:
-// disabled in focus mode. Unimplemented options (Auto/Horizontal until their
-// engines land) stay disabled with "Coming later" tooltips so the control
-// never looks like a working feature that silently re-packs as Vertical.
+// disabled in focus mode.
 // Changing an *implemented* option pushes one undo of *positions* and runs
 // exactly one full overview layout + one render + one fit (same shape as ↺),
 // even when Auto-tidy is off. The selected policy itself is not part of undo.
@@ -6271,22 +6520,18 @@ function updateLayoutOrientationUI(){
     b.classList.toggle('active', lo===layoutOrientation);
     b.disabled=focused || !impl;
     if(lo==='auto'){
-      b.title=impl
-        ? 'Auto: pick Vertical or Horizontal for the current viewport on overview full layouts (near-ties keep Vertical)'
-        : 'Auto: Coming later — will pick Vertical or Horizontal for the viewport';
+      b.title=T`Auto: pick Vertical or Horizontal for the current viewport on overview full layouts (near-ties keep Vertical)`;
     } else if(lo==='horizontal'){
-      b.title=impl
-        ? 'Horizontal: hub-centered left/right branches (overview full layouts only)'
-        : 'Horizontal: Coming later — hub-centered left/right branches';
+      b.title=T`Horizontal: hub-centered left/right branches (overview full layouts only)`;
     } else {
-      b.title='Vertical: top/bottom depth rows (compatibility default)';
+      b.title=T`Vertical: top/bottom depth rows (compatibility default)`;
     }
   });
   const g=document.getElementById('layout-orient-group');
   if(g){
     g.title=focused
-      ? 'Layout applies to the overview only (disabled while focused). Use ↺ inside Focus for the hub-spoke layout.'
-      : 'Layout orientation for the overview (Auto / Vertical / Horizontal). Independent of Direction (Both/Deps/Dependents). Applies to overview Auto-tidy and ↺ only.';
+      ? T`Layout applies to the overview only (disabled while focused). Use ↺ inside Focus for the hub-spoke layout.`
+      : T`Layout orientation for the overview (Auto / Vertical / Horizontal). Independent of Direction (Both/Deps/Dependents). Applies to overview Auto-tidy and ↺ only.`;
   }
 }
 
@@ -6333,7 +6578,6 @@ document.getElementById('auto-expand').addEventListener('change', e=>{
     }
   }
   autoExpand=turningOn;
-  document.getElementById('ae-label').className=autoExpand?'ae-on':'';
   updateDepthCtrl();
   saveState();
   if(focusedTable) return; // the focus view is not driven by this toggle
@@ -6455,6 +6699,11 @@ document.getElementById('btn-groups').addEventListener('click',()=>{
   showGroups=!showGroups; saveState(); updateGroupsUI(); updateGroupFrames();
 });
 
+// On a small screen the panes cover the diagram, so they start closed, only one
+// is open at a time, and their state isn't saved. Same width as in the CSS.
+const smallScreen=matchMedia('(max-width:760px)');
+let hidePanes=()=>{}, revealDetails=()=>{};
+
 // ── Pane resize / collapse ──────────────────────────────────────────────────
 (()=>{
   const lp=document.getElementById('left-pane'), rp=document.getElementById('right-pane');
@@ -6465,15 +6714,32 @@ document.getElementById('btn-groups').addEventListener('click',()=>{
   function setCollapsed(pane, tabId, key, val){
     pane.classList.toggle('collapsed', val);
     document.getElementById(tabId).classList.toggle('visible', val);
-    setLS(key, String(val));
+    if(!smallScreen.matches) setLS(key, String(val));
   }
-  setCollapsed(lp,'expand-left',LS('lc'),localStorage.getItem(LS('lc'))==='true');
-  setCollapsed(rp,'expand-right',LS('rc'),localStorage.getItem(LS('rc'))==='true');
+  const hideLeft=()=>setCollapsed(lp,'expand-left',LS('lc'),true), hideRight=()=>setCollapsed(rp,'expand-right',LS('rc'),true);
+  function initPanes(){
+    if(smallScreen.matches){ hideLeft(); hideRight(); return; }
+    setCollapsed(lp,'expand-left',LS('lc'),localStorage.getItem(LS('lc'))==='true');
+    setCollapsed(rp,'expand-right',LS('rc'),localStorage.getItem(LS('rc'))==='true');
+  }
+  initPanes();
+  smallScreen.addEventListener('change',()=>{ initPanes(); requestAnimationFrame(fitView); });
+  hidePanes=()=>{ if(smallScreen.matches){ hideLeft(); hideRight(); } };
+  revealDetails=name=>{
+    if(!smallScreen.matches) return;
+    hideLeft();
+    setCollapsed(rp,'expand-right',LS('rc'),false);
+    // keep the table in the part of the canvas the pane leaves free
+    const p=nodePos[name], s=nodeSize[name];
+    if(!p||!s) return;
+    const free=rp.getBoundingClientRect().top-svg.getBoundingClientRect().top;
+    if((p.y+s.h/2)*vs+vy>free){ vy=Math.max(free/2-p.y*vs, 40-(p.y-s.h/2)*vs); setTransform(); }
+  };
 
-  document.getElementById('collapse-left') .addEventListener('click',()=>setCollapsed(lp,'expand-left',LS('lc'),true));
-  document.getElementById('expand-left')   .addEventListener('click',()=>setCollapsed(lp,'expand-left',LS('lc'),false));
-  document.getElementById('collapse-right').addEventListener('click',()=>setCollapsed(rp,'expand-right',LS('rc'),true));
-  document.getElementById('expand-right')  .addEventListener('click',()=>setCollapsed(rp,'expand-right',LS('rc'),false));
+  document.getElementById('collapse-left') .addEventListener('click',hideLeft);
+  document.getElementById('expand-left')   .addEventListener('click',()=>{ hidePanes(); setCollapsed(lp,'expand-left',LS('lc'),false); });
+  document.getElementById('collapse-right').addEventListener('click',hideRight);
+  document.getElementById('expand-right')  .addEventListener('click',()=>{ hidePanes(); setCollapsed(rp,'expand-right',LS('rc'),false); });
 
   function setupDivider(divId, pane, key, dir){
     const div=document.getElementById(divId);
@@ -6539,7 +6805,6 @@ function applyView(v){
 // reflect state variables into the topbar / toolbar controls
 function syncControlsUI(){
   document.getElementById('auto-expand').checked=autoExpand;
-  document.getElementById('ae-label').className=autoExpand?'ae-on':'';
   document.querySelectorAll('.dep-btn:not(.dir-btn)').forEach(b=>b.classList.toggle('active',parseInt(b.dataset.d,10)===expandDepth));
   document.querySelectorAll('.dir-btn').forEach(b=>b.classList.toggle('active',b.dataset.dir===expandDir));
   updateLayoutOrientationUI();
@@ -6549,23 +6814,23 @@ function syncControlsUI(){
 function refreshViewSel(){
   const sel=document.getElementById('view-sel');
   const cur=sel.value;
-  sel.innerHTML='<option value="">Views...</option>'+
+  sel.innerHTML=`<option value="">${T`Views...`}</option>`+
     Object.keys(loadViews()).sort().map(n=>`<option>${esc(n)}</option>`).join('');
   if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
 }
 document.getElementById('view-save').addEventListener('click',()=>{
   const cur=document.getElementById('view-sel').value;
-  const name=prompt('View name (existing name overwrites)', cur||'My view');
+  const name=prompt(T`View name (existing name overwrites)`, cur||T`My view`);
   if(!name) return;
   const views=loadViews();
   views[name]=snapshotView();
   persistViews(views); refreshViewSel();
   document.getElementById('view-sel').value=name;
-  showToast(`Saved view "${name}"`);
+  showToast(T`Saved view "${name}"`);
 });
 document.getElementById('view-sel').addEventListener('change',e=>{
   const v=loadViews()[e.target.value];
-  if(v){ applyView(v); showToast(`Applied view "${e.target.value}"`); }
+  if(v){ applyView(v); showToast(T`Applied view "${e.target.value}"`); }
 });
 document.getElementById('view-del').addEventListener('click',()=>{
   const sel=document.getElementById('view-sel');
@@ -6573,7 +6838,7 @@ document.getElementById('view-del').addEventListener('click',()=>{
   const views=loadViews();
   delete views[sel.value];
   persistViews(views);
-  showToast(`Deleted view "${sel.value}"`);
+  showToast(T`Deleted view "${sel.value}"`);
   sel.value=''; refreshViewSel();
 });
 
@@ -6581,25 +6846,27 @@ document.getElementById('view-del').addEventListener('click',()=>{
 document.getElementById('view-share').addEventListener('click',()=>{
   const hash='#v='+encodeURIComponent(JSON.stringify(snapshotView()));
   const full=location.href.split('#')[0]+hash;
-  const fallback=()=>{ location.hash=hash.slice(1); showToast('State embedded in the URL (copy it from the address bar)'); };
+  const fallback=()=>{ location.hash=hash.slice(1); showToast(T`State embedded in the URL (copy it from the address bar)`); };
   if(navigator.clipboard?.writeText){
     navigator.clipboard.writeText(full)
-      .then(()=>showToast('Copied share link ✓'))
+      .then(()=>showToast(T`Copied share link ✓`))
       .catch(fallback);
   } else fallback();
 });
 
-// Legend collapse (persisted)
-(()=>{
-  const lg=document.getElementById('legend');
-  const setLg=v=>{
-    lg.classList.toggle('collapsed', v);
-    document.getElementById('legend-toggle').textContent=v?'▸':'▾';
-    setLS(LS('lg'), String(v));
-  };
-  setLg(localStorage.getItem(LS('lg'))==='true');
-  document.getElementById('legend-head').addEventListener('click',()=>setLg(!lg.classList.contains('collapsed')));
-})();
+// Legend: closed until opened, so it never hides tables on the first visit.
+// ('lg', the key up to 0.15, was written on every load and says nothing about
+// what the user chose.)
+function setLegendCollapsed(v){
+  document.getElementById('legend').classList.toggle('collapsed', v);
+  document.getElementById('legend-toggle').textContent=v?'▸':'▾';
+}
+setLegendCollapsed(!!DIFF || localStorage.getItem(LS('lgo'))!=='true'); // a diff page keeps the changes in view
+document.getElementById('legend-head').addEventListener('click',()=>{
+  const open=document.getElementById('legend').classList.contains('collapsed');
+  setLegendCollapsed(!open);
+  setLS(LS('lgo'), String(open));
+});
 
 // Aa / .* mode toggles — each button flips one boolean, refocuses its
 // input (matching the existing clear-button behavior), and re-runs
@@ -6660,6 +6927,15 @@ document.getElementById('search').addEventListener('keydown', e=>{
 
 // ── Toolbar word-search (highlight, does not filter) ────────────────────────
 let wordSearchDebounce=null;
+// the box stays open while it holds a search, so it is always visible why tables are dimmed
+function showHighlight(on){
+  document.body.classList.toggle('highlighting', on || !!wordQuery);
+  if(on) document.getElementById('word-search').focus();
+}
+document.getElementById('btn-highlight').addEventListener('click', ()=>showHighlight(true));
+document.getElementById('word-search').addEventListener('blur', e=>{
+  if(!document.getElementById('word-search-box').contains(e.relatedTarget)) showHighlight(false);
+});
 document.getElementById('word-search').addEventListener('input', e=>{
   clearTimeout(wordSearchDebounce);
   const val=e.target.value;
@@ -6935,20 +7211,19 @@ class SchemaGrid {
       let html = `<table class="schema-grid-table">
         <thead>
           <tr>
-            <th>Group</th>
-            <th>Table Name</th>
-            <th>Logical Name</th>
-            <th>Comment</th>
-            <th style="text-align:right">Cols</th>
-            ${isDetailed ? '<th>Primary Keys</th><th>Foreign Keys</th><th>Indexes</th>' : '<th style="text-align:right">PK</th><th style="text-align:right">FK</th><th style="text-align:right">Idx</th>'}
-            <th>Notes</th>
+            <th>${T`Group`}</th>
+            <th>${T`Table Name`}</th>
+            <th>${T`Logical Name`}</th>
+            <th>${T`Comment`}</th>
+            <th style="text-align:right">${T`Cols`}</th>
+            ${isDetailed ? `<th>${T`Primary Keys`}</th><th>${T`Foreign Keys`}</th><th>${T`Indexes`}</th>` : `<th style="text-align:right">PK</th><th style="text-align:right">FK</th><th style="text-align:right">${T`Idx`}</th>`}
+            <th>${T`Notes`}</th>
           </tr>
         </thead>
         <tbody>`;
       if (!tableRows.length) {
-        const scopeLabel = this.filterScope === 'table' ? 'Table Name' : this.filterScope === 'column' ? 'Column Name' : 'All Fields';
-        const queryInfo = this.filterQuery ? ` for scope "${esc(scopeLabel)}" matching "${esc(this.filterQuery)}"` : '';
-        html += `<tr><td colspan="9" style="text-align:center;padding:24px;color:#94a3b8">No matching tables found${queryInfo}</td></tr>`;
+        const scopeLabel = this.filterScope === 'table' ? T`Table Name` : this.filterScope === 'column' ? T`Column Name` : T`All Fields`;
+        html += `<tr><td colspan="9" style="text-align:center;padding:24px;color:#94a3b8">${this.filterQuery ? T`No matching tables found for scope "${esc(scopeLabel)}" matching "${esc(this.filterQuery)}"` : T`No matching tables found`}</td></tr>`;
       } else {
         tableRows.forEach(r => {
           const grpHtml = r.groups ? `<span class="grid-badge grid-badge-group">${esc(r.groups)}</span>` : '<span style="color:#94a3b8">-</span>';
@@ -6962,24 +7237,24 @@ class SchemaGrid {
             notesHtml = r.hasNotes
               ? (isDetailed
                   ? `<div class="grid-note-text">${esc(noteTextVal)}</div>`
-                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ Note</span>`)
+                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ ${T`Note`}</span>`)
               : '<span style="color:#94a3b8">-</span>';
           } else if (r.hasNotes) {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="table" data-grid-table="${esc(r.name)}" data-grid-nid="${esc(nid)}">
                 <div class="grid-note-content">
                   ${isDetailed
-                    ? `<div class="grid-note-text" data-grid-act="edit" title="Click to edit inline">${esc(noteTextVal)}</div>`
-                    : `<span class="grid-badge grid-badge-notes" data-grid-act="edit" title="${esc(noteTextVal)}">✓ Note</span>`
+                    ? `<div class="grid-note-text" data-grid-act="edit" title="${T`Click to edit inline`}">${esc(noteTextVal)}</div>`
+                    : `<span class="grid-badge grid-badge-notes" data-grid-act="edit" title="${esc(noteTextVal)}">✓ ${T`Note`}</span>`
                   }
-                  <button class="grid-note-edit-btn" data-grid-act="edit" title="Edit inline">✏️</button>
-                  <button class="grid-note-edit-btn" data-grid-act="modal" title="Advanced edit in modal">⚙️</button>
+                  <button class="grid-note-edit-btn" data-grid-act="edit" title="${T`Edit inline`}">✏️</button>
+                  <button class="grid-note-edit-btn" data-grid-act="modal" title="${T`Advanced edit in modal`}">⚙️</button>
                 </div>
               </div>`;
           } else {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="table" data-grid-table="${esc(r.name)}">
-                <button class="grid-note-btn" data-grid-act="edit">+ Note</button>
+                <button class="grid-note-btn" data-grid-act="edit">+ ${T`Note`}</button>
               </div>`;
           }
 
@@ -6995,7 +7270,7 @@ class SchemaGrid {
               <td style="text-align:right">${r.idxCount ? `<span class="grid-badge grid-badge-idx">${r.idxCount}</span>` : '0'}</td>`;
           }
 
-          const propBadge = r.isProposed ? '<span class="badge-proposed">PROPOSED</span>' : '';
+          const propBadge = r.isProposed ? `<span class="badge-proposed">${T`PROPOSED`}</span>` : '';
 
           html += `<tr>
             <td>${grpHtml}</td>
@@ -7014,22 +7289,21 @@ class SchemaGrid {
       let html = `<table class="schema-grid-table">
         <thead>
           <tr>
-            <th>Table</th>
-            <th>Column Name</th>
-            <th>Logical Name</th>
-            <th>Type</th>
-            <th>Nullable</th>
-            <th>Key</th>
-            <th>Default</th>
-            <th>Comment</th>
-            <th>Notes</th>
+            <th>${T`Table`}</th>
+            <th>${T`Column Name`}</th>
+            <th>${T`Logical Name`}</th>
+            <th>${T`Type`}</th>
+            <th>${T`Nullable`}</th>
+            <th>${T`Key`}</th>
+            <th>${T`Default`}</th>
+            <th>${T`Comment`}</th>
+            <th>${T`Notes`}</th>
           </tr>
         </thead>
         <tbody>`;
       if (!columnRows.length) {
-        const scopeLabel = this.filterScope === 'table' ? 'Table Name' : this.filterScope === 'column' ? 'Column Name' : 'All Fields';
-        const queryInfo = this.filterQuery ? ` for scope "${esc(scopeLabel)}" matching "${esc(this.filterQuery)}"` : '';
-        html += `<tr><td colspan="9" style="text-align:center;padding:24px;color:#94a3b8">No matching columns found${queryInfo}</td></tr>`;
+        const scopeLabel = this.filterScope === 'table' ? T`Table Name` : this.filterScope === 'column' ? T`Column Name` : T`All Fields`;
+        html += `<tr><td colspan="9" style="text-align:center;padding:24px;color:#94a3b8">${this.filterQuery ? T`No matching columns found for scope "${esc(scopeLabel)}" matching "${esc(this.filterQuery)}"` : T`No matching columns found`}</td></tr>`;
       } else {
         columnRows.forEach(r => {
           let badgeHtml = '<span style="color:#94a3b8">-</span>';
@@ -7058,7 +7332,7 @@ class SchemaGrid {
             notesHtml = r.hasNotes
               ? (isDetailed
                   ? `<div class="grid-note-text">${esc(noteTextVal)}</div>`
-                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ Note</span>`)
+                  : `<span class="grid-badge grid-badge-notes" title="${esc(noteTextVal)}">✓ ${T`Note`}</span>`)
               : '<span style="color:#94a3b8">-</span>';
           } else if (!isFk && !r.hasNotes) {
             notesHtml = '<span style="color:#94a3b8">-</span>';
@@ -7067,21 +7341,21 @@ class SchemaGrid {
               <div class="grid-note-cell" data-grid-scope="${scope}" data-grid-table="${esc(r.tableName)}" data-grid-column="${esc(r.name)}" data-grid-nid="${esc(nid)}">
                 <div class="grid-note-content">
                   ${isDetailed
-                    ? `<div class="grid-note-text" data-grid-act="edit" title="Click to edit inline">${esc(noteTextVal)}</div>`
-                    : `<span class="grid-badge grid-badge-notes" data-grid-act="edit" title="${esc(noteTextVal)}">✓ Note</span>`
+                    ? `<div class="grid-note-text" data-grid-act="edit" title="${T`Click to edit inline`}">${esc(noteTextVal)}</div>`
+                    : `<span class="grid-badge grid-badge-notes" data-grid-act="edit" title="${esc(noteTextVal)}">✓ ${T`Note`}</span>`
                   }
-                  <button class="grid-note-edit-btn" data-grid-act="edit" title="Edit inline">✏️</button>
-                  <button class="grid-note-edit-btn" data-grid-act="modal" title="Advanced edit in modal">⚙️</button>
+                  <button class="grid-note-edit-btn" data-grid-act="edit" title="${T`Edit inline`}">✏️</button>
+                  <button class="grid-note-edit-btn" data-grid-act="modal" title="${T`Advanced edit in modal`}">⚙️</button>
                 </div>
               </div>`;
           } else {
             notesHtml = `
               <div class="grid-note-cell" data-grid-scope="${scope}" data-grid-table="${esc(r.tableName)}" data-grid-column="${esc(r.name)}">
-                <button class="grid-note-btn" data-grid-act="edit">+ Note</button>
+                <button class="grid-note-btn" data-grid-act="edit">+ ${T`Note`}</button>
               </div>`;
           }
 
-          const propBadge = r.isProposed ? '<span class="badge-proposed">PROPOSED</span>' : '';
+          const propBadge = r.isProposed ? `<span class="badge-proposed">${T`PROPOSED`}</span>` : '';
 
           html += `<tr>
             <td><a class="grid-table-link" data-goto-table="${esc(r.tableName)}">${esc(r.tableName)}</a></td>
@@ -7153,11 +7427,11 @@ class SchemaGrid {
           const currentText = existingNote ? (existingNote.text || '') : '';
           cell.innerHTML = `
             <div class="grid-inline-editor">
-              <textarea class="grid-inline-textarea" placeholder="Type note text...">${esc(currentText)}</textarea>
+              <textarea class="grid-inline-textarea" placeholder="${T`Type note text...`}">${esc(currentText)}</textarea>
               <div class="grid-inline-actions">
-                <button class="grid-inline-save" type="button">Save</button>
-                <button class="grid-inline-cancel" type="button">Cancel</button>
-                <button class="grid-inline-modal" type="button">Modal...</button>
+                <button class="grid-inline-save" type="button">${T`Save`}</button>
+                <button class="grid-inline-cancel" type="button">${T`Cancel`}</button>
+                <button class="grid-inline-modal" type="button">${T`Modal...`}</button>
               </div>
             </div>`;
           const textarea = cell.querySelector('.grid-inline-textarea');
@@ -7376,7 +7650,7 @@ function downloadGridTSV() {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast('Downloaded TSV ✓');
+  showToast(T`Downloaded ${'TSV'} ✓`);
 }
 
 function downloadGridCSV() {
@@ -7391,7 +7665,7 @@ function downloadGridCSV() {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast('Downloaded CSV ✓');
+  showToast(T`Downloaded ${'CSV'} ✓`);
 }
 
 function copyGridTSV() {
@@ -7399,10 +7673,10 @@ function copyGridTSV() {
   const tsv = schemaGrid.toTSV();
   const fallback = () => {
     downloadGridTSV();
-    showToast('Clipboard unavailable — downloaded TSV file instead ✓');
+    showToast(T`Clipboard unavailable — downloaded ${'TSV'} file instead ✓`);
   };
   if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(tsv).then(() => showToast('Copied TSV to clipboard ✓')).catch(fallback);
+    navigator.clipboard.writeText(tsv).then(() => showToast(T`Copied ${'TSV'} to clipboard ✓`)).catch(fallback);
   } else fallback();
 }
 
@@ -7411,10 +7685,10 @@ function copyGridCSV() {
   const csv = schemaGrid.toCSV();
   const fallback = () => {
     downloadGridCSV();
-    showToast('Clipboard unavailable — downloaded CSV file instead ✓');
+    showToast(T`Clipboard unavailable — downloaded ${'CSV'} file instead ✓`);
   };
   if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(csv).then(() => showToast('Copied CSV to clipboard ✓')).catch(fallback);
+    navigator.clipboard.writeText(csv).then(() => showToast(T`Copied ${'CSV'} to clipboard ✓`)).catch(fallback);
   } else fallback();
 }
 
@@ -7544,7 +7818,7 @@ function resetPersistedConfig() {
     updateConfigDirtyUI();
     localStorage.removeItem(DRAFT_KEY);
     localStorage.removeItem(LS('draft_config'));
-    showToast('Reset to base schema — please reload the page to restore original state ✓');
+    showToast(T`Reset to base schema — please reload the page to restore original state ✓`);
     location.reload();
   } catch(e) {}
 }
@@ -7656,10 +7930,10 @@ function showDraftBanner() {
   activeDraftCandidate = cand;
   if (!cand) { modal.classList.add('hidden'); return; }
   const s = draftSummary(cand.d, cand.legacy);
-  const when = cand.savedAt ? new Date(cand.savedAt).toLocaleString() : 'unknown date';
+  const when = cand.savedAt ? new Date(cand.savedAt).toLocaleString(LANG) : T`unknown date`;
   const msg = cand.legacy
-    ? `A draft saved by an older viewer exists (${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`
-    : `A draft based on an older version of this diagram exists (saved ${when}, ${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`;
+    ? T`A draft saved by an older viewer exists (${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`
+    : T`A draft based on an older version of this diagram exists (saved ${when}, ${s.notes} notes, ${s.items} proposed items). It is not applied automatically.`;
   document.getElementById('draft-banner-msg').textContent = msg;
   const mergeBtn = document.getElementById('btn-draft-merge');
   if (mergeBtn) mergeBtn.style.display = cand.legacy ? 'none' : '';
@@ -7716,7 +7990,7 @@ document.getElementById('btn-draft-discard')?.addEventListener('click', () => {
   if (!c) return;
   try { localStorage.removeItem(c.key); } catch (e) {}
   activeDraftCandidate = null;
-  showToast('Discarded the old draft ✓');
+  showToast(T`Discarded the old draft ✓`);
   showDraftBanner();
 });
 document.getElementById('btn-draft-save')?.addEventListener('click', () => {
@@ -7724,8 +7998,8 @@ document.getElementById('btn-draft-save')?.addEventListener('click', () => {
   if (!c) return;
   try {
     downloadText(draftToConfigJSON(c), 'erdscope_draft_config.json', 'application/json');
-    showToast('Downloaded the old draft as Config JSON ✓');
-  } catch (e) { showToast('Could not convert the draft'); console.warn(e); }
+    showToast(T`Downloaded the old draft as Config JSON ✓`);
+  } catch (e) { showToast(T`Could not convert the draft`); console.warn(e); }
 });
 document.getElementById('btn-draft-merge')?.addEventListener('click', () => {
   const c = activeDraftCandidate;
@@ -7737,7 +8011,7 @@ document.getElementById('btn-draft-merge')?.addEventListener('click', () => {
   renderTableList();
   refreshView();
   refreshAllNoteViews();
-  showToast(`Merged ${planSize(pl)} additions from the old draft ✓`);
+  showToast(T`Merged ${planSize(pl)} additions from the old draft ✓`);
   showDraftBanner();
 });
 
@@ -7746,10 +8020,10 @@ function updateConfigDirtyUI() {
   if (!badge) return;
   if (isConfigDirty) {
     badge.classList.remove('hidden', 'clean');
-    badge.textContent = '⚠️ Unexported changes';
+    badge.textContent = T`⚠️ Unexported changes`;
   } else {
     badge.classList.add('clean');
-    badge.textContent = '✓ Changes exported';
+    badge.textContent = T`✓ Changes exported`;
     if (typeof setTimeout !== 'undefined') {
       setTimeout(() => {
         if (!isConfigDirty) badge.classList.add('hidden');
@@ -7838,9 +8112,9 @@ function buildConfigJSON(notes, groups, tablesMap) {
 document.getElementById('btn-export-config-copy')?.addEventListener('click', () => {
   const jsonStr = exportConfigJSON();
   markConfigClean();
-  const fallback = () => showToast('Config JSON ready');
+  const fallback = () => showToast(T`Config JSON ready`);
   if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(jsonStr).then(() => showToast('Copied config JSON to clipboard ✓')).catch(fallback);
+    navigator.clipboard.writeText(jsonStr).then(() => showToast(T`Copied config JSON to clipboard ✓`)).catch(fallback);
   } else fallback();
 });
 
@@ -7856,7 +8130,7 @@ document.getElementById('btn-export-config-download')?.addEventListener('click',
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast('Downloaded config JSON ✓');
+  showToast(T`Downloaded config JSON ✓`);
 });
 
 function safeJsonForScript(obj) {
@@ -7901,17 +8175,17 @@ function exportUpdatedHTML() {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast('Downloaded Updated HTML ✓');
+  showToast(T`Downloaded Updated HTML ✓`);
 }
 
 function copyUpdatedHTML() {
   const htmlContent = generateUpdatedHTMLSource();
   const fallback = () => {
     exportUpdatedHTML();
-    showToast('Clipboard unavailable — downloaded Updated HTML file instead ✓');
+    showToast(T`Clipboard unavailable — downloaded Updated HTML file instead ✓`);
   };
   if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(htmlContent).then(() => showToast('Copied Updated HTML source to clipboard ✓')).catch(fallback);
+    navigator.clipboard.writeText(htmlContent).then(() => showToast(T`Copied Updated HTML source to clipboard ✓`)).catch(fallback);
   } else fallback();
 }
 
@@ -7979,35 +8253,35 @@ function saveNoteFromModal() {
   const textVal = document.getElementById('note-edit-text-val').value.trim();
 
   if (!textVal) {
-    showToast('Note text is required');
+    showToast(T`Note text is required`);
     return;
   }
 
   const validTables = DATA.tables || {};
   if (scope === 'table') {
     if (!tableVal) {
-      showToast('Table name is required for Table Note');
+      showToast(T`Table name is required for Table Note`);
       return;
     }
     if (!Object.hasOwn(validTables, tableVal)) {
-      showToast(`Unknown table: "${tableVal}"`);
+      showToast(T`Unknown table: "${tableVal}"`);
       return;
     }
   } else if (scope === 'relation') {
     if (!sourceTableVal) {
-      showToast('Source table is required for Relation Note');
+      showToast(T`Source table is required for Relation Note`);
       return;
     }
     if (!Object.hasOwn(validTables, sourceTableVal)) {
-      showToast(`Unknown source table: "${sourceTableVal}"`);
+      showToast(T`Unknown source table: "${sourceTableVal}"`);
       return;
     }
     if (!targetTableVal) {
-      showToast('Target table is required for Relation Note');
+      showToast(T`Target table is required for Relation Note`);
       return;
     }
     if (!Object.hasOwn(validTables, targetTableVal)) {
-      showToast(`Unknown target table: "${targetTableVal}"`);
+      showToast(T`Unknown target table: "${targetTableVal}"`);
       return;
     }
   }
@@ -8044,7 +8318,7 @@ function saveNoteFromModal() {
 
   closeNoteModal();
   markConfigDirty();
-  showToast('Saved note ✓');
+  showToast(T`Saved note ✓`);
   refreshAllNoteViews();
 }
 
@@ -8091,7 +8365,7 @@ function saveGridNote(scope, table, column, text, nid = null) {
 
   note.text = text;
   markConfigDirty();
-  if (typeof showToast === 'function') showToast('Saved note ✓');
+  if (typeof showToast === 'function') showToast(T`Saved note ✓`);
   if (typeof refreshAllNoteViews === 'function') refreshAllNoteViews();
 }
 
@@ -8100,7 +8374,7 @@ function deleteNote(nid) {
   if (idx !== -1) {
     NOTES.splice(idx, 1);
     markConfigDirty();
-    showToast('Deleted note ✓');
+    showToast(T`Deleted note ✓`);
     refreshAllNoteViews();
   }
 }
@@ -8108,8 +8382,8 @@ function deleteNote(nid) {
 // ── Proposed ToBe Schema & Unsaved Config Handlers ───────────────────────
 function addProposedTable(name, logical, comment, group) {
   name = (name || '').trim();
-  if (!name) { showToast('Table name is required'); return false; }
-  if (Object.hasOwn(DATA.tables || {}, name)) { showToast(`Table "${name}" already exists`); return false; }
+  if (!name) { showToast(T`Table name is required`); return false; }
+  if (Object.hasOwn(DATA.tables || {}, name)) { showToast(T`Table "${name}" already exists`); return false; }
 
   DATA.tables[name] = {
     name,
@@ -8133,7 +8407,7 @@ function addProposedTable(name, logical, comment, group) {
   }
 
   markConfigDirty();
-  showToast(`Added proposed table "${name}" ✓`);
+  showToast(T`Added proposed table "${name}" ✓`);
   refreshView();
   if (typeof renderTableList === 'function') renderTableList();
   if (schemaGrid) schemaGrid.render();
@@ -8144,15 +8418,15 @@ function addProposedColumn(tableName, colName, logical, colType, nullableVal, co
   tableName = (tableName || '').trim();
   colName = (colName || '').trim();
   if (!tableName || !Object.hasOwn(DATA.tables || {}, tableName)) {
-    showToast(`Unknown target table: "${tableName}"`);
+    showToast(T`Unknown target table: "${tableName}"`);
     return false;
   }
-  if (!colName) { showToast('Column name is required'); return false; }
+  if (!colName) { showToast(T`Column name is required`); return false; }
 
   const tbl = DATA.tables[tableName];
   tbl.columns = tbl.columns || [];
   if (tbl.columns.some(c => c.name === colName)) {
-    showToast(`Column "${colName}" already exists in table "${tableName}"`);
+    showToast(T`Column "${colName}" already exists in table "${tableName}"`);
     return false;
   }
 
@@ -8166,7 +8440,7 @@ function addProposedColumn(tableName, colName, logical, colType, nullableVal, co
   });
 
   markConfigDirty();
-  showToast(`Added proposed column "${colName}" to "${tableName}" ✓`);
+  showToast(T`Added proposed column "${colName}" to "${tableName}" ✓`);
   refreshView();
   if (schemaGrid) schemaGrid.render();
   return true;
@@ -8276,12 +8550,12 @@ function openSchemaGridInNewTab() {
   closeSchemaGridModal();
   const win = window.open('', '_blank');
   if (!win) {
-    showToast('Pop-up blocked. Please allow pop-ups for this site.');
+    showToast(T`Pop-up blocked. Please allow pop-ups for this site.`);
     return;
   }
-  const pageTitle = (document.title || 'Data Dictionary') + ' - Data Dictionary';
+  const pageTitle = document.title + ' - ' + T`Data Dictionary`;
   const html = `<!DOCTYPE html>
-<html lang="en">
+<html lang="${LANG}">
 <head>
   <meta charset="utf-8">
   <title>${esc(pageTitle)}</title>
@@ -8307,7 +8581,7 @@ function openSchemaGridInNewTab() {
     body.dark .diag-btn { background: #1e293b; border-color: #475569; color: #e2e8f0; }
     body.dark .diag-btn:hover { background: #334155; }
     .schema-grid-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
-    .schema-grid-table th { position: sticky; top: 0; background: #f1f5f9; padding: 10px 12px; border-bottom: 2px solid #cbd5e1; font-weight: 600; z-index: 1; }
+    .schema-grid-table th { white-space: nowrap; position: sticky; top: 0; background: #f1f5f9; padding: 10px 12px; border-bottom: 2px solid #cbd5e1; font-weight: 600; z-index: 1; }
     body.dark .schema-grid-table th { background: #1e293b; border-color: #475569; }
     .schema-grid-table td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
     body.dark .schema-grid-table td { border-color: #334155; }
@@ -8331,33 +8605,35 @@ function openSchemaGridInNewTab() {
     <div class="title-area">
       <h1>${esc(pageTitle)}</h1>
       <div class="modal-tabs" id="grid-tab-buttons">
-        <button class="modal-tab-btn active" id="tab-btn-tables" data-tab="tables">Tables (<span id="grid-cnt-tables">0</span>)</button>
-        <button class="modal-tab-btn" id="tab-btn-columns" data-tab="columns">Columns (<span id="grid-cnt-cols">0</span>)</button>
+        <button class="modal-tab-btn active" id="tab-btn-tables" data-tab="tables">${T`Tables`} (<span id="grid-cnt-tables">0</span>)</button>
+        <button class="modal-tab-btn" id="tab-btn-columns" data-tab="columns">${T`Columns`} (<span id="grid-cnt-cols">0</span>)</button>
       </div>
     </div>
     <div class="ctrls">
       <div class="modal-tabs" id="grid-mode-buttons">
-        <button class="modal-tab-btn" id="btn-grid-mode-compact" data-gmode="compact" title="Compact view">Compact</button>
-        <button class="modal-tab-btn active" id="btn-grid-mode-detailed" data-gmode="detailed" title="Detailed view">Detailed</button>
+        <button class="modal-tab-btn" id="btn-grid-mode-compact" data-gmode="compact" title="${T`Compact view`}">${T`Compact`}</button>
+        <button class="modal-tab-btn active" id="btn-grid-mode-detailed" data-gmode="detailed" title="${T`Detailed view`}">${T`Detailed`}</button>
       </div>
       <div class="modal-search-wrapper">
-        <select id="grid-search-scope" title="Filter target scope" style="border:1px solid #cbd5e1;border-radius:4px 0 0 4px;font-size:12px;padding:4px 6px;background:#f8fafc;color:#0f172a;border-right:none">
-          <option value="all">All Fields</option>
-          <option value="table" selected>Table Name</option>
-          <option value="column">Column Name</option>
+        <select id="grid-search-scope" title="${T`Filter target scope`}" style="border:1px solid #cbd5e1;border-radius:4px 0 0 4px;font-size:12px;padding:4px 6px;background:#f8fafc;color:#0f172a;border-right:none">
+          <option value="all">${T`All Fields`}</option>
+          <option value="table" selected>${T`Table Name`}</option>
+          <option value="column">${T`Column Name`}</option>
         </select>
-        <input type="text" id="grid-search-input" placeholder="Search filter..." style="border-radius:0 4px 4px 0" />
-        <button id="grid-search-clear" title="Clear filter">✕</button>
+        <input type="text" id="grid-search-input" placeholder="${T`Search filter...`}" style="border-radius:0 4px 4px 0" />
+        <button id="grid-search-clear" title="${T`Clear filter`}">✕</button>
       </div>
-      <label id="grid-search-exact-label" style="font-size:12px;display:flex;align-items:center;gap:3px;cursor:pointer;user-select:none" title="Exact match mode">
-        <input type="checkbox" id="grid-search-exact" /> Exact
+      <label id="grid-search-exact-label" style="font-size:12px;display:flex;align-items:center;gap:3px;cursor:pointer;user-select:none" title="${T`Exact match mode`}">
+        <input type="checkbox" id="grid-search-exact" /> ${T`Exact`}
       </label>
-      <button class="diag-btn" id="btn-grid-copy">📋 Copy TSV</button>
+      <button class="diag-btn" id="btn-grid-copy">📋 ${T`Copy TSV`}</button>
       <button class="diag-btn" id="btn-grid-csv">⬇ CSV</button>
     </div>
   </div>
   <div id="newtab-grid-container"></div>
   <script>
+    const LANG = ${safeJsonForScript(LANG)}, STRINGS = ${safeJsonForScript(STRINGS)};
+    ${T.toString()}
     const DATA = ${safeJsonForScript(DATA)};
     const NOTES = ${safeJsonForScript(NOTES)};
     const GROUPS = ${safeJsonForScript(GROUPS)};
@@ -8399,12 +8675,12 @@ function openSchemaGridInNewTab() {
     document.getElementById('btn-grid-copy').addEventListener('click', () => {
       const tsv = grid.toTSV();
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(tsv).then(() => alert('Copied grid data to clipboard ✓')).catch(err => {
-          alert('Failed to copy TSV to clipboard.');
+        navigator.clipboard.writeText(tsv).then(() => alert(${safeJsonForScript(T`Copied grid data to clipboard ✓`)})).catch(err => {
+          alert(${safeJsonForScript(T`Failed to copy TSV to clipboard.`)});
           console.log(tsv);
         });
       } else {
-        alert('Clipboard API not available. TSV printed to browser console.');
+        alert(${safeJsonForScript(T`Clipboard API not available. TSV printed to browser console.`)});
         console.log(tsv);
       }
     });
@@ -8423,12 +8699,34 @@ function openSchemaGridInNewTab() {
 
 document.getElementById('btn-grid-newtab')?.addEventListener('click', openSchemaGridInNewTab);
 
+// Switch the language in place: positions, selection and open menus stay.
+function setLang(code, remember=true){
+  useLanguage(knownLanguage(code) || 'en');
+  if(remember) try{ localStorage.setItem('erd:lang', LANG); }catch(e){}
+  translateStaticText();
+  document.getElementById('lang-sel').value=LANG;
+  setLegendCollapsed(document.getElementById('legend').classList.contains('collapsed'));
+  document.getElementById('note-modal-title').textContent=T`Edit Note`;
+  document.getElementById('manual-link').href=LOCALES[LANG]?.manual || MANUAL_URL;
+  updateDiffCounts(); updateFocusUI(); updateHiddenBar(); updateConfigDirtyUI();
+  refreshViewSel(); renderTableList();
+  refreshAllNoteViews();
+}
+const MANUAL_URL=document.getElementById('manual-link').href;
+(()=>{
+  const sel=document.getElementById('lang-sel');
+  sel.innerHTML=`<option value="en">English</option>`+
+    Object.entries(LOCALES).map(([code,l])=>`<option value="${code}">${esc(l.name)}</option>`).join('');
+  sel.value=LANG;
+  sel.addEventListener('change',()=>setLang(sel.value));
+  document.getElementById('manual-link').href=LOCALES[LANG]?.manual || MANUAL_URL;
+})();
+
 // ── Init ───────────────────────────────────────────────────────────────────
 loadState();
 initDiffBar();
 if(DIFF) applyDiffScope('near'); // an earlier report's saved checks must not hide new changes
 document.getElementById('auto-expand').checked=autoExpand;
-document.getElementById('ae-label').className=autoExpand?'ae-on':'';
 updateDepthCtrl();
 updateFocusUI();
 updateLayoutOrientationUI();
@@ -8449,12 +8747,12 @@ document.getElementById('export-opt-labels').checked=exportOptLabels;
 document.getElementById('export-opt-roots').checked=exportOptRoots;
 updateExportNameModeUI();
 syncFsCase(); syncFsRegex(); syncWsCase(); syncWsRegex();
-document.body.classList.toggle('dark', localStorage.getItem(LS('dk'))==='true');
+applyTheme();
 (()=>{ // max-rows selector: reflect current value, adding it if non-standard
   const sel=document.getElementById('max-rows');
   if(![...sel.options].some(o=>parseInt(o.value,10)===maxRows)){
     const o=document.createElement('option');
-    o.value=String(maxRows); o.textContent=`${maxRows} rows`;
+    o.value=String(maxRows); o.textContent=String(maxRows);
     sel.insertBefore(o, sel.options[0]);
   }
   sel.value=String(maxRows);
@@ -8466,7 +8764,7 @@ refreshViewSel();
 if(location.hash.startsWith('#v=')){
   try{
     applyView(JSON.parse(decodeURIComponent(location.hash.slice(3))));
-    showToast('Applied the shared view');
+    showToast(T`Applied the shared view`);
   }catch(e){ console.warn('Failed to load the shared view:', e); }
 }
 isConfigDirty = DIFF ? false : restorePersistedConfigOnLoad(); // a diff page has nothing to edit or export
@@ -8474,6 +8772,7 @@ updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
+showDetails();
 requestAnimationFrame(fitView);
 if(!DIFF) showDraftBanner();
 </script>

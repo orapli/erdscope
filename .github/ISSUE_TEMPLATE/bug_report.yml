@@ -39,6 +39,7 @@ body:
         - label: SQLite
         - label: Rails (--models / sources rails.models)
         - label: rails.schema (db/schema.rb)
+        - label: SQL file (.sql)
         - label: Prisma
         - label: Django
         - label: SQLAlchemy

@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **GitHub Action: schema changes of a pull request as a diagram.**
+  `uses: orapli/erdscope@…` compares the pull request with its base and keeps one
+  comment up to date: a diagram of the changed tables, the list of differences and
+  a link to the interactive diagram. Model code, `db/schema.rb`, SQLite files and
+  configs in the repository need no database; MySQL/PostgreSQL compare with a
+  committed snapshot (`base-snapshot`).
+- **`--diff-format markdown`.** The same report for other CI systems: Markdown
+  with a Mermaid diagram that GitHub and GitLab draw in place.
+- **`.sql` files as input.** `erdscope schema.sql` draws the tables of a file with
+  `CREATE TABLE` statements: `pg_dump -s`, `mysqldump --no-data`, SQLite's `.schema`,
+  SQL Server scripts, Rails' `structure.sql` or hand-written DDL. No database is
+  needed and nothing is executed. Also available as `--models schema.sql` and as the
+  config source type `sql`; `--lint` checks its indexes and types.
+- **A page to try it in the browser.** [try.html](https://orapli.github.io/erdscope/try.html)
+  turns pasted SQL into the diagram without installing anything, in English and
+  Japanese. The SQL stays in the browser: the page's own policy blocks requests.
+- **The viewer speaks the reader's language.** English and Japanese so far; it follows
+  the browser and can be switched in View settings. `--lang ja` (config key `lang`)
+  fixes the language a page opens in. A new language is one JSON file, see
+  CONTRIBUTING.md. The browser page uses the same files.
+- **Viewer: works on phones and tablets.** Drag pans, pinch zooms, a tap selects
+  and a double-tap focuses; a selected table can be dragged. Up to 760px wide,
+  the diagram fills the screen and the table list and details open over it.
+  Touch gestures did nothing before, and the panes left no room for the diagram.
+- **Viewer: schema overview.** With no table selected, the right pane shows the
+  schema's size, its most connected tables, `--lint` findings and global notes,
+  with a small link to erdscope at the end.
+
+### Changed
+
+- **Viewer: 14 controls on the first screen instead of 37.** Column, name, layout,
+  Auto-expand, theme and language options are in one **View settings** menu; saved
+  views are in the **Views** menu; Highlight opens from 🔍. Nothing was removed.
+  While a table is focused, depth and direction are in the focus bar.
+- **`--help` starts with three examples** and groups the options by purpose.
+- **Viewer: the legend starts closed.** It used to cover the top of the diagram
+  on the first visit. Once opened, it stays open for that diagram.
+- **Viewer: fitting the diagram leaves room for the toolbar**, which covered the
+  lowest tables on laptop-sized windows.
+- **Viewer: dark mode follows the system setting** until 🌙 is used.
+- **Viewer:** "Exit focus" is shown only in focus mode, active toolbar buttons are
+  less heavy, and the dimmed text in the top bar is readable.
+
+### Fixed
+
+- **SQLite: every index is read.** Only one index per table reached the diagram, so
+  `--lint` could report an indexed foreign key as unindexed, and a 1:1 relation could
+  be shown as many-to-one.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added

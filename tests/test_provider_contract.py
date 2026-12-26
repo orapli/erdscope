@@ -229,6 +229,18 @@ class TestDbmlContract(_ProviderContract, unittest.TestCase):
         return f
 
 
+class TestSqlContract(_ProviderContract, unittest.TestCase):
+    TYPE = 'sql'
+    PATH = CONTRACT / 'sql' / 'schema.sql'
+    PROVENANCE = 'schema_fk'
+    M2M_STYLE = 'join_table'
+
+    def _write_empty_variant(self, tmp):
+        f = tmp / 'schema.sql'
+        f.write_text('-- empty, no CREATE TABLE\nSELECT 1;\n', encoding='utf-8')
+        return f
+
+
 class TestMermaidErContract(_ProviderContract, unittest.TestCase):
     TYPE = 'mermaid.er'
     PATH = CONTRACT / 'mermaid_er' / 'schema.mmd'

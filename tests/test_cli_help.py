@@ -35,6 +35,15 @@ class TestCliHelpListsEveryFramework(unittest.TestCase):
             self.assertIn(name, help_text,
                           f'framework overlay {name!r} is registered but missing from --help output')
 
+    def test_help_starts_with_examples_and_groups_every_option(self):
+        import subprocess
+        import sys
+        text = subprocess.run([sys.executable, str(ROOT / 'erd.py'), '--help'],
+                              capture_output=True, text=True, encoding='utf-8').stdout
+        self.assertLess(text.index('erdscope schema.sql'), text.index('--models'))
+        plain = text[text.index('\noptions:' if '\noptions:' in text else '\noptional arguments:'):text.index('\nInput:')]
+        self.assertEqual([w for w in plain.split() if w.startswith('--')], ['--help', '--version,'])
+
 
 if __name__ == '__main__':
     unittest.main()

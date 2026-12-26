@@ -9,8 +9,9 @@ zero-dependency file. For development it is split up:
     which are concatenated **in order** — they are an amalgamation of one flat
     module (SQLite-style), not an importable package, so no cross-module imports
     are needed and the result is byte-for-byte the assembled Python;
-  * the ~3,600-line embedded viewer (HTML/CSS/JS) lives in ``viewer.html`` and is
-    inlined into a one-line sentinel that sits in ``exporters.py``.
+  * the embedded viewer (HTML/CSS/JS) lives in ``viewer.html``, its translations
+    in ``locales/*.json``; both are inlined into a one-line sentinel that sits in
+    ``exporters.py``.
 
 Because both steps are pure textual assembly, the generated ``erd.py`` is fully
 determined by the source; ``--check`` fails if the committed ``erd.py`` has
@@ -21,6 +22,7 @@ Usage:
     python3 tools/build_single_file.py --check    # verify erd.py is up to date (CI)
 """
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -40,6 +42,7 @@ MODULES = [
     'merge.py',       # merge_ir + reconcile_db_fks + association identity
     'frameworks/',    # FrameworkOverlay base + registry, Rails/Prisma/Django, FK inference
     'rails_schema.py', # rails.schema — static db/schema.rb parser (no Ruby execution)
+    'sql_ddl.py',     # sql — static .sql (CREATE TABLE) parser for every dialect
     'sources.py',     # InputSpec normalization + source-type registry/dispatch
     'providers.py',   # DB provider seam, config layer + validation
     'exporters.py',   # Excel writer + the HTML_TEMPLATE sentinel (viewer inlined below)
@@ -53,6 +56,7 @@ MODULES = [
     'dbml.py',        # --emit-dbml (backlog #5): minimal DBML export of the schema
     'mermaid.py',     # --emit-mermaid: Mermaid erDiagram export of the schema
     'plantuml.py',    # --emit-plantuml: PlantUML entity-relationship export of the schema
+    'diff_markdown.py', # --diff-format markdown: diff as Markdown + Mermaid (PR comments)
     'cli.py',         # argparse main, serialize_for_viewer, _finish
 ]
 
@@ -72,6 +76,10 @@ def expand_module(entry):
     if not files:
         sys.exit(f'build error: folder module {entry!r} contains no *.py files')
     return files
+
+# Python 3.9 fails to read a source file ("Non-UTF-8 code") when a multi-byte
+# character lies across its 8 KB line buffer, so no line may come near that.
+MAX_LINE = 4000
 
 # The sentinel line in exporters.py. It is valid Python (a placeholder string
 # assignment), so the fragment stays parseable; the build swaps it for the real
@@ -102,6 +110,18 @@ def check_fragments(fragments):
                 seen[node.name] = f'{rel}:{node.lineno}'
 
 
+def viewer_locales():
+    """The translations the viewer carries: every locales/*.json except English,
+    whose text is in viewer.html itself. Adding a language is adding a file."""
+    data = {}
+    for path in sorted((SRC / 'locales').glob('*.json')):
+        if path.stem != 'en':
+            locale = json.loads(path.read_text(encoding='utf-8'))
+            data[path.stem] = {k: locale[k] for k in ('name', 'manual', 'strings') if k in locale}
+    # one text per line, see MAX_LINE
+    return json.dumps(data, ensure_ascii=False, indent=0).replace('<', '\\u003c')
+
+
 def build():
     fragments = [path for m in MODULES for path in expand_module(m)]
     check_fragments(fragments)
@@ -110,10 +130,17 @@ def build():
     if python.count(SENTINEL) != 1:
         sys.exit(f'build error: expected exactly one viewer sentinel across '
                  f'{", ".join(MODULES)}, found {python.count(SENTINEL)}')
+    if viewer.count('__LOCALES__') != 1:
+        sys.exit('build error: expected exactly one __LOCALES__ in viewer.html')
+    viewer = viewer.replace('__LOCALES__', viewer_locales())
     if '"""' in viewer:
         sys.exit('build error: viewer.html contains a triple double-quote, '
                  'which would break the r""" ... """ inlining')
-    return python.replace(SENTINEL, 'HTML_TEMPLATE = r"""' + viewer + '"""', 1)
+    out = python.replace(SENTINEL, 'HTML_TEMPLATE = r"""' + viewer + '"""', 1)
+    for number, line in enumerate(out.split('\n'), 1):
+        if len(line.encode('utf-8')) > MAX_LINE and not line.isascii():
+            sys.exit(f'build error: line {number} of erd.py is too long for Python 3.9')
+    return out
 
 
 def main():

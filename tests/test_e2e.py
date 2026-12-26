@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from tests import viewer_ui
+
 ROOT = Path(__file__).resolve().parent.parent
 
 spec = importlib.util.spec_from_file_location('erd', ROOT / 'erd.py')
@@ -280,6 +282,7 @@ class TestNotes(unittest.TestCase):
         self.assertIn('Posts survive user anonymization.', text)
 
     def test_global_note_shown_in_legend_with_working_link(self):
+        self.page.click('#legend-head')
         text = self.page.inner_text('#legend-notes')
         self.assertIn('Diagram conventions', text)
         self.assertIn('Teal badges mark manually-declared associations.', text)
@@ -318,6 +321,7 @@ class TestNotes(unittest.TestCase):
         text = self.page.inner_text('#table-details')
         self.assertNotIn('User retention', text)  # unreachable now that users is banned
         self.assertIn('Posts survive user anonymization.', text)  # posts' own relation note is unaffected
+        self.page.click('#legend-head')
         self.assertIn('Diagram conventions', self.page.inner_text('#legend-notes'))
 
     def test_banning_an_already_selected_tables_note_disappears_from_the_right_pane(self):
@@ -357,7 +361,7 @@ class TestNotes(unittest.TestCase):
         # names and comments, so a query that only appears in a note's text
         # produced zero hits, dimmed every node, and made Enter-to-cycle a
         # no-op. 'archiving' only appears in users' table note.
-        self.page.fill('#word-search', 'archiving')
+        viewer_ui.fill(self.page, '#word-search', 'archiving')
         self.page.wait_for_timeout(250)
         hit = self.page.evaluate(
             "[...document.querySelectorAll('.er-node.word-hit')].map(n=>n.dataset.name)")
@@ -368,7 +372,7 @@ class TestNotes(unittest.TestCase):
     def test_highlight_matches_a_relation_note_on_its_source_table(self):
         # 'anonymization' only appears in the posts->users relation note,
         # which is attached to 'posts' (the source_table / FK-holding side).
-        self.page.fill('#word-search', 'anonymization')
+        viewer_ui.fill(self.page, '#word-search', 'anonymization')
         self.page.wait_for_timeout(250)
         hit = self.page.evaluate(
             "[...document.querySelectorAll('.er-node.word-hit')].map(n=>n.dataset.name)")
@@ -381,7 +385,7 @@ class TestNotes(unittest.TestCase):
         # test_global_note_search_shows_banner above). 'conventions' is
         # unique to the global note's title; no table/column/other-note text
         # contains it.
-        self.page.fill('#word-search', 'conventions')
+        viewer_ui.fill(self.page, '#word-search', 'conventions')
         self.page.wait_for_timeout(250)
         hit = self.page.evaluate(
             "[...document.querySelectorAll('.er-node.word-hit')].map(n=>n.dataset.name)")
@@ -471,6 +475,7 @@ class TestNotesXSS(unittest.TestCase):
         self.assertIsNone(self.page.evaluate("document.querySelector('#legend-notes img')"))
         self.assertIsNone(self.page.evaluate("document.querySelector('#legend-notes b')"))
         self.assertTrue(self._no_stray_event_attrs('#legend-notes'))
+        self.page.click('#legend-head')
         text = self.page.inner_text('#legend-notes')
         self.assertIn('<b>global title</b>', text)
         self.assertIn('<img src=x onerror="window.__xss_global=1">', text)
@@ -678,7 +683,6 @@ class TestLTargetedLayout(unittest.TestCase):
         self.page.goto(self.html_path.as_uri())
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.wait_for_timeout(50)
-        self.page.click('#legend-head')
 
     def tearDown(self):
         self.page.close()
@@ -956,10 +960,10 @@ class TestGroups(unittest.TestCase):
 
     def test_toggle_hides_and_reshows_the_frame(self):
         self.assertIsNotNone(self._frame_bbox())
-        self.page.click('#btn-groups')
+        viewer_ui.click(self.page, '#btn-groups')
         self.page.wait_for_timeout(50)
         self.assertIsNone(self._frame_bbox(), 'Groups toggle off should remove the frame')
-        self.page.click('#btn-groups')
+        viewer_ui.click(self.page, '#btn-groups')
         self.page.wait_for_timeout(50)
         self.assertIsNotNone(self._frame_bbox(), 'Groups toggle back on should redraw the frame')
 
@@ -988,7 +992,7 @@ class TestGroups(unittest.TestCase):
         # rules (same as every other class, whether or not it's used) — the
         # actual signal that a frame was/wasn't drawn is the group-layer's
         # own element, tagged data-group, not the CSS class name.
-        self.page.click('#btn-groups')
+        viewer_ui.click(self.page, '#btn-groups')
         self.page.wait_for_timeout(50)
         svg = self.page.evaluate('''() => {
             const built = buildExportSvg();
@@ -1114,7 +1118,7 @@ class TestGroups(unittest.TestCase):
                 return window.__origResolve(...args);
             };
         }''')
-        self.page.click('#btn-reset')
+        viewer_ui.click(self.page, '#btn-reset')
         self.page.wait_for_timeout(100)
         calls = self.page.evaluate('window.__resolveCalls')
         self.assertGreaterEqual(calls, 1,
@@ -1145,10 +1149,6 @@ class TestClientJS(unittest.TestCase):
         # script, but fitView() is scheduled via requestAnimationFrame.
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.wait_for_timeout(50)
-        # the legend is a fixed-position overlay in the top-left of the
-        # canvas; depending on layout/fit-zoom a node can end up underneath
-        # it, intercepting clicks — collapse it so node clicks are reliable
-        self.page.click('#legend-head')
 
     def tearDown(self):
         self.page.close()
@@ -1179,7 +1179,7 @@ class TestClientJS(unittest.TestCase):
         self.assertEqual(self.page.evaluate('autoLayout'), False,
                           'Auto-tidy should default to OFF for this assertion to be meaningful')
         before = self.page.evaluate('({...nodePos})')
-        self.page.click('#colmode-group [data-cm="2"]')  # header-only: shrinks every node
+        viewer_ui.click(self.page, '#colmode-group [data-cm="2"]')  # header-only: shrinks every node
         after = self.page.evaluate('({...nodePos})')
         self.assertEqual(before, after,
                           'node positions must be preserved when Auto-tidy is off')
@@ -1197,7 +1197,7 @@ class TestClientJS(unittest.TestCase):
         # default rule's higher specificity (extra "body" type selector)
         # initially beat the pre-existing .sel/.center rule too, so a
         # selected node's header looked identical to every other one's.
-        self.page.click('#btn-dark')
+        viewer_ui.click(self.page, '#btn-dark')
         self.page.wait_for_timeout(50)
         colors = self.page.evaluate('''() => {
             const hdr = document.querySelector('[data-name="posts"] .n-hdr');
@@ -1258,7 +1258,7 @@ class TestClientJS(unittest.TestCase):
         # Auto-tidy ON wipes and re-lays-out the *entire* display set on
         # every refreshView() — the new layout can land anywhere, so this
         # must always re-fit, unlike an incidental incremental change
-        self.page.click('#btn-autolayout')
+        viewer_ui.click(self.page, '#btn-autolayout')
         self.page.wait_for_timeout(50)
         self.assertTrue(self.page.evaluate('autoLayout'))
         self.page.evaluate('vx=-99999; vy=-99999; vs=3; setTransform();')
@@ -1301,7 +1301,7 @@ class TestClientJS(unittest.TestCase):
         # pulls posts back in as a neighbor, so it renders dashed ('auto')
         # with no way to check its (disabled) list checkbox — the node's
         # own ＋ button is the way to promote it to an explicit root.
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.evaluate("excludedTables.add('posts'); refreshView(); renderTableList();")
         self.page.wait_for_timeout(100)
         self.assertTrue(
@@ -1321,7 +1321,7 @@ class TestClientJS(unittest.TestCase):
     def test_list_checkbox_unlocked_for_overview_auto_expanded_table(self):
         # the list checkbox is a second way to do the same promotion — see
         # renderTableList()'s isOverviewAutoShown handling
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.evaluate("excludedTables.add('posts'); refreshView(); renderTableList();")
         self.page.wait_for_timeout(100)
         cb = self.page.locator('.table-item:has-text("posts") input[type="checkbox"]').first
@@ -1373,7 +1373,7 @@ class TestClientJS(unittest.TestCase):
         # with auto-expand on, excluding a table that's still reachable as
         # another root's neighbor doesn't actually remove it from view —
         # the button must not be offered in that case either
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(100)
         self.assertTrue(self.page.evaluate('getDisplayTables().includes("posts")'))
         self.assertFalse(self.page.evaluate('canExclude("posts")'),
@@ -1910,7 +1910,6 @@ class TestAutoExpandRetention(unittest.TestCase):
         self.page.goto(self.html_path.as_uri())
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.wait_for_timeout(50)
-        self.page.click('#legend-head')  # collapse: keep it off node clicks
         self.page.click('#btn-none')
         self.page.wait_for_timeout(50)
 
@@ -1929,11 +1928,11 @@ class TestAutoExpandRetention(unittest.TestCase):
         # spokes) live; turning auto-expand back OFF should freeze 'posts'
         # into retainedExpandedTables rather than dropping it
         self._check('users')
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(50)
         self.assertIn('posts', self.page.evaluate('getDisplayTables()'),
                        'test setup: posts should be auto-expanded live')
-        self.page.locator('#auto-expand').uncheck()
+        viewer_ui.set_checked(self.page, '#auto-expand', False)
         self.page.wait_for_timeout(50)
 
     def test_retained_after_autoexpand_off(self):
@@ -1952,12 +1951,12 @@ class TestAutoExpandRetention(unittest.TestCase):
 
     def test_viewport_unchanged_when_toggling_off_with_everything_already_visible(self):
         self._check('users')
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(100)  # let the ON-triggered fit settle
         self.assertTrue(self.page.evaluate('isDisplayInView()'),
                          'test setup: everything should already be on screen before toggling off')
         before = self.page.evaluate('({vx, vy, vs})')
-        self.page.locator('#auto-expand').uncheck()
+        viewer_ui.set_checked(self.page, '#auto-expand', False)
         self.page.wait_for_timeout(100)
         after = self.page.evaluate('({vx, vy, vs})')
         self.assertEqual(before, after,
@@ -1976,9 +1975,9 @@ class TestAutoExpandRetention(unittest.TestCase):
         before_ret = self.page.evaluate('[...retainedExpandedTables].sort()')
         self.page.evaluate("focusTable('comments')")
         self.page.wait_for_timeout(50)
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(50)
-        self.page.locator('#auto-expand').uncheck()
+        viewer_ui.set_checked(self.page, '#auto-expand', False)
         self.page.wait_for_timeout(50)
         self.page.evaluate('clearFocus()')
         self.page.wait_for_timeout(50)
@@ -2031,7 +2030,7 @@ class TestAutoExpandRetention(unittest.TestCase):
         # kind-tag styling is untouched (Sol-driven UI request).
         row = '.table-item:has(.tname:text-is("users"))'
         self._check('users')
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(50)
         icon = self.page.locator(f'{row} .root-icon')
         self.assertEqual(icon.count(), 1,
@@ -2042,7 +2041,7 @@ class TestAutoExpandRetention(unittest.TestCase):
         self.assertEqual(icon.get_attribute('title'), 'ROOT — checked expansion root')
         self.assertEqual(icon.get_attribute('aria-label'), 'ROOT — checked expansion root')
         self.assertEqual(icon.get_attribute('role'), 'img')
-        self.page.locator('#auto-expand').uncheck()
+        viewer_ui.set_checked(self.page, '#auto-expand', False)
         self.page.wait_for_timeout(50)
         self.assertEqual(self.page.locator(f'{row} .root-icon').count(), 0,
             'once Auto-expand is off, a checked table is no longer a BFS root, so the '
@@ -2055,14 +2054,14 @@ class TestAutoExpandRetention(unittest.TestCase):
         # explicitly since these are the two states most easily confused
         # with ROOT (all three are "not a plain unadorned checked row").
         self._check('users')
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(50)
         posts_row = '.table-item:has(.tname:text-is("posts"))'
         self.assertEqual(self.page.inner_text(f'{posts_row} .kind-tag'), 'AUTO',
             'test setup: posts should be live-auto-expanded via users')
         self.assertEqual(self.page.locator(f'{posts_row} .root-icon').count(), 0,
             'an AUTO table must not show the ROOT ◎ icon')
-        self.page.locator('#auto-expand').uncheck()
+        viewer_ui.set_checked(self.page, '#auto-expand', False)
         self.page.wait_for_timeout(50)
         self.assertEqual(self.page.inner_text(f'{posts_row} .kind-tag'), 'KEPT',
             'test setup: posts should now be retained (KEPT)')
@@ -2071,9 +2070,9 @@ class TestAutoExpandRetention(unittest.TestCase):
 
     def test_root_icon_visible_in_dark_mode(self):
         self._check('users')
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(50)
-        self.page.click('#btn-dark')
+        viewer_ui.click(self.page, '#btn-dark')
         self.page.wait_for_timeout(50)
         icon = self.page.locator('.table-item:has(.tname:text-is("users")) .root-icon')
         self.assertEqual(icon.count(), 1, 'the ROOT icon must still render in dark mode')
@@ -2278,7 +2277,6 @@ class TestAutoExpandRetentionChain(unittest.TestCase):
         self.page.goto(self.html_path.as_uri())
         self.page.wait_for_function('typeof nodePos.chain_a !== "undefined"')
         self.page.wait_for_timeout(50)
-        self.page.click('#legend-head')
         self.page.click('#btn-none')
         self.page.wait_for_timeout(50)
 
@@ -2287,18 +2285,18 @@ class TestAutoExpandRetentionChain(unittest.TestCase):
 
     def test_off_on_cycle_does_not_cascade_expansion_further(self):
         self.page.evaluate("excludedTables.delete('chain_a'); refreshView(); renderTableList();")
-        self.page.locator('#auto-expand').check()
+        viewer_ui.set_checked(self.page, '#auto-expand', True)
         self.page.wait_for_timeout(50)
         shown = self.page.evaluate('getDisplayTables()')
         self.assertIn('chain_b', shown)
         self.assertNotIn('chain_c', shown,
                           'test setup: depth 1 from chain_a alone should not yet reach chain_c')
 
-        self.page.locator('#auto-expand').uncheck()  # chain_b -> retained
+        viewer_ui.set_checked(self.page, '#auto-expand', False)  # chain_b -> retained
         self.page.wait_for_timeout(50)
         self.assertIn('chain_b', self.page.evaluate('getDisplayTables()'))
 
-        self.page.locator('#auto-expand').check()  # back ON
+        viewer_ui.set_checked(self.page, '#auto-expand', True)  # back ON
         self.page.wait_for_timeout(50)
         shown_again = self.page.evaluate('getDisplayTables()')
         self.assertIn('chain_b', shown_again,
@@ -2914,7 +2912,7 @@ class TestExportOptionsAndPlantUML(unittest.TestCase):
     def test_export_options_are_independent_of_the_live_labels_toggle(self):
         # turning the live Labels view off must not turn export labels off,
         # and vice versa — the two toggles used to be the same variable
-        self.page.click('#btn-labels')  # live view: labels off
+        viewer_ui.click(self.page, '#btn-labels')  # live view: labels off
         self.page.wait_for_timeout(50)
         self.assertFalse(self.page.evaluate('showEdgeLabels'))
         self.assertTrue(self.page.evaluate('exportOptLabels'),
@@ -3142,7 +3140,7 @@ class TestWordSearchHighlight(unittest.TestCase):
         self.page.close()
 
     def _highlight(self, query):
-        self.page.fill('#word-search', query)
+        viewer_ui.fill(self.page, '#word-search', query)
         self.page.wait_for_timeout(250)  # clears the 150ms debounce
 
     def test_highlights_matching_node_and_dims_the_rest(self):
@@ -3186,7 +3184,7 @@ class TestWordSearchHighlight(unittest.TestCase):
             '''document.querySelectorAll('.er-node.word-hit,.er-node.word-dim').length'''), 0)
 
     def test_escape_clears_when_box_is_focused(self):
-        self.page.fill('#word-search', 'email')
+        viewer_ui.fill(self.page, '#word-search', 'email')
         self.page.wait_for_timeout(250)
         self.page.press('#word-search', 'Escape')
         self.page.wait_for_timeout(50)
@@ -3195,7 +3193,7 @@ class TestWordSearchHighlight(unittest.TestCase):
             '''document.querySelectorAll('.er-node.word-hit').length'''), 0)
 
     def test_enter_cycles_through_matches(self):
-        self.page.fill('#word-search', 'user_id')  # 4 matches: posts, comments, likes, audit_logs
+        viewer_ui.fill(self.page, '#word-search', 'user_id')  # 4 matches: posts, comments, likes, audit_logs
         self.page.wait_for_timeout(250)
         seen=[]
         for _ in range(4):
@@ -3210,7 +3208,7 @@ class TestWordSearchHighlight(unittest.TestCase):
         self.assertEqual(self.page.evaluate('selectionAnchor'), seen[0])
 
     def test_shift_enter_cycles_backward(self):
-        self.page.fill('#word-search', 'user_id')  # same 4 matches as above
+        viewer_ui.fill(self.page, '#word-search', 'user_id')  # same 4 matches as above
         self.page.wait_for_timeout(250)
         forward=[]
         for _ in range(3):
@@ -3236,7 +3234,7 @@ class TestWordSearchHighlight(unittest.TestCase):
         try:
             page.goto(html.as_uri())
             page.wait_for_function('typeof nodePos.users !== "undefined"')
-            page.fill('#word-search', 'customer')
+            viewer_ui.fill(page, '#word-search', 'customer')
             page.wait_for_timeout(250)
             info = page.evaluate('''() => {
                 const g = document.querySelector('.er-node[data-name="users"]');
@@ -3347,7 +3345,7 @@ class TestLogicalNames(unittest.TestCase):
         self.assertEqual(text, 'Customer account…')  # same 16-unit cap as the header
 
     def test_highlight_search_matches_on_comment(self):
-        self.page.fill('#word-search', 'Customer')
+        viewer_ui.fill(self.page, '#word-search', 'Customer')
         self.page.wait_for_timeout(250)
         hit = self.page.evaluate(
             '''[...document.querySelectorAll('.er-node.word-hit')].map(n => n.dataset.name)''')
@@ -3401,12 +3399,12 @@ class TestSearchModifiers(unittest.TestCase):
         try:
             page.goto(out.as_uri())
             page.wait_for_function('typeof nodePos.products !== "undefined"')
-            page.fill('#word-search', 'stock')
+            viewer_ui.fill(page, '#word-search', 'stock')
             page.wait_for_timeout(250)
             hit = page.evaluate(
                 '''[...document.querySelectorAll('.er-node.word-hit')].map(n => n.dataset.name)''')
             self.assertEqual(hit, ['products'])
-            page.fill('#word-search', '')
+            viewer_ui.fill(page, '#word-search', '')
             page.wait_for_timeout(100)
             page.fill('#search', 'stock')
             page.wait_for_timeout(150)
@@ -3422,29 +3420,29 @@ class TestSearchModifiers(unittest.TestCase):
                 f'''document.getElementById('{btn_id}').classList.contains('active')'''), btn_id)
 
     def test_highlight_case_sensitivity_toggle(self):
-        self.page.click('#ws-case')
-        self.page.fill('#word-search', 'Users')  # capital U; table name is lowercase 'users'
+        viewer_ui.click(self.page, '#ws-case')
+        viewer_ui.fill(self.page, '#word-search', 'Users')  # capital U; table name is lowercase 'users'
         self.page.wait_for_timeout(250)
         hit = self.page.evaluate(
             '''[...document.querySelectorAll('.er-node.word-hit')].map(n => n.dataset.name)''')
         self.assertEqual(hit, [], 'case-sensitive mode must not match differently-cased text')
-        self.page.fill('#word-search', 'users')
+        viewer_ui.fill(self.page, '#word-search', 'users')
         self.page.wait_for_timeout(250)
         hit2 = self.page.evaluate(
             '''[...document.querySelectorAll('.er-node.word-hit')].map(n => n.dataset.name)''')
         self.assertIn('users', hit2)
 
     def test_highlight_regex_toggle(self):
-        self.page.click('#ws-regex')
-        self.page.fill('#word-search', '^users$')
+        viewer_ui.click(self.page, '#ws-regex')
+        viewer_ui.fill(self.page, '#word-search', '^users$')
         self.page.wait_for_timeout(250)
         hit = self.page.evaluate(
             '''[...document.querySelectorAll('.er-node.word-hit')].map(n => n.dataset.name)''')
         self.assertEqual(hit, ['users'])
 
     def test_invalid_regex_matches_nothing_and_shows_error_state(self):
-        self.page.click('#ws-regex')
-        self.page.fill('#word-search', '(unclosed')
+        viewer_ui.click(self.page, '#ws-regex')
+        viewer_ui.fill(self.page, '#word-search', '(unclosed')
         self.page.wait_for_timeout(250)
         self.assertTrue(self.page.evaluate(
             "document.getElementById('word-search-box').classList.contains('bad-re')"))
@@ -3472,13 +3470,13 @@ class TestSearchModifiers(unittest.TestCase):
         self.assertEqual(visible, [])
 
     def test_toggles_are_independent_per_search_box(self):
-        self.page.click('#ws-case')
+        viewer_ui.click(self.page, '#ws-case')
         self.assertTrue(self.page.evaluate("document.getElementById('ws-case').classList.contains('active')"))
         self.assertFalse(self.page.evaluate("document.getElementById('fs-case').classList.contains('active')"))
 
     def test_toggles_persist_across_reload(self):
         self.page.click('#fs-regex')
-        self.page.click('#ws-case')
+        viewer_ui.click(self.page, '#ws-case')
         self.page.wait_for_timeout(50)
         self.page.reload()
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
@@ -3532,17 +3530,17 @@ class TestNameDisplayMode(unittest.TestCase):
         self.assertEqual(self._header_text(), 'users（Customer account…）')
 
     def test_physical_only_mode_hides_the_logical_name(self):
-        self.page.click('[data-nm="1"]')
+        viewer_ui.click(self.page, '[data-nm="1"]')
         self.page.wait_for_timeout(100)
         self.assertEqual(self._header_text(), 'users')
 
     def test_logical_only_mode_hides_the_physical_name(self):
-        self.page.click('[data-nm="2"]')
+        viewer_ui.click(self.page, '[data-nm="2"]')
         self.page.wait_for_timeout(100)
         self.assertEqual(self._header_text(), 'Customer account…')
 
     def test_logical_only_mode_falls_back_to_physical_when_no_comment(self):
-        self.page.click('[data-nm="2"]')
+        viewer_ui.click(self.page, '[data-nm="2"]')
         self.page.wait_for_timeout(100)
         self.assertEqual(self._header_text('comments'), 'comments')
 
@@ -3550,7 +3548,7 @@ class TestNameDisplayMode(unittest.TestCase):
         # the .tlogical span in the list is a separate, always-both
         # feature (finding *why* a row matched); the toolbar mode only
         # controls the diagram node headers
-        self.page.click('[data-nm="1"]')
+        viewer_ui.click(self.page, '[data-nm="1"]')
         self.page.wait_for_timeout(100)
         text = self.page.evaluate('''() => {
             const item = [...document.querySelectorAll('.table-item')]
@@ -3560,7 +3558,7 @@ class TestNameDisplayMode(unittest.TestCase):
         self.assertEqual(text, 'Customer account…')
 
     def test_export_mode_is_independent_of_the_live_mode(self):
-        self.page.click('[data-nm="1"]')  # live: physical only
+        viewer_ui.click(self.page, '[data-nm="1"]')  # live: physical only
         self.page.wait_for_timeout(100)
         svg = self.page.evaluate('''() => {
             const built = buildExportSvg();
@@ -3591,7 +3589,7 @@ class TestNameDisplayMode(unittest.TestCase):
             "document.getElementById('export-menu').classList.contains('open')"))
 
     def test_modes_persist_across_reload(self):
-        self.page.click('[data-nm="1"]')
+        viewer_ui.click(self.page, '[data-nm="1"]')
         self.page.click('#btn-export-toggle')
         self.page.wait_for_timeout(50)
         self.page.click('[data-xnm="2"]')
@@ -3632,17 +3630,17 @@ class TestDirectionControlVisibleWithoutAutoExpand(unittest.TestCase):
     def tearDown(self):
         self.page.close()
 
-    def test_direction_control_is_visible_by_default(self):
+    def test_direction_control_is_offered_by_default(self):
         self.assertFalse(self.page.evaluate("document.getElementById('auto-expand').checked"))
-        self.assertEqual(self.page.evaluate(
-            "getComputedStyle(document.getElementById('dir-ctrl')).display"), 'flex')
+        self.page.click('#btn-settings')
+        self.assertTrue(self.page.is_visible('#dir-ctrl'))
 
     def test_depth_control_stays_hidden_without_auto_expand_or_focus(self):
         self.assertEqual(self.page.evaluate(
             "getComputedStyle(document.getElementById('depth-ctrl')).display"), 'none')
 
     def test_direction_button_changes_expand_dir_with_auto_expand_off(self):
-        self.page.click('[data-dir="out"]')
+        viewer_ui.click(self.page, '[data-dir="out"]')
         self.page.wait_for_timeout(50)
         self.assertEqual(self.page.evaluate('expandDir'), 'out')
         self.assertTrue(self.page.evaluate(
@@ -3652,7 +3650,7 @@ class TestDirectionControlVisibleWithoutAutoExpand(unittest.TestCase):
         # 'out' = only what this table depends on (belongs_to). 'users' is
         # the FK target of posts/comments/likes/audit_logs (they depend on
         # it), so in 'out' mode users' ⊕ must add nothing.
-        self.page.click('[data-dir="out"]')
+        viewer_ui.click(self.page, '[data-dir="out"]')
         self.page.wait_for_timeout(50)
         self.page.evaluate('''() => {
             const plus = [...document.querySelectorAll('.er-node[data-name="users"] .n-mode')]
@@ -3935,7 +3933,7 @@ class TestAutoTidyLayoutQuality(unittest.TestCase):
         # this must click ↺ rather than just reading the as-loaded positions.
         page = self._open(_build_html_wide_fanout())
         try:
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             boxes = self._boxes(page)
             self._assert_no_overlap(boxes)
@@ -3984,7 +3982,7 @@ class TestAutoTidyLayoutQuality(unittest.TestCase):
                 'test setup: the narrow non-adaptive policy should wrap these 4 wide '
                 f'children into 2 sub-rows, got {non_adaptive_rows}')
 
-            page.click('#btn-reset')  # ↺: explicitly requests the adaptive candidate search
+            viewer_ui.click(page, '#btn-reset')  # ↺: explicitly requests the adaptive candidate search
             page.wait_for_timeout(100)
             adaptive_fit, adaptive_rows = fit_scale_and_rows()
             self.assertEqual(adaptive_rows, 1,
@@ -4031,10 +4029,10 @@ class TestAutoTidyLayoutQuality(unittest.TestCase):
     def test_tall_and_wide_nodes_still_produce_a_clean_layout(self):
         page = self._open(_build_html_demo_grouped())
         try:
-            page.click('#colmode-group [data-cm="0"]')   # All columns
-            page.click('#namemode-group [data-nm="2"]')  # Logical names
-            page.select_option('#max-rows', '30')
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#colmode-group [data-cm="0"]')   # All columns
+            viewer_ui.click(page, '#namemode-group [data-nm="2"]')  # Logical names
+            viewer_ui.select(page, '#max-rows', '30')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             boxes = self._boxes(page)
             self._assert_no_overlap(boxes, 'in All-columns/Logical-name/30-row mode')
@@ -4059,14 +4057,14 @@ class TestAutoTidyLayoutQuality(unittest.TestCase):
         # path was already trivially deterministic before this feature.
         page = self._open(_build_html_wide_fanout())
         try:
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             before = page.evaluate('({...nodePos})')
             page.evaluate('localStorage.clear()')
             page.reload()
             page.wait_for_function('typeof nodePos !== "undefined" && Object.keys(nodePos).length > 0')
             page.wait_for_timeout(50)
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             after = page.evaluate('({...nodePos})')
             self.assertEqual(set(before), set(after))
@@ -4082,7 +4080,7 @@ class TestAutoTidyLayoutQuality(unittest.TestCase):
         page = self._open(_build_html_with_groups())
         try:
             self.assertTrue(page.evaluate('showGroups'), 'groups should be visible by default')
-            page.click('#btn-groups')  # hide groups
+            viewer_ui.click(page, '#btn-groups')  # hide groups
             self.assertFalse(page.evaluate('showGroups'))
             setup = page.evaluate('''() => {
                 const bbox = groupFrameBBox(GROUPS[0].tables, new Set(getDisplayTables()));
@@ -4387,7 +4385,7 @@ class TestAutoTidyLayoutQuality(unittest.TestCase):
             }''')
             page.dblclick('[data-name="users"]')  # enter focus mode
             page.wait_for_timeout(100)
-            page.click('#btn-reset')  # ↺ while focused
+            viewer_ui.click(page, '#btn-reset')  # ↺ while focused
             page.wait_for_timeout(100)
             calls = page.evaluate('window.__calls')
             self.assertEqual(calls, [False, True],
@@ -4441,7 +4439,7 @@ class TestAutoTidyBoundedBehavior(unittest.TestCase):
         self.assertFalse(self.page.evaluate('autoLayout'))
         self._wrap_gridlayout_counter()
         self.page.evaluate('vx=-99999; vy=-99999; vs=3; setTransform();')
-        self.page.click('#btn-reset')
+        viewer_ui.click(self.page, '#btn-reset')
         self.page.wait_for_timeout(100)
         self.assertEqual(self.page.evaluate('window.__gridLayoutCalls'), 1,
             '↺ should perform exactly one full layout')
@@ -4450,11 +4448,11 @@ class TestAutoTidyBoundedBehavior(unittest.TestCase):
             '↺ must always fit the viewport, even with Auto-tidy off')
 
     def test_reset_does_exactly_one_layout_and_fits_with_autotidy_on(self):
-        self.page.click('#btn-autolayout')
+        viewer_ui.click(self.page, '#btn-autolayout')
         self.assertTrue(self.page.evaluate('autoLayout'))
         self._wrap_gridlayout_counter()
         self.page.evaluate('vx=-99999; vy=-99999; vs=3; setTransform();')
-        self.page.click('#btn-reset')
+        viewer_ui.click(self.page, '#btn-reset')
         self.page.wait_for_timeout(100)
         self.assertEqual(self.page.evaluate('window.__gridLayoutCalls'), 1,
             '↺ should perform exactly one full layout, not once here and again via Auto-tidy')
@@ -4463,7 +4461,7 @@ class TestAutoTidyBoundedBehavior(unittest.TestCase):
             '↺ must always fit the viewport with Auto-tidy on too')
 
     def test_autotidy_on_skips_relayout_when_nothing_changed(self):
-        self.page.click('#btn-autolayout')
+        viewer_ui.click(self.page, '#btn-autolayout')
         self.assertTrue(self.page.evaluate('autoLayout'))
         self.page.wait_for_timeout(50)
         self._wrap_gridlayout_counter()
@@ -4473,7 +4471,7 @@ class TestAutoTidyBoundedBehavior(unittest.TestCase):
             'Auto-tidy must not re-layout when neither the display set nor node sizes changed')
 
     def test_autotidy_on_still_reacts_to_a_real_display_change(self):
-        self.page.click('#btn-autolayout')
+        viewer_ui.click(self.page, '#btn-autolayout')
         self.assertTrue(self.page.evaluate('autoLayout'))
         self.page.wait_for_timeout(50)
         self._wrap_gridlayout_counter()
@@ -4486,7 +4484,7 @@ class TestAutoTidyBoundedBehavior(unittest.TestCase):
         # Sol review: the per-node ▤ column-mode cycle used to call
         # renderDiagram() directly, bypassing refreshView() entirely, so
         # Auto-tidy never noticed that one table's size had changed.
-        self.page.click('#btn-autolayout')
+        viewer_ui.click(self.page, '#btn-autolayout')
         self.assertTrue(self.page.evaluate('autoLayout'))
         self.page.wait_for_timeout(50)
         self._wrap_gridlayout_counter()
@@ -4584,10 +4582,10 @@ class TestLayoutOrientation(unittest.TestCase):
             self.assertFalse(self.page.evaluate(
                 f"document.querySelector('.lo-btn[data-lo=\"{lo}\"]').disabled"),
                 f'{lo} must be enabled in overview')
-        self.page.click('.lo-btn[data-lo="auto"]')
+        viewer_ui.click(self.page, '.lo-btn[data-lo="auto"]')
         self.page.wait_for_timeout(80)
         self.assertEqual(self.page.evaluate('layoutOrientation'), 'auto')
-        self.page.click('.lo-btn[data-lo="horizontal"]')
+        viewer_ui.click(self.page, '.lo-btn[data-lo="horizontal"]')
         self.page.wait_for_timeout(80)
         self.assertEqual(self.page.evaluate('layoutOrientation'), 'horizontal')
 
@@ -4608,7 +4606,7 @@ class TestLayoutOrientation(unittest.TestCase):
         before_pos = self.page.evaluate('JSON.parse(JSON.stringify(nodePos))')
         # Save via the real Views UI (prompt → localStorage views map)
         self.page.once('dialog', lambda d: d.accept('lo-view-a'))
-        self.page.click('#view-save')
+        viewer_ui.click(self.page, '#view-save')
         self.page.wait_for_timeout(50)
         stored = self.page.evaluate(
             "JSON.parse(localStorage.getItem(LS('views')) || '{}')['lo-view-a']")
@@ -4622,7 +4620,7 @@ class TestLayoutOrientation(unittest.TestCase):
             nodePos.users = {x: nodePos.users.x + 120, y: nodePos.users.y + 90};
             renderDiagram();
         }''')
-        self.page.select_option('#view-sel', label='lo-view-a')
+        viewer_ui.select(self.page, '#view-sel', label='lo-view-a')
         self.page.wait_for_timeout(100)
         self.assertEqual(self.page.evaluate('layoutOrientation'), 'auto')
         after_pos = self.page.evaluate('JSON.parse(JSON.stringify(nodePos))')
@@ -4692,7 +4690,7 @@ class TestLayoutOrientation(unittest.TestCase):
         self._set_orientation_state('horizontal')
         self.assertEqual(self.page.evaluate('expandDir'), 'both',
                          'changing Layout must not mutate relation Direction')
-        self.page.click('.dir-btn[data-dir="out"]')
+        viewer_ui.click(self.page, '.dir-btn[data-dir="out"]')
         self.page.wait_for_timeout(50)
         self.assertEqual(self.page.evaluate('expandDir'), 'out')
         self.assertEqual(self.page.evaluate('layoutOrientation'), 'horizontal',
@@ -4723,7 +4721,7 @@ class TestLayoutOrientation(unittest.TestCase):
             renderDiagram();
         }''')
         pos_before = self.page.evaluate('({...nodePos.users})')
-        self.page.click('.lo-btn[data-lo="horizontal"]')
+        viewer_ui.click(self.page, '.lo-btn[data-lo="horizontal"]')
         self.page.wait_for_timeout(100)
         self.assertEqual(self.page.evaluate('layoutOrientation'), 'horizontal')
         pos_after = self.page.evaluate('({...nodePos.users})')
@@ -4758,7 +4756,7 @@ class TestLayoutOrientation(unittest.TestCase):
                 return ofit.apply(this, args);
             };
         }''')
-        self.page.click('.lo-btn[data-lo="horizontal"]')
+        viewer_ui.click(self.page, '.lo-btn[data-lo="horizontal"]')
         self.page.wait_for_timeout(100)
         # fitView is scheduled via rAF — wait one frame
         self.page.evaluate('() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
@@ -4983,7 +4981,7 @@ class TestHorizontalLayout(unittest.TestCase):
         page.evaluate('localStorage.clear()')
         page.reload()
         page.wait_for_function('typeof nodePos !== "undefined" && Object.keys(nodePos).length > 0')
-        page.click('.lo-btn[data-lo="horizontal"]')
+        viewer_ui.click(page, '.lo-btn[data-lo="horizontal"]')
         page.wait_for_timeout(120)
         page.evaluate('() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
         return page
@@ -5047,7 +5045,7 @@ class TestHorizontalLayout(unittest.TestCase):
                 self._assert_no_overlap(page)
                 # determinism: second ↺ matches
                 a = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
-                page.click('#btn-reset')
+                viewer_ui.click(page, '#btn-reset')
                 page.wait_for_timeout(80)
                 b = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
                 for name in a:
@@ -5096,7 +5094,7 @@ class TestHorizontalLayout(unittest.TestCase):
                           f'shared_child must sit on an owner branch side: {info}')
             self._assert_no_overlap(page)
             a = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(80)
             b = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
             for name in a:
@@ -5209,10 +5207,10 @@ class TestHorizontalLayout(unittest.TestCase):
         page = self._open_horizontal(self.star_path)
         try:
             a = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             b = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             c = page.evaluate('JSON.parse(JSON.stringify(nodePos))')
             for name in a:
@@ -5253,7 +5251,7 @@ class TestHorizontalLayout(unittest.TestCase):
             page.reload()
             page.wait_for_function('typeof nodePos.hub !== "undefined"')
             self.assertEqual(page.evaluate('layoutOrientation'), 'vertical')
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(80)
             ys = page.evaluate('''() => {
                 const hubY = nodePos.hub.y;
@@ -5421,11 +5419,11 @@ class TestAutoLayoutOrientation(unittest.TestCase):
     def test_auto_layout_is_deterministic_across_resets(self):
         page = self._open_auto(self.fan_path, {'width': 1200, 'height': 700})
         try:
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             a = page.evaluate(
                 '({engine: lastLayoutEngine, pos: JSON.parse(JSON.stringify(nodePos))})')
-            page.click('#btn-reset')
+            viewer_ui.click(page, '#btn-reset')
             page.wait_for_timeout(100)
             b = page.evaluate(
                 '({engine: lastLayoutEngine, pos: JSON.parse(JSON.stringify(nodePos))})')
@@ -6844,7 +6842,7 @@ class TestModalEscapeAndBackgroundClick(unittest.TestCase):
 
         # 2. Word search input focused -> Escape clears search / unfocuses
         self.page.focus('#word-search')
-        self.page.fill('#word-search', 'users')
+        viewer_ui.fill(self.page, '#word-search', 'users')
         self.page.keyboard.press('Escape')
         self.assertEqual(self.page.input_value('#word-search'), '')
 

@@ -1,0 +1,61 @@
+{
+  "name": "English",
+  "try": {
+    "docTitle": "SQL to ER diagram in your browser — erdscope",
+    "title": "Paste CREATE TABLE statements, explore the diagram",
+    "demo": "Live demo",
+    "invite": "Try it with your SQL",
+    "language": "Language",
+    "diagram": "Diagram",
+    "open": "Open .sql file",
+    "clear": "Clear",
+    "paste": "SQL with CREATE TABLE statements",
+    "infer": "Guess relations from *_id columns",
+    "private": "Your SQL stays in this browser. The page is blocked from sending anything over the network.",
+    "save": "Download as HTML",
+    "next": "Straight from your database or code:",
+    "empty": "Paste your CREATE TABLE statements, or drop a .sql file here. Dumps from MySQL, PostgreSQL, SQLite and SQL Server work as they are.",
+    "none": "No CREATE TABLE statement found. Paste the table definitions, for example the output of pg_dump -s or mysqldump --no-data.",
+    "tables": {
+      "one": "{0} table",
+      "other": "{0} tables"
+    },
+    "relations": {
+      "one": "{0} relation",
+      "other": "{0} relations"
+    },
+    "list": "{0}, {1}",
+    "noRelations": {
+      "one": "No foreign keys here, but column names suggest {0} relation.",
+      "other": "No foreign keys here, but column names suggest {0} relations."
+    },
+    "guess": "Show them",
+    "skipped": {
+      "one": "{0} part could not be used:",
+      "other": "{0} parts could not be used:"
+    },
+    "line": "Line {0}",
+    "more": "and {0} more",
+    "sql.item": "{0}: could not read \"{1}\" — skipped",
+    "sql.unclosed": "{0}: a closing parenthesis is missing",
+    "sql.duplicate": "table {0} is defined more than once — the first definition is used",
+    "sql.no_columns": "{0}: created from a query or a type, so its columns are unknown — skipped",
+    "sql.no_source": "{0}: {1}, which its columns come from, is not in this file",
+    "sql.no_table": "{0} is changed here but not created in this file — skipped",
+    "sql.no_column": "{0}: there is no column {1} — skipped",
+    "sql.no_target": "{0}.{1} references {2}, which is not in this file — relation skipped",
+    "sample": [
+      "Customer accounts",
+      "Login e-mail",
+      "Shipping addresses",
+      "Sellable products",
+      "Stock keeping unit",
+      "Customer orders",
+      "cart, placed, paid or shipped",
+      "Order line items",
+      "Price when ordered",
+      "One shipment per order",
+      "Paste your own SQL over this example."
+    ]
+  }
+}
