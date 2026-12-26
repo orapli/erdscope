@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **One look for the website.** The front page, the page to try it, the recipes and the
+  manual share a header, colors and a light and a dark theme. The front page shows the
+  live demo in place, at a readable size on a phone too.
+
 ## [0.16.0] - 2026-12-26
 
 ### Added

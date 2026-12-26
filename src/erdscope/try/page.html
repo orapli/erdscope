@@ -16,12 +16,12 @@
 <meta property="og:image" content="https://orapli.github.io/erdscope/img/social.png">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-:root{--bg:#fff;--wash:#f3f6fa;--ink:#1c2733;--muted:#5b6b7c;--line:#dfe6ee;--accent:#2563eb;--accent-ink:#fff;
+:root{--bg:#fff;--wash:#f1f5fb;--ink:#14213a;--muted:#51617a;--line:#d9e2ee;--accent:#1d4ed8;--field:#1d4ed8;--accent-ink:#fff;
   --amber:#92400e;--amber-soft:#fdf3e2;--amber-line:#ecd7ae;
   --mono:'SF Mono','Fira Code',ui-monospace,Menlo,Consolas,monospace;
   --sans:-apple-system,BlinkMacSystemFont,'Hiragino Kaku Gothic ProN','Yu Gothic',Meiryo,'Segoe UI',system-ui,sans-serif}
 @media (prefers-color-scheme:dark){
-  :root{--bg:#0e1520;--wash:#16202f;--ink:#e3eaf2;--muted:#98a7b8;--line:#233246;--accent:#6ba1f7;--accent-ink:#0b111a;
+  :root{--bg:#0c1424;--wash:#121d32;--ink:#e6edf8;--muted:#a3b3ca;--line:#25344f;--accent:#82adff;--field:#152f78;--accent-ink:#0b111a;
     --amber:#e5b567;--amber-soft:#2e2410;--amber-line:#4d3d1b;color-scheme:dark}
 }
 *{box-sizing:border-box;margin:0}
@@ -36,9 +36,11 @@ button:disabled{opacity:.45;cursor:default}
 button.link{border:0;padding:0;background:none;color:var(--accent);text-decoration:underline;font-size:inherit;line-height:inherit;white-space:normal}
 select{font:13px/1 var(--sans);padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-header{display:flex;align-items:center;gap:6px 18px;padding:12px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.brand{font:700 18px/1 var(--mono);letter-spacing:-.5px;color:var(--ink);text-decoration:none}
+header{display:flex;align-items:center;gap:6px 18px;padding:12px 18px;background:var(--field);color:#fff;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:8px;font:700 19px/1 var(--mono);letter-spacing:-.5px;text-decoration:none}
 h1{font-size:15px;font-weight:600}
+header a{color:inherit;text-decoration:none}
+header nav a:hover{text-decoration:underline;text-underline-offset:6px}
 header nav{margin-left:auto;display:flex;gap:16px;align-items:center;font-size:13px}
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(290px,25%) 1fr}
 #input{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
@@ -69,7 +71,8 @@ body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
 #tabs{display:none}
 @media (max-width:760px){
   header{padding:10px 14px}
-  h1{order:3;width:100%;font-size:13px;font-weight:500;color:var(--muted)}
+  h1{order:3;width:100%;font-size:13px;font-weight:500}
+  #manual{display:none}
   main{display:flex;flex-direction:column}
   #tabs{display:flex;border-bottom:1px solid var(--line)}
   #tabs button{flex:1;border:0;border-radius:0;padding:13px;border-bottom:2px solid transparent;color:var(--muted)}
@@ -83,9 +86,10 @@ body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
 </head>
 <body data-tab="diagram">
 <header>
-  <a class="brand" href="index.html">erdscope</a>
+  <a class="brand" id="home" href="index.html"><svg width="26" height="26" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><path d="M120 120l28 28" stroke="#60A5FA" stroke-width="16" stroke-linecap="round"/><circle cx="72" cy="72" r="58" fill="#F8FAFC" stroke="#14B8A6" stroke-width="12"/><path d="M48 54h48M72 54v42" stroke="#94A3B8" stroke-width="6"/><rect x="28" y="36" width="36" height="36" rx="8" fill="#0F172A"/><rect x="80" y="36" width="36" height="36" rx="8" fill="#14B8A6"/><rect x="54" y="80" width="36" height="36" rx="8" fill="#2563EB"/></svg>erdscope</a>
   <h1 data-t="title"></h1>
-  <nav><a href="demo.html" data-t="demo"></a><a href="https://github.com/orapli/erdscope">GitHub</a>
+  <nav><a href="demo.html" data-t="demo"></a><a id="manual" href="manual.html" data-t="manual"></a>
+    <a href="https://github.com/orapli/erdscope">GitHub</a>
     <select id="lang" data-label="language"></select></nav>
 </header>
 <div id="tabs" role="tablist">
@@ -293,6 +297,8 @@ function setLang(l) {
   document.title = say('docTitle');
   for (const el of document.querySelectorAll('[data-t]')) el.textContent = say(el.dataset.t);
   for (const el of document.querySelectorAll('[data-label]')) el.setAttribute('aria-label', say(el.dataset.label));
+  $('home').href = say('home');
+  $('manual').href = say('manualPage');
   sql.placeholder = say('empty');
   $('lang').value = l;
   if (untouched) sql.value = sample(l);

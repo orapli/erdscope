@@ -218,7 +218,8 @@ HEAD = f"""<title>{PAGE_TITLE}</title>
 #demo-cta{{padding:4px 10px;border-radius:5px;background:#3b82f6;color:#fff;font-size:12px;
   font-weight:600;text-decoration:none;white-space:nowrap}}
 #demo-cta:hover{{background:#2563eb}}
-@media (max-width:760px){{#demo-cta{{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;padding:9px 16px;
+@media (max-width:760px){{#demo-home{{display:none}}
+#demo-cta{{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;padding:9px 16px;
   border-radius:20px;font-size:14px;z-index:5;box-shadow:0 2px 10px rgba(15,23,42,.3)}}}}
 </style>"""
 INVITE = {f.stem: json.loads(f.read_text(encoding='utf-8'))['try']['invite']
@@ -230,6 +231,18 @@ INVITE_JS = f"""<script>
   document.getElementById('demo-cta').textContent = text[document.documentElement.lang];
 }};
 show();
+// Inside the front page: the page around it has both links, and the first look is at one
+// table with its relations. A phone gets close enough to read it.
+if (self !== top) {{
+  for (const id of ['demo-home', 'demo-cta']) document.getElementById(id).style.display = 'none';
+  addEventListener('load', () => setTimeout(() => {{
+    selectOnly('orders');
+    if (innerWidth > 760) return;
+    const box = svg.getBoundingClientRect(), at = nodePos.orders;
+    vs = 0.8; vx = box.width / 2 - at.x * vs; vy = box.height / 2 - at.y * vs;
+    setTransform();
+  }}, 100));
+}}
 new MutationObserver(show).observe(document.documentElement, {{attributeFilter: ['lang']}}); }}
 </script>
 </body>
@@ -267,10 +280,10 @@ try:
         print('demo written to docs/screenshot.ja.png', file=sys.stderr)
 
         card = browser.new_page(viewport={'width': 1200, 'height': 630})
-        card.set_content(f"""<body style="margin:0;height:630px;overflow:hidden;background:#0f172a;
+        card.set_content(f"""<body style="margin:0;height:630px;overflow:hidden;background:#1d4ed8;
             color:#f8fafc;font-family:system-ui,sans-serif;box-sizing:border-box;padding:48px 60px">
             <div style="font-size:60px;font-weight:700;letter-spacing:-1px">erdscope</div>
-            <div style="font-size:31px;margin:8px 0 36px;color:#cbd5e1">{TAGLINE}</div>
+            <div style="font-size:31px;margin:8px 0 36px;color:#dbe6ff">{TAGLINE}</div>
             <img src="data:image/png;base64,{base64.b64encode(shot).decode()}"
               style="width:1080px;border-radius:10px;display:block"></body>""")
         card.wait_for_function('document.images[0].complete')

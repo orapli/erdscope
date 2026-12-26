@@ -47,11 +47,14 @@ class TestFrontPage(unittest.TestCase):
         self.addCleanup(browser.close)
         self.page = browser.new_page(viewport={'width': 1280, 'height': 800}, locale='en-US')
 
-    def test_the_picture_becomes_the_demo(self):
+    def test_the_demo_in_the_page(self):
         self.page.goto((DOCS / 'index.ja.html').as_uri())
+        orders = self.page.frame_locator('#live iframe').locator('.er-node[data-name="orders"]')
+        orders.wait_for(state='attached')
+        # until asked, the demo leaves scrolling and touches to the page
         self.page.click('#run')
-        frame = self.page.frame_locator('#demo iframe')
-        frame.locator('.er-node[data-name="orders"]').wait_for(state='attached')
+        self.assertEqual(self.page.locator('#run').count(), 0)
+        orders.click()
         self.assertTrue(self.page.url.endswith('index.ja.html'))
 
     def test_old_links_to_a_view_of_the_demo(self):
@@ -59,6 +62,21 @@ class TestFrontPage(unittest.TestCase):
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.goto((DOCS / 'index.html').as_uri() + '#v=%7B%7D')
         self.page.wait_for_url('**/demo.html#v=*')
+
+    def test_pages_fit_a_phone(self):
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        for page in PAGES:
+            self.page.goto(page.as_uri())
+            self.assertEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390, page.name)
+
+    def test_theme_and_copy_buttons_on_every_page(self):
+        for page in PAGES:
+            self.page.goto(page.as_uri())
+            before = self.page.evaluate('getComputedStyle(document.body).backgroundColor')
+            self.page.click('#theme')
+            self.assertNotEqual(self.page.evaluate('getComputedStyle(document.body).backgroundColor'), before, page.name)
+            self.page.evaluate("localStorage.clear()")
+            self.assertGreater(self.page.locator('.command .copy').count(), 0, page.name)
 
 
 if __name__ == '__main__':
