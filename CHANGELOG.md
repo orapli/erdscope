@@ -25,6 +25,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page to try it in the browser.** [try.html](https://orapli.github.io/erdscope/try.html)
   turns pasted SQL into the diagram without installing anything, in English and
   Japanese. The SQL stays in the browser: the page's own policy blocks requests.
+- **Drizzle ORM and TypeORM projects as input.** `--models` accepts a project with
+  Drizzle tables or TypeORM entities and draws columns, keys, indexes and relations.
+  Its TypeScript is read, not run, so neither Node.js nor `node_modules` is needed.
+  With Drizzle, `--lint` also checks indexes and types.
+- **Laravel: columns without a database.** `--models` on a Laravel project now reads
+  `database/migrations` too, in order and without running PHP: columns, keys, indexes
+  and foreign keys, including a squashed `database/schema/*.sql`. A connected database
+  still takes precedence. Also available as the config source type `laravel.migrations`.
+- **Laravel: `hasManyThrough`, `hasOneThrough` and `morphedByMany`** are drawn.
+- **`--lint`: four more rules.** Indexes that another one already covers, `*_id` columns
+  with no declared relation, amounts stored as floating point, and column names that
+  break the schema's style. All are `info`, so `--lint-fail` behaves as before.
+- **PostgreSQL: several schemas in one diagram.** `?schema=public,billing`, or
+  `?schema=*` for all of them. Tables of the first schema keep their plain name,
+  the others are shown as `schema.table`.
+- **Shorter database arguments.** `erdscope app.db` works for an existing SQLite
+  file, and `mariadb://` is accepted.
 - **The viewer speaks the reader's language.** English and Japanese so far; it follows
   the browser and can be switched in View settings. `--lang ja` (config key `lang`)
   fixes the language a page opens in. A new language is one JSON file, see
@@ -54,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **PostgreSQL: a foreign key into another schema was drawn to the wrong table.**
+  `public.profiles → auth.users`, the layout Supabase recommends, pointed at
+  `public.users`, or disappeared if there was no such table. The referenced table
+  is now included as `auth.users`. MySQL had the same problem with keys into another
+  database; those are now skipped with a warning.
 - **SQLite: every index is read.** Only one index per table reached the diagram, so
   `--lint` could report an indexed foreign key as unindexed, and a 1:1 relation could
   be shown as many-to-one.
