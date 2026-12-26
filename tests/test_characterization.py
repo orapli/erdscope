@@ -751,6 +751,7 @@ class TestDemoHTMLDeterminism(unittest.TestCase):
             shutil.copy(ROOT / 'erd.py', tmp / 'erd.py')
             (tmp / 'docs').mkdir()
             shutil.copy(ROOT / 'docs' / 'gen_demo.py', tmp / 'docs' / 'gen_demo.py')
+            shutil.copytree(ROOT / 'src' / 'erdscope' / 'locales', tmp / 'src' / 'erdscope' / 'locales')
             r = subprocess.run([sys.executable, 'docs/gen_demo.py'], cwd=tmp,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)

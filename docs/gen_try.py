@@ -3,12 +3,14 @@
 
 One self-contained file: the page (src/erdscope/try/page.html), the JavaScript
 SQL reader (src/erdscope/try/sql_ddl.js), and the viewer from erd.py. The word
-lists and messages come from the Python reader, so they exist only once.
+lists come from the Python reader, so they exist only once; the page's texts
+come from src/erdscope/locales/*.json.
 
     python3 docs/gen_try.py
     python3 docs/gen_try.py --check   # fail if docs/try.html is out of date
 """
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -28,13 +30,21 @@ def sql_rules(erd):
     """What sql_ddl.js shares with sql_ddl.py."""
     return {'types': erd.SQL_TYPES, 'aliases': erd._SQL_TYPE_ALIASES, 'serial': erd._SQL_SERIAL,
             'stop': erd._SQL_STOP, 'keep': erd._SQL_KEEP, 'alterVerbs': erd._SQL_ALTER_VERBS,
-            'irregular': erd.IRREGULAR, 'messages': erd._SQL_MESSAGES}
+            'irregular': erd.IRREGULAR}
+
+
+def page_texts():
+    """{code: {name, + the texts of this page}}, English first."""
+    paths = sorted((SRC.parent / 'locales').glob('*.json'), key=lambda p: (p.stem != 'en', p.stem))
+    data = {p.stem: json.loads(p.read_text(encoding='utf-8')) for p in paths}
+    return {code: {'name': d['name'], **d['try']} for code, d in data.items()}
 
 
 def build():
     erd = load_erd()
     page = (SRC / 'page.html').read_text(encoding='utf-8')
-    for slot, value in (('__SQL_RULES__', erd._script_json(sql_rules(erd))),
+    for slot, value in (('__TEXT__', erd._script_json(page_texts())),
+                        ('__SQL_RULES__', erd._script_json(sql_rules(erd))),
                         ('__SQL_DDL_JS__', (SRC / 'sql_ddl.js').read_text(encoding='utf-8').rstrip()),
                         ('__VIEWER__', erd._script_json(erd.HTML_TEMPLATE))):
         if page.count(slot) != 1:

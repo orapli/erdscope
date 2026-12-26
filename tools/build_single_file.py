@@ -9,8 +9,9 @@ zero-dependency file. For development it is split up:
     which are concatenated **in order** — they are an amalgamation of one flat
     module (SQLite-style), not an importable package, so no cross-module imports
     are needed and the result is byte-for-byte the assembled Python;
-  * the ~3,600-line embedded viewer (HTML/CSS/JS) lives in ``viewer.html`` and is
-    inlined into a one-line sentinel that sits in ``exporters.py``.
+  * the embedded viewer (HTML/CSS/JS) lives in ``viewer.html``, its translations
+    in ``locales/*.json``; both are inlined into a one-line sentinel that sits in
+    ``exporters.py``.
 
 Because both steps are pure textual assembly, the generated ``erd.py`` is fully
 determined by the source; ``--check`` fails if the committed ``erd.py`` has
@@ -21,6 +22,7 @@ Usage:
     python3 tools/build_single_file.py --check    # verify erd.py is up to date (CI)
 """
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -104,6 +106,17 @@ def check_fragments(fragments):
                 seen[node.name] = f'{rel}:{node.lineno}'
 
 
+def viewer_locales():
+    """The translations the viewer carries: every locales/*.json except English,
+    whose text is in viewer.html itself. Adding a language is adding a file."""
+    data = {}
+    for path in sorted((SRC / 'locales').glob('*.json')):
+        if path.stem != 'en':
+            locale = json.loads(path.read_text(encoding='utf-8'))
+            data[path.stem] = {k: locale[k] for k in ('name', 'manual', 'strings') if k in locale}
+    return json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+
+
 def build():
     fragments = [path for m in MODULES for path in expand_module(m)]
     check_fragments(fragments)
@@ -112,6 +125,9 @@ def build():
     if python.count(SENTINEL) != 1:
         sys.exit(f'build error: expected exactly one viewer sentinel across '
                  f'{", ".join(MODULES)}, found {python.count(SENTINEL)}')
+    if viewer.count('__LOCALES__') != 1:
+        sys.exit('build error: expected exactly one __LOCALES__ in viewer.html')
+    viewer = viewer.replace('__LOCALES__', viewer_locales())
     if '"""' in viewer:
         sys.exit('build error: viewer.html contains a triple double-quote, '
                  'which would break the r""" ... """ inlining')

@@ -7,6 +7,7 @@ rows, so it exercises exactly the same code path as a live MySQL connection.
     python3 docs/gen_demo.py
 """
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -198,8 +199,9 @@ erd._finish(tables, args, 'demo_shop', notes=NOTES, notes_label='demo',
 # to visitors with a link to the project next to the title.
 SITE = 'https://orapli.github.io/erdscope/'
 PAGE_TITLE = 'erdscope live demo: an interactive ER diagram in one HTML file'
-PAGE_DESC = ('Explore a sample shop schema. erdscope turns MySQL, PostgreSQL, SQLite, Rails, Prisma, '
-             'Django, SQLAlchemy or Laravel into one self-contained HTML file like this one.')
+TAGLINE = 'Your SQL, database, or code as one interactive ER diagram file.'
+PAGE_DESC = (f'{TAGLINE} Explore a sample shop schema; works with MySQL, PostgreSQL, SQLite, '
+             '.sql files, Rails, Prisma, Django, SQLAlchemy and Laravel.')
 HEAD = f"""<title>{PAGE_TITLE}</title>
 <meta name="description" content="{PAGE_DESC}">
 <link rel="canonical" href="{SITE}">
@@ -218,10 +220,23 @@ HEAD = f"""<title>{PAGE_TITLE}</title>
 @media (max-width:760px){{#demo-cta{{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;padding:9px 16px;
   border-radius:20px;font-size:14px;z-index:5;box-shadow:0 2px 10px rgba(15,23,42,.3)}}}}
 </style>"""
-CTA = ('<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="try.html">Try it with your SQL</a>')
+INVITE = {f.stem: json.loads(f.read_text(encoding='utf-8'))['try']['invite']
+          for f in sorted((ROOT / 'src' / 'erdscope' / 'locales').glob('*.json'))}
+CTA = f'<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="try.html">{INVITE["en"]}</a>'
+# the link follows the language of the viewer around it
+INVITE_JS = f"""<script>
+{{ const text = {json.dumps(INVITE, ensure_ascii=False)}, show = () => {{
+  document.getElementById('demo-cta').textContent = text[document.documentElement.lang];
+}};
+show();
+new MutationObserver(show).observe(document.documentElement, {{attributeFilter: ['lang']}}); }}
+</script>
+</body>
+</html>"""
 out = ROOT / 'docs' / 'index.html'
 html = out.read_text(encoding='utf-8')
-for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop — ERD</h1>', CTA)):
+for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop — ERD</h1>', CTA),
+                 ('</script>\n</body>\n</html>', '</script>\n' + INVITE_JS)):
     if html.count(old) != 1:
         sys.exit(f'gen_demo.py: expected exactly one {old} in the generated page')
     html = html.replace(old, new)
@@ -250,7 +265,7 @@ try:
         card.set_content(f"""<body style="margin:0;height:630px;overflow:hidden;background:#0f172a;
             color:#f8fafc;font-family:system-ui,sans-serif;box-sizing:border-box;padding:48px 60px">
             <div style="font-size:60px;font-weight:700;letter-spacing:-1px">erdscope</div>
-            <div style="font-size:31px;margin:8px 0 36px;color:#cbd5e1">Your database or code as one interactive ER diagram</div>
+            <div style="font-size:31px;margin:8px 0 36px;color:#cbd5e1">{TAGLINE}</div>
             <img src="data:image/png;base64,{base64.b64encode(shot).decode()}"
               style="width:1080px;border-radius:10px;display:block"></body>""")
         card.wait_for_function('document.images[0].complete')

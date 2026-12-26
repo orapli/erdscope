@@ -34,6 +34,7 @@ button:hover{border-color:var(--accent)}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 button:disabled{opacity:.45;cursor:default}
 button.link{border:0;padding:0;background:none;color:var(--accent);text-decoration:underline;font-size:inherit;line-height:inherit;white-space:normal}
+select{font:13px/1 var(--sans);padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 header{display:flex;align-items:center;gap:6px 18px;padding:12px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .brand{font:700 18px/1 var(--mono);letter-spacing:-.5px;color:var(--ink);text-decoration:none}
@@ -81,7 +82,7 @@ body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
   <a class="brand" href="https://github.com/orapli/erdscope">erdscope</a>
   <h1 data-t="title"></h1>
   <nav><a href="index.html" data-t="demo"></a><a href="https://github.com/orapli/erdscope">GitHub</a>
-    <button class="link" id="lang"></button></nav>
+    <select id="lang" data-label="language"></select></nav>
 </header>
 <div id="tabs" role="tablist">
   <button role="tab" data-tab="sql">SQL</button><button role="tab" data-tab="diagram" data-t="diagram"></button>
@@ -104,6 +105,7 @@ body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
   </section>
 </main>
 <script type="application/json" id="rules">__SQL_RULES__</script>
+<script type="application/json" id="text">__TEXT__</script>
 <script type="application/json" id="viewer">__VIEWER__</script>
 <script>
 __SQL_DDL_JS__
@@ -113,54 +115,17 @@ const $ = id => document.getElementById(id);
 const VIEWER = JSON.parse($('viewer').textContent), RULES = JSON.parse($('rules').textContent);
 const readSql = createSqlReader(RULES);
 
-const TEXT = {
-  en: {
-    docTitle: 'SQL to ER diagram in your browser — erdscope',
-    title: 'Paste CREATE TABLE statements, explore the diagram', demo: 'Live demo', other: '日本語',
-    diagram: 'Diagram', open: 'Open .sql file', clear: 'Clear', paste: 'SQL with CREATE TABLE statements',
-    infer: 'Guess relations from *_id columns',
-    private: 'Your SQL stays in this browser. The page is blocked from sending anything over the network.',
-    save: 'Download as HTML', next: 'Straight from your database or code:',
-    empty: 'Paste your CREATE TABLE statements, or drop a .sql file here. Dumps from MySQL, PostgreSQL, SQLite and SQL Server work as they are.',
-    none: 'No CREATE TABLE statement found. Paste the table definitions, for example the output of pg_dump -s or mysqldump --no-data.',
-    summary: (t, r) => `${t} table${t === 1 ? '' : 's'}, ${r} relation${r === 1 ? '' : 's'}`,
-    noRelations: n => `No foreign keys here, but column names suggest ${n} relation${n === 1 ? '' : 's'}.`, guess: 'Show them',
-    skipped: n => `${n} part${n === 1 ? '' : 's'} could not be used:`, line: n => `Line ${n}`, more: n => `and ${n} more`,
-    messages: RULES.messages,
-  },
-  ja: {
-    docTitle: 'SQLを貼るだけでER図 — erdscope',
-    title: 'CREATE TABLE文を貼ると、操作できるER図になります', demo: 'ライブデモ', other: 'English',
-    diagram: 'ER図', open: '.sqlファイルを開く', clear: '消去', paste: 'CREATE TABLE文を含むSQL',
-    infer: '*_id のカラム名から関連を推測する',
-    private: 'SQLはこのブラウザの外に出ません。このページからの通信はブラウザの設定で遮断しています。',
-    save: 'HTMLで保存', next: 'データベースやコードから直接作るには:',
-    empty: 'CREATE TABLE文を貼り付けるか、.sqlファイルをここにドロップしてください。MySQL、PostgreSQL、SQLite、SQL Serverのダンプをそのまま読めます。',
-    none: 'CREATE TABLE文が見つかりません。pg_dump -s や mysqldump --no-data の出力など、テーブル定義を貼り付けてください。',
-    summary: (t, r) => `テーブル ${t}件、関連 ${r}件`,
-    noRelations: n => `外部キーはありませんが、カラム名から${n}件の関連を推測できます。`, guess: '表示する',
-    skipped: n => `使えなかった箇所が${n}件あります:`, line: n => `${n}行目`, more: n => `ほか${n}件`,
-    messages: {
-      item: '{0}: 「{1}」を読み取れなかったため、除きました',
-      unclosed: '{0}: 閉じ括弧がありません',
-      duplicate: 'テーブル {0} が複数回定義されているため、最初の定義を使いました',
-      no_columns: '{0}: クエリや型から作られていてカラムが分からないため、除きました',
-      no_source: '{0}: カラムの引用元 {1} がこのSQLにありません',
-      no_table: '{0} を変更する文がありますが、作成する文がないため、除きました',
-      no_column: '{0}: カラム {1} がないため、除きました',
-      no_target: '{0}.{1} の参照先 {2} がこのSQLにないため、関連を除きました',
-    },
-  },
-};
-const SAMPLE = {
-  en: ['Customer accounts', 'Login e-mail', 'Shipping addresses', 'Sellable products', 'Stock keeping unit',
-    'Customer orders', 'cart, placed, paid or shipped', 'Order line items', 'Price when ordered', 'One shipment per order',
-    'Paste your own SQL over this example.'],
-  ja: ['顧客', 'ログイン用メールアドレス', '配送先', '商品', '商品コード', '注文', 'cart, placed, paid, shipped のいずれか', '注文明細',
-    '注文時の単価', '出荷（注文ごとに1件）', 'これは例です。上書きして、自分のSQLを貼ってください。'],
-};
+// one entry per language, from src/erdscope/locales/<code>.json
+const TEXT = JSON.parse($('text').textContent);
+// a text with {0}, {1}, ... filled in; plural forms are chosen by the first value
+function say(key, ...args) {
+  let text = TEXT[lang][key];
+  if (typeof text === 'object') text = text[new Intl.PluralRules(lang).select(args[0])] ?? text.other;
+  return text.replace(/\{(\d)\}/g, (_, i) => args[i]);
+}
+
 function sample(l) {
-  const s = SAMPLE[l];
+  const s = TEXT[l].sample;
   return `-- ${s[10]}
 CREATE TABLE users (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -215,8 +180,9 @@ CREATE TABLE shipments (
 }
 
 const params = new URLSearchParams(location.search);
-let lang = ['en', 'ja'].includes(params.get('lang')) ? params.get('lang') : navigator.language.startsWith('ja') ? 'ja' : 'en';
-let t = TEXT[lang], name = 'schema', html = '', drawn = '', timer = 0;
+const known = tag => [tag, tag.split('-')[0]].find(code => Object.hasOwn(TEXT, code));
+let lang = [params.get('lang') || '', ...navigator.languages].map(known).find(Boolean) || 'en';
+let name = 'schema', html = '', drawn = '', timer = 0;
 const sql = $('sql');
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -240,15 +206,15 @@ function setStatus(result, relations) {
   const box = $('status'), {warnings} = result, count = Object.keys(result.tables).length;
   box.replaceChildren();
   box.classList.toggle('bad', !count || warnings.length > 0);
-  box.append(count ? t.summary(count, relations) : t.none);
+  box.append(count ? say('list', say('tables', count), say('relations', relations)) : say('none'));
   if (count && !relations && !$('infer').checked) {
     const possible = readSql(sql.value, {infer: true}).inferred;
     if (possible) {
       const guess = document.createElement('button');
       guess.className = 'link';
-      guess.textContent = t.guess;
+      guess.textContent = say('guess');
       guess.onclick = () => { $('infer').checked = true; draw(); };
-      box.append(document.createElement('br'), t.noRelations(possible) + ' ', guess);
+      box.append(document.createElement('br'), say('noRelations', possible) + ' ', guess);
     }
   }
   if (!warnings.length) return;
@@ -256,13 +222,13 @@ function setStatus(result, relations) {
   for (const w of warnings.slice(0, 50)) {
     const li = document.createElement('li'), go = document.createElement('button');
     go.className = 'link';
-    go.textContent = t.line(w.line);
+    go.textContent = say('line', w.line);
     go.onclick = () => selectLine(w.line);
-    li.append(go, ' ' + t.messages[w.code].replace(/\{(\d)\}/g, (_, i) => w.args[i]));
+    li.append(go, ' ' + say('sql.' + w.code, ...w.args));
     list.append(li);
   }
-  if (warnings.length > 50) list.append(Object.assign(document.createElement('li'), {textContent: t.more(warnings.length - 50)}));
-  box.append(document.createElement('br'), t.skipped(warnings.length), list);
+  if (warnings.length > 50) list.append(Object.assign(document.createElement('li'), {textContent: say('more', warnings.length - 50)}));
+  box.append(document.createElement('br'), say('skipped', warnings.length), list);
 }
 
 function selectLine(line) {
@@ -277,11 +243,11 @@ function draw() {
   if (!sql.value.trim()) {
     $('status').replaceChildren();
     $('status').classList.remove('bad');
-    return showEmpty(t.empty);
+    return showEmpty(say('empty'));
   }
   const result = readSql(sql.value, {infer: $('infer').checked});
   setStatus(result, countRelations(result.tables));
-  if (!Object.keys(result.tables).length) return showEmpty(t.none);
+  if (!Object.keys(result.tables).length) return showEmpty(say('none'));
   showEmpty('');
   // redraw only when the schema changed, so typing in a comment keeps the view
   const key = JSON.stringify([name, result.tables]);
@@ -295,6 +261,7 @@ let roomMade = '';
 $('frame').addEventListener('load', () => {
   const doc = $('frame').contentDocument, share = doc?.getElementById('view-share');
   if (!share) return;
+  $('frame').contentWindow.setLang(lang, false);
   // a link to the current view needs a page with an address of its own
   share.style.display = 'none';
   // next to the SQL, the details pane would leave little room for the diagram;
@@ -316,15 +283,16 @@ function setTab(tab) {
 function setLang(l) {
   const untouched = !sql.value || sql.value === sample(lang);
   lang = l;
-  t = TEXT[l];
   document.documentElement.lang = l;
-  document.title = t.docTitle;
-  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t[el.dataset.t];
-  for (const el of document.querySelectorAll('[data-label]')) el.setAttribute('aria-label', t[el.dataset.label]);
-  sql.placeholder = t.empty;
-  $('lang').textContent = t.other;
+  document.title = say('docTitle');
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = say(el.dataset.t);
+  for (const el of document.querySelectorAll('[data-label]')) el.setAttribute('aria-label', say(el.dataset.label));
+  sql.placeholder = say('empty');
+  $('lang').value = l;
   if (untouched) sql.value = sample(l);
   draw();
+  // the diagram follows; a saved copy opens in its reader's language
+  $('frame').contentWindow.setLang?.(l, false);
 }
 
 function setSql(text, from) {
@@ -362,7 +330,8 @@ $('open').onclick = () => $('file').click();
 $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 $('clear').onclick = () => { name = 'schema'; sql.value = ''; draw(); sql.focus(); };
 $('infer').onchange = draw;
-$('lang').onclick = () => setLang(lang === 'en' ? 'ja' : 'en');
+$('lang').append(...Object.entries(TEXT).map(([code, text]) => new Option(text.name, code)));
+$('lang').onchange = e => setLang(e.target.value);
 $('tabs').onclick = e => { if (e.target.dataset.tab) setTab(e.target.dataset.tab); };
 $('save').onclick = () => {
   const a = document.createElement('a');

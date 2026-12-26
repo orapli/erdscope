@@ -3,7 +3,7 @@
 // rule are written down there. tests/test_sql_input.py checks that both give the
 // same result for every file in tests/fixture_sql/.
 //
-// SQL_RULES (word lists, types, messages) comes from the Python side at build time.
+// SQL_RULES (word lists, types) comes from the Python side at build time.
 function createSqlReader(SQL_RULES) {
   'use strict';
   const {types, aliases, serial, stop, keep, alterVerbs, irregular} = SQL_RULES;

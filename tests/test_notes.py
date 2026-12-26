@@ -634,7 +634,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
           createElementNS: () => dummyElem
         }};
         const vm = require('vm');
-        const context = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, console }});
+        const context = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, console }});
         vm.runInContext(scriptContent, context);
         console.log(vm.runInContext('exportConfigJSON()', context));
         """
@@ -697,7 +697,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
           createElementNS: () => dummyElem
         }};
         const vm = require('vm');
-        const context = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, console }});
+        const context = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, console }});
         vm.runInContext(scriptContent, context);
         vm.runInContext('NOTES[0].foreign_key = null; NOTES[0].through = null;', context);
         console.log(vm.runInContext('exportConfigJSON()', context));
@@ -764,7 +764,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
           createElementNS: () => dummyElem
         }};
         const vm = require('vm');
-        const context = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts, elemMap }});
+        const context = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts, elemMap }});
         vm.runInContext(scriptContent, context);
         vm.runInContext('showToast = msg => toasts.push(msg);', context);
         
@@ -880,7 +880,7 @@ class TestNoteEditorAndConfigExportUIContract(unittest.TestCase):
           createElementNS: () => dummyElem
         }};
         const vm = require('vm');
-        const context = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console }});
+        const context = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console }});
         vm.runInContext(scriptContent, context);
         
         const initialAutoLayout = vm.runInContext('autoLayout', context);

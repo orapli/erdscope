@@ -35,7 +35,7 @@ const dummy = { options: [], style: {}, addEventListener(){}, removeEventListene
 const doc = { title: 'T', body: dummy, getElementById: id => id === 'erd-data' ? { textContent: erdDataEl.textContent } : dummy, querySelectorAll: () => [], addEventListener(){},
   createElement: () => dummy, createElementNS: () => dummy, documentElement: { outerHTML: html.replace(/(id="erd-data">)[^]*?(<\/script>)/, '$1$2') } };
 const win = { addEventListener(){}, removeEventListener(){} };
-const ctx = vm.createContext({ matchMedia: () => ({ matches: false, addEventListener: () => {} }), document: doc, window: win, location: { href: '', search: '', hash: '' },
+const ctx = vm.createContext({ navigator: {}, matchMedia: () => ({ matches: false, addEventListener: () => {} }), document: doc, window: win, location: { href: '', search: '', hash: '' },
   localStorage: { getItem: () => null, setItem(){}, removeItem(){} }, requestAnimationFrame: cb => cb(),
   clearTimeout(){}, setTimeout(){}, console });
 vm.runInContext(scriptContent, ctx);

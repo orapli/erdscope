@@ -130,7 +130,7 @@ class TestTryPage(unittest.TestCase):
         self.page.tap('#tabs [data-tab=sql]')
         self.assertTrue(self.page.is_visible('#sql'))
         self.assertEqual(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'), True)
-        self.page.tap('#lang')
+        self.page.select_option('#lang', 'en')
         self.assertIn('6 tables', self.page.inner_text('#status'))
 
 
