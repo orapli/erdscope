@@ -477,7 +477,7 @@ def _script_json(payload):
 
 def viewer_languages():
     """Codes of the languages the diagram page can open in."""
-    table = re.search(r'const LOCALES = (.*);\n', HTML_TEMPLATE)
+    table = re.search(r'const LOCALES = (\{.*?\n\});\n', HTML_TEMPLATE, re.S)
     return ['en', *json.loads(table.group(1))]
 
 
