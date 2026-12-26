@@ -3,7 +3,7 @@ def main():
         usage='%(prog)s [SOURCE] [options]',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description='''\
-Turn a SQL file, a database, or application code into one interactive ER diagram file.
+Your SQL, database, or code as one interactive ER diagram file.
 
   erdscope demo                                  try it with a sample database
   erdscope schema.sql                            draw a .sql file

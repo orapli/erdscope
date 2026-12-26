@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page to try it in the browser.** [try.html](https://orapli.github.io/erdscope/try.html)
   turns pasted SQL into the diagram without installing anything, in English and
   Japanese. The SQL stays in the browser: the page's own policy blocks requests.
+- **The viewer speaks the reader's language.** English and Japanese so far; it follows
+  the browser and can be switched in View settings. `--lang ja` (config key `lang`)
+  fixes the language a page opens in. A new language is one JSON file, see
+  CONTRIBUTING.md. The browser page uses the same files.
 - **Viewer: works on phones and tablets.** Drag pans, pinch zooms, a tap selects
   and a double-tap focuses; a selected table can be dragged. Up to 760px wide,
   the diagram fills the screen and the table list and details open over it.
@@ -35,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Viewer: 14 controls on the first screen instead of 37.** Column, name, layout,
+  Auto-expand, theme and language options are in one **View settings** menu; saved
+  views are in the **Views** menu; Highlight opens from 🔍. Nothing was removed.
+  While a table is focused, depth and direction are in the focus bar.
+- **`--help` starts with three examples** and groups the options by purpose.
 - **Viewer: the legend starts closed.** It used to cover the top of the diagram
   on the first visit. Once opened, it stays open for that diagram.
 - **Viewer: fitting the diagram leaves room for the toolbar**, which covered the

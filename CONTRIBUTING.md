@@ -30,6 +30,23 @@ Playwright, the browser tests are skipped.
 - The generated HTML must not load anything from the network.
 - The SQL reader exists twice: `sql_ddl.py`, and `try/sql_ddl.js` for the browser page. Change
   both; the tests compare their results.
+- Text people see in the viewer goes through ``T`...` `` in the script or sits in the page markup,
+  so that it can be translated. See below.
 - Add a test for the behavior you change, and a line under `[Unreleased]` in `CHANGELOG.md`.
+
+## Translations
+
+The English text in `src/erdscope/viewer.html` is the source. Each other language is one file,
+`src/erdscope/locales/<code>.json`, which also covers the "try it with your SQL" page.
+
+```bash
+python3 tools/locales.py new fr Français    # start a language, prefilled with the English text
+python3 tools/locales.py                    # report missing, outdated, or malformed entries
+```
+
+Translate the values, keep `{0}`, `{1}` in place, then rebuild as above. The language appears in
+the menus by itself. If a text needs plural forms, use an object instead of a string, for example
+`{"one": "{0} table", "other": "{0} tables"}`; the keys are the CLDR plural categories. When you
+add or change an English text, add its translation to every file; the tests fail until you do.
 
 The [engineering quickstart](openwiki/quickstart.md) explains how the parts fit together.

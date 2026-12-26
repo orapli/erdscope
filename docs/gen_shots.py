@@ -287,15 +287,16 @@ def shot_logical_names(browser):
 def shot_views(browser):
     """Named views: after saving the current view under a name (view-save
     opens a native prompt(), auto-accepted here via page.on('dialog')), the
-    Views selector shows it applied, alongside delete/share."""
+    Views menu shows it applied."""
     ctx, page = new_page(browser)
     page.on('dialog', lambda d: d.accept('Order fulfillment'))
     viewer_ui.click(page, '#view-save')
     page.wait_for_timeout(200)
-    # Whole topbar strip, not just the four buttons: the saved view's name in
-    # the selector reads better next to the diagram title and table count.
-    clip = clip_of(page, ['#topbar'], pad=0)
+    page.click('#btn-views')
+    # the whole top bar with the open menu, so it is clear where the menu is
+    clip = clip_of(page, ['#topbar', '#views-menu'], pad=0)
     clip['x'], clip['width'] = 0, VIEWPORT['width']
+    clip['height'] += 12
     page.screenshot(path=str(IMG_DIR / 'views.png'), clip=clip)
     ctx.close()
 

@@ -1,14 +1,18 @@
 <div align="center">
   <img src="docs/img/erdscope-banner.svg" alt="erdscope — 手元にあるスキーマを探索" width="100%">
 
-  **データベース、アプリケーションコード、設定ファイル。手元にあるものから、探索できるスキーマを。**
+  ### SQLもデータベースもコードも、触れるER図1ファイルに。
+
+  **[▶ SQLを貼って試す](https://orapli.github.io/erdscope/try.html?lang=ja)** インストール不要。SQLはブラウザの外に出ません
+
+  [![CREATE TABLE文を貼ると図になり、関連するテーブルに絞り込み、HTMLファイル1つで保存できる](docs/img/tour.ja.gif)](https://orapli.github.io/erdscope/try.html?lang=ja)
 
   [![CI](https://github.com/orapli/erdscope/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/erdscope/actions/workflows/ci.yml)
   [![PyPI](https://img.shields.io/pypi/v/erdscope)](https://pypi.org/project/erdscope/)
   [![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB)](https://pypi.org/project/erdscope/)
   [![License](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
 
-  **[SQLを貼って試す](https://orapli.github.io/erdscope/try.html?lang=ja)** · [ライブデモ](https://orapli.github.io/erdscope/) · [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html) · [日本語マニュアル](https://orapli.github.io/erdscope/manual.ja.html) · [English README](README.md)
+  [ライブデモ](https://orapli.github.io/erdscope/) · [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html) · [日本語マニュアル](https://orapli.github.io/erdscope/manual.ja.html) · [English README](README.md)
 </div>
 
 erdscopeは、**自己完結型のインタラクティブなER図**と、必要に応じて
@@ -26,9 +30,6 @@ erdscope demo
 `uvx erdscope demo`でインストールせずに試せます。
 
 [![erdscopeが生成したインタラクティブなER図](docs/screenshot.png)](https://orapli.github.io/erdscope/)
-
-**インストール不要:** [`CREATE TABLE`文を貼る](https://orapli.github.io/erdscope/try.html?lang=ja)だけで、
-ブラウザでER図を操作できます。SQLはページの中で読み取り、どこにも送信しません。
 
 ## こんな場面で役立ちます
 
@@ -187,7 +188,8 @@ Rails、Prisma、Django、SQLAlchemy、Laravel、SQLite、erdscopeの設定フ�
 - 現在のキャンバスをPNGまたはSVGで書き出し、印刷できます。
 - 最初にスキーマ概要（規模、関連の多いテーブル、lintの指摘）を見て、読み始める場所を決められます。
 - スマートフォンでも、タップ・ドラッグ・ピンチで操作でき、図が画面いっぱいに表示されます。
-- ダークモードはOSの設定に従います。すべての処理は生成したHTML内でローカルに動作します。
+- ダークモードはOSの設定に、表示言語はブラウザの設定に従います（日本語と英語。[言語の追加](CONTRIBUTING.md#translations)は
+  ファイル1つでできます）。すべての処理は生成したHTML内でローカルに動作します。
 - 検索・書き出し可能なデータディクショナリを閲覧できます — テーブルまたはカラムを1枚のプレーンな
   表として、TSVまたはCSVでコピー/ダウンロードできます。
 - 設定ファイルを経由せずとも、ブラウザ上でノートを直接編集できます（インライン編集または
@@ -246,6 +248,7 @@ python3 erd.py demo
 | `--only 'user*,order*'` | 一致するテーブルだけを生成する |
 | `--exclude '*_logs'` | 一致するテーブルを除外する |
 | `--infer-fk` | `*_id`カラムから推測したリレーションを、明確に区別して追加する |
+| `--lang ja` | 図の画面を、読み手のブラウザの言語ではなく指定した言語で開く |
 | `--no-open` | `demo`実行後にブラウザを開かない |
 
 すべてのオプションと設定キーは、**[CLI・設定リファレンス](https://orapli.github.io/erdscope/manual.ja.html#cli-reference)**を参照してください。

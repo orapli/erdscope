@@ -941,9 +941,9 @@ naming something <code>tables:</code> <em>removes</em> is correctly a hard error
 <p>
 In the viewer, a group's frame sits behind the diagram (nodes and edges are always drawn on top,
 so it never gets in the way of clicking/dragging a table) and tracks its members live as they're
-moved. Drag the group's title chip to move every member together in one motion. A "Groups" toolbar
-toggle shows/hides every frame at once — it's hidden entirely when the config has no
-<code>groups:</code>, so a plain schema's toolbar looks exactly as it did before this feature. Both
+moved. Drag the group's title chip to move every member together in one motion. A "Groups" switch
+in View settings shows/hides every frame at once — it's hidden entirely when the config has no
+<code>groups:</code>. Both
 PNG and SVG exports include the visible frames.
 </p>
 <p>
@@ -989,6 +989,7 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <tr><td><code>--emit-mermaid FILE.mmd</code></td><td>Also write a Mermaid <code>erDiagram</code> export of the schema (tables/columns/PK-FK markers/relationships) — see <a href="#emit-mermaid">Exports</a>. Use <code>-</code> for stdout. Does not include notes/groups. The HTML is still generated unless <code>--no-html</code> is passed</td></tr>
 <tr><td><code>--emit-plantuml FILE.puml</code></td><td>Also write a PlantUML entity-relationship export of the schema (tables/columns/PK-FK markers/relationships) — see <a href="#emit-plantuml">Exports</a>. Use <code>-</code> for stdout. Does not include notes/groups. The HTML is still generated unless <code>--no-html</code> is passed</td></tr>
 <tr><td><code>--max-rows N</code></td><td>Max column rows shown per table before scrolling (default: 15)</td></tr>
+<tr><td><code>--lang CODE</code></td><td>Language the diagram page opens in, e.g. <code>ja</code>. Default: the language of the reader's browser. Readers can switch in View settings. Config key <code>lang</code></td></tr>
 <tr><td><code>--only 'user*,post*'</code></td><td>Include only tables matching the glob pattern(s). Repeatable; comma-separated lists accepted</td></tr>
 <tr><td><code>--exclude '*_logs'</code></td><td>Exclude tables matching the glob pattern(s). Same syntax as <code>--only</code></td></tr>
 <tr><td><code>--infer-fk</code></td><td>Guess relations from <code>*_id</code> column names when no real association/FK backs them. Off by default — see <a href="#faq-infer-fk">Troubleshooting</a></td></tr>
@@ -1036,6 +1037,7 @@ notes. Click a table name there to jump to it.</p>
 <li><strong>Collapse / expand</strong> — the ◀/▶ button in a pane's title bar collapses it; a small tab reappears on that edge to bring it back.</li>
 <li>Pane widths and collapsed state are remembered by your browser for next time you open this diagram.</li>
 <li><strong>Legend / Controls</strong> (top left of the diagram) explains the lines and gestures. It starts closed; click it to open it.</li>
+<li><strong><span class="btn-example">⚙ View settings</span></strong> (bottom right) holds everything about how the diagram looks: columns, names, layout, Auto-expand, dark mode and language.</li>
 <li><strong>On a phone</strong> (760px wide or less) the diagram fills the screen. The table list slides in from the left tab, and tapping a table opens its details from the bottom. The toolbar and the top bar scroll sideways.</li>
 <li><strong>Touch</strong> — drag to pan, pinch to zoom, tap to select, double-tap to focus. To move a table, tap it first, then drag it.</li>
 </ul>
@@ -1054,7 +1056,7 @@ showing into the overview, then exits focus.</p>
 <tr><th>Control</th><th>Options</th><th>Effect</th></tr>
 <tr><td>Depth</td><td><code>1</code> / <code>2</code> / <code>3</code> / <code>∞</code></td><td>How many relation hops out from the focused table to include</td></tr>
 <tr><td>Direction</td><td><code>Both</code> / <code>Deps</code> / <code>Dependents</code></td><td><code>Deps</code> follows what this table depends on (parents it references via FK); <code>Dependents</code> follows what depends on this table (children referencing it). This also governs each table's <code>⊕</code> button, regardless of Auto-expand.</td></tr>
-<tr><td>Auto-expand</td><td>toolbar checkbox</td><td>When on, every <em>checked</em> table in the overview acts as a traversal root, pulling in its neighbors up to the current depth/direction. Focus mode always expands from the focused table regardless of this setting.</td></tr>
+<tr><td>Auto-expand</td><td>checkbox in View settings</td><td>When on, every <em>checked</em> table in the overview acts as a traversal root, pulling in its neighbors up to the current depth/direction. Focus mode always expands from the focused table regardless of this setting.</td></tr>
 </table>
 <p>Turning Auto-expand <strong>off</strong> stops it from expanding any further — it does not
 retract what it had already pulled in. Those tables stay on screen with a finer dashed
@@ -1075,7 +1077,7 @@ repeatedly toggling it on and off can't gradually creep the display outward.</p>
 (respecting the current direction) as a one-off — it doesn't itself become a new expansion root, so
 one click can't cascade the whole schema in.</p>
 <img class="shot" loading="lazy" src="img/focus.png" alt="Focused view on the orders table at depth 2, Deps direction, showing orders and its upstream dependencies (shipments, users, addresses)">
-<p class="cap">Focused on <code>orders</code> — depth 2, <code>Deps</code> direction. The focus bar shows both settings; the toolbar's depth/direction controls only appear while focused or Auto-expand is on.</p>
+<p class="cap">Focused on <code>orders</code> — depth 2, <code>Deps</code> direction. The focus bar shows both settings; in the overview, the same controls are in View settings (Depth only while Auto-expand is on).</p>
 
 <h3 id="viewer-hiding">Hiding tables — two levels <a class="anchor-link" href="#viewer-hiding">#</a></h3>
 <p>erdscope has two independent ways to remove a table from view, with different strength:</p>
@@ -1098,7 +1100,7 @@ your browser and are captured in named views and share links.</p>
 <p>There are two different search boxes, and they do different things:</p>
 <div class="grid-cards">
 <div class="card"><h4>Filter (left pane, "Search tables / columns…")</h4><p>Matches table name, column name, column comment, table comment, and any <a href="#notes">note</a> attached to a table, its relations, or the whole diagram. Live-filters the table list as you type. <strong>Enter</strong> jumps to the best match in the diagram (pulling it back into view if needed) and highlights the matched column.</p></div>
-<div class="card"><h4>Highlight (toolbar, "Highlight…")</h4><p>Mostly the same match fields, but never removes anything from view — it marks matching tables/columns and dims the rest, purely as an overlay. It also matches table/relation notes, but — since it can only mark diagram nodes — not a <code>global</code> note, which has no table of its own; use the filter box for that. <strong>Enter</strong>/<strong>Shift+Enter</strong> step to the next/previous match. Unlike selection, a Highlight query is preserved into PNG/SVG exports.</p></div>
+<div class="card"><h4>Highlight (<code>🔍</code>, bottom left)</h4><p>Mostly the same match fields, but never removes anything from view — it marks matching tables/columns and dims the rest, purely as an overlay. It also matches table/relation notes, but — since it can only mark diagram nodes — not a <code>global</code> note, which has no table of its own; use the filter box for that. <strong>Enter</strong>/<strong>Shift+Enter</strong> step to the next/previous match. Unlike selection, a Highlight query is preserved into PNG/SVG exports.</p></div>
 </div>
 <p>Each box has its own, independent <code>Aa</code> (match case) and <code>.*</code> (regular
 expression) toggle — turning on regex mode in the filter box doesn't affect the Highlight box.</p>
@@ -1108,35 +1110,35 @@ expression) toggle — turning on regex mode in the filter box doesn't affect th
 <h3 id="viewer-layout">Layout &amp; selection <a class="anchor-link" href="#viewer-layout">#</a></h3>
 <ul>
 <li><strong>Pan</strong> — drag empty canvas, or two-finger scroll.</li>
-<li><strong>Zoom</strong> — pinch / Ctrl+scroll, or the toolbar <code>+</code> / <code>−</code> / <code>1:1</code> / <code>⊡ Fit</code> buttons.</li>
+<li><strong>Zoom</strong> — pinch / Ctrl+scroll, or the toolbar <code>+</code> / <code>−</code> / <code>⊡</code> (fit all) buttons; <code>1:1</code> is in View settings.</li>
 <li><strong>Multi-select</strong> — click selects one table; <kbd>Shift</kbd>-click or <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>-click adds/removes it from the selection; <kbd>Shift</kbd>-drag from empty canvas draws a rubber-band. Clicking empty canvas deselects everything.</li>
 <li><strong>Drag to move</strong> — dragging a selected table moves the whole selection together. Dragged edges snap to nearby tables' edges/centers within a few pixels, drawn as red guide lines (Figma-style) — hold <kbd>Alt</kbd> to disable snapping for a drag.</li>
 <li><strong><a href="#groups">Group</a> drag</strong> — dragging a group's title chip moves every member of that group together (no snapping); the group's frame tracks along, live.</li>
 <li><strong>Align / distribute</strong> — with 2+ tables selected, the right pane offers <span class="btn-example">⇤ Left</span> / <span class="btn-example">⇡ Top</span> / <span class="btn-example">↔ Center</span> / <span class="btn-example">↕ Middle</span>; with 3+ selected, <span class="btn-example">⇔ Horiz.</span> / <span class="btn-example">⇕ Vert.</span> distribute becomes available too (it keeps the two outermost tables fixed and equalizes the gaps between the rest). If the selected tables are together wider than the span they occupy, there's no such arrangement without overlap, so distribute does nothing rather than shove the far end outward — spread the selection out first. Aligning is never refused for overlapping (left-aligning a row stacks it, exactly as in a drawing tool), but when an align or distribute puts tables on top of each other that weren't before, the toast says how many and the affected tables flash — undo reverts it.</li>
-<li><strong>Layout orientation</strong> — a toolbar control next to <code>↺</code> / Auto-tidy that chooses how overview auto-layout packs the graph. It is <em>not</em> the same as top-bar <strong>Direction</strong> (Both / Deps / Dependents), which only controls relation <em>traversal</em> for Auto-expand and focus depth.
+<li><strong>Layout orientation</strong> — a choice in View settings, next to <code>↺ Rearrange</code> and Auto-tidy, that decides how overview auto-layout packs the graph. It is <em>not</em> the same as <strong>Direction</strong> (Both / Deps / Dependents), which only controls relation <em>traversal</em> for Auto-expand and focus depth.
   <ul>
     <li><strong>Vertical</strong> (default) — the classic top/bottom BFS depth-row packing. Missing, old, or invalid saved values fall back here.</li>
     <li><strong>Horizontal</strong> — hub near the center of each connected component; whole depth-1 branches go left or right by subtree load (dependencies prefer left, dependents prefer right as a weak tie-break), with deeper tables progressing outward on that side.</li>
     <li><strong>Auto</strong> — on each overview full layout (Layout change, <code>↺</code>, or Auto-tidy full re-pack), scores a small fixed set of Vertical and Horizontal candidates against the current viewport and picks deterministically. Ranking: no overlap / no group-frame intrusion first, then materially better fit scale, then shorter total edge length. Near-ties prefer <strong>Vertical</strong> (documented relative tolerances). Does not re-evaluate on window resize alone.</li>
   </ul>
   Layout applies to the <strong>overview only</strong>: Auto-tidy full re-packs and overview <code>↺</code> honor it. <strong>Focus mode always uses the Vertical hub-spoke layout</strong> and disables the Layout control while focused. Changing Layout (or pressing overview <code>↺</code>) replaces manual coordinates, runs one full re-layout, renders once, and re-fits the viewport — even when Auto-tidy is off. Undo restores prior positions but does <em>not</em> change the selected Layout policy. Named views and share links store the policy under a short key and restore saved positions without re-packing until the next explicit layout action.</li>
-<li><strong>Auto-tidy</strong> — a toolbar toggle that rearranges the overview and replaces manual positions automatically whenever the displayed tables or their sizes change (default off, so manual placement is never touched unless you turn it on). The <code>↺</code> button re-lays-out immediately on demand and always re-fits the viewport, regardless of Auto-tidy. Both use the current Layout orientation in the overview.</li>
+<li><strong>Auto-tidy</strong> — a switch in View settings that rearranges the overview and replaces manual positions automatically whenever the displayed tables or their sizes change (default off, so manual placement is never touched unless you turn it on). The <code>↺</code> button re-lays-out immediately on demand and always re-fits the viewport, regardless of Auto-tidy. Both use the current Layout orientation in the overview.</li>
 <li><strong>Undo/redo</strong> — toolbar <code>↶</code>/<code>↷</code> buttons or <kbd>Ctrl/Cmd+Z</kbd> / <kbd>Ctrl/Cmd+Shift+Z</kbd> (or <kbd>Ctrl/Cmd+Y</kbd>). Covers table position changes only (not the Layout orientation choice); the history clears whenever you enter/exit focus or load a saved view, since those replace the whole layout.</li>
 </ul>
 <img class="shot" loading="lazy" src="img/multiselect.png" alt="Three tables (payments, shipments, order_coupons) multi-selected and highlighted blue, with the right pane's Align and Distribute button groups both enabled">
 <p class="cap">Three tables selected — with 3+, both <strong>Align</strong> and <strong>Distribute</strong> are available (2 selected enables Align only).</p>
 
 <h3 id="viewer-columns">Column display modes <a class="anchor-link" href="#viewer-columns">#</a></h3>
-<p>A toolbar control switches every table between <code>All</code> columns, <code>PK/FK</code> only,
+<p>View settings switches every table between <code>All</code> columns, <code>PK/FK</code> only,
 and <code>Name</code> only (table names, no columns). Each node also has its own <code>▤</code>
 button that cycles <em>that one table's</em> mode independently — handy for zooming in on one big
 table while keeping the rest compact. A global mode change resets any per-table overrides.</p>
-<img class="shot" loading="lazy" src="img/colmodes.png" alt="Diagram with every table in PK/FK mode showing only key columns, except categories which has been individually switched to Name mode; the PK/FK button is active in the toolbar below">
-<p class="cap">Everything in <code>PK/FK</code> mode (selected in the toolbar), with <code>categories</code> individually overridden to <code>Name</code> via its <code>▤</code> button. Each node&#39;s “+N cols” counts its collapsed columns.</p>
+<img class="shot" loading="lazy" src="img/colmodes.png" alt="Diagram with every table in PK/FK mode showing only key columns, except categories which has been individually switched to Name mode; chosen in View settings">
+<p class="cap">Everything in <code>PK/FK</code> mode (selected in View settings), with <code>categories</code> individually overridden to <code>Name</code> via its <code>▤</code> button. Each node&#39;s “+N cols” counts its collapsed columns.</p>
 
 <h3 id="viewer-names">Logical names <a class="anchor-link" href="#viewer-names">#</a></h3>
 <p>A table's DB comment doubles as a searchable "logical name" — e.g. <code>users（Customer accounts）</code>.
-A toolbar toggle picks <code>Both</code> / <code>Physical</code> / <code>Logical</code> for the live
+View settings picks <code>Both</code> / <code>Physical</code> / <code>Logical</code> for the live
 view. Exports have their <em>own</em>, independent Both/Phys./Log. choice inside the export panel
 (see <a href="#exports">Exports</a>) — changing what you're looking at doesn't change what gets
 exported, and vice versa.</p>
@@ -1144,19 +1146,19 @@ exported, and vice versa.</p>
 <p class="cap"><code>Logical</code> mode — every table shows its logical name (DB comment). <code>shipments</code> has no comment, so it naturally falls back to its physical name.</p>
 
 <h3 id="viewer-views">Named views &amp; share links <a class="anchor-link" href="#viewer-views">#</a></h3>
-<p><span class="btn-example">💾 Save</span> prompts for a name and stores the current view under it
+<p>Open the <span class="btn-example">Views ▾</span> menu in the top bar. <span class="btn-example">💾 Save this view</span> prompts for a name and stores the current view under it
 (an existing name overwrites). A saved view captures: excluded tables, banned tables, any tables
 kept on screen after Auto-expand was turned off, Auto-expand, depth, direction, column mode, and
 every currently-displayed table's position.</p>
 <div class="note"><strong>What a saved view does <em>not</em> capture</strong>
 Name mode (Both/Physical/Logical), dark mode, max-rows, and label visibility are not part of a
 saved view or share link — they're separate, page-wide preferences.</div>
-<p>Load a saved view from the <span class="btn-example">Views…</span> dropdown, or delete it with
-<code>🗑</code>. <span class="btn-example">🔗</span> copies a <strong>share link</strong> — the current
+<p>Load a saved view from the <span class="btn-example">Views…</span> list, or delete it with
+<span class="btn-example">🗑 Delete the selected view</span>. <span class="btn-example">🔗 Share</span> copies a <strong>share link</strong> — the current
 view, JSON-encoded, appended to the page's own URL. Opening that link reproduces the view
 automatically, so you can paste it straight into a PR description or chat.</p>
-<img class="shot" loading="lazy" src="img/views.png" alt="The top bar right after saving a view named Order fulfillment: the Views selector shows the applied view, next to the Save, delete, and share-link buttons">
-<p class="cap">The top bar right after saving “Order fulfillment” — the selector shows the applied view, next to <span class="btn-example">💾 Save</span>, <code>🗑</code> (delete), and <code>🔗</code> (share link).</p>
+<img class="shot" loading="lazy" src="img/views.png" alt="The Views menu right after saving a view named Order fulfillment, with the applied view selected above the save and delete buttons">
+<p class="cap">The Views menu right after saving “Order fulfillment”. The list shows the applied view.</p>
 
 <h3 id="viewer-edges">Edge types <a class="anchor-link" href="#viewer-edges">#</a></h3>
 <p><strong>Routing:</strong> relation lines prefer a <strong>straight segment</strong> between table borders whenever the path is clear — including nearby tables, diagonals, and pairs that consolidate several associations. When another displayed table blocks the direct line, the line takes a <strong>right-angled detour</strong> around the tables. Detours are planned together, so they run in separate parallel lanes, attach at separate points and cross as little as possible. While you drag a table its lines follow with a simpler route; they are re-planned when you drop it. On very large diagrams (several hundred relations), some lines keep the simpler route. <strong>Self-relations</strong> keep a compact loop. Association count is never encoded by curvature; group frames are visual containers, not routing obstacles.</p>
@@ -1265,12 +1267,12 @@ is masked the same way until the config is pruned. See <a href="#viewer-save-cha
 JSON &amp; Updated HTML</a> below for what gets exported and why.</div>
 
 <h3 id="viewer-shortcuts">Keyboard shortcuts <a class="anchor-link" href="#viewer-shortcuts">#</a></h3>
-<p>This is the complete list — there's no shortcut for zoom, save, or export. The toolbar's
+<p>This is the complete list — there's no shortcut for zoom, save, or export. The top bar's
 <span class="btn-example">?</span> button shows a condensed version of it right inside the
 viewer, along with the mouse gestures and a link back to this manual.</p>
 <table>
 <tr><th>Key</th><th>Action</th></tr>
-<tr><td><kbd>Esc</kbd></td><td>Context-dependent, in order: close an open toolbar menu (Export or <span class="btn-example">?</span> help) → clear the filter box if it's focused and non-empty → clear the Highlight box the same way → exit focus mode → otherwise, deselect everything</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Context-dependent, in order: close an open menu → clear the filter box if it's focused and non-empty → clear the Highlight box the same way → exit focus mode → otherwise, deselect everything</td></tr>
 <tr><td><kbd>Ctrl/Cmd+Z</kbd></td><td>Undo the last layout change</td></tr>
 <tr><td><kbd>Ctrl/Cmd+Shift+Z</kbd> or <kbd>Ctrl/Cmd+Y</kbd></td><td>Redo</td></tr>
 <tr><td><kbd>Enter</kbd> (in the filter box)</td><td>Jump to the best matching table/column</td></tr>
@@ -1278,11 +1280,18 @@ viewer, along with the mouse gestures and a link back to this manual.</p>
 </table>
 
 <h3 id="viewer-dark">Dark mode <a class="anchor-link" href="#viewer-dark">#</a></h3>
-<p>The viewer follows your OS/browser color scheme until you press the <code>🌙</code> toolbar button.
+<p>The viewer follows your OS/browser color scheme until you press <code>🌙</code> in View settings.
 From then on, your choice is remembered by your browser for this diagram. Exports (PNG/SVG) always render with the light palette,
 regardless of which mode you're currently viewing in.</p>
 <img class="shot" loading="lazy" src="img/darkmode.png" alt="The viewer in dark mode: all three panes turn dark, including badges and design notes in the orders detail panel on the right">
 <p class="cap">Dark mode via the <code>🌙</code> toggle — the diagram, both panes, badges, and notes all switch palette (independent of this manual&#39;s own theme).</p>
+
+<h3 id="viewer-language">Language <a class="anchor-link" href="#viewer-language">#</a></h3>
+<p>The page opens in the language of your browser: English or Japanese, English for all others.
+Choose another under View settings; your browser remembers it.
+<code>--lang ja</code> or <code>lang: ja</code> in the config sets the language a generated page opens in.
+Table names, comments and notes are never translated, and exported data keeps its English headers.
+To add a language, see <a href="https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md#translations">Translations</a>.</p>
 
 <h3 id="viewer-print">Print <a class="anchor-link" href="#viewer-print">#</a></h3>
 <p>There's no dedicated print button — use your browser's own print command
@@ -1292,7 +1301,7 @@ bar) automatically, leaving just the diagram on a plain white background.</p>
 
 <section id="exports" class="prose">
 <h2>Exports <a class="anchor-link" href="#exports">#</a></h2>
-<p class="section-lead">The toolbar's <span class="btn-example">⬇ Export</span> button opens a panel with image options
+<p class="section-lead">The top bar's <span class="btn-example">⬇ Export</span> button opens a panel with image options
 at the top and, below them, the <strong>Diagram</strong>, <strong>Schema markup</strong>, and
 <strong>Save proposed changes</strong> groups — one row per format, each with separate
 <strong>Copy</strong> and <strong>Download</strong> buttons. Copying and downloading were deliberately split into distinct
@@ -1459,7 +1468,7 @@ cannot detect.</p>
 href="#viewer-tobe">Proposed schema (ToBe)</a> is auto-saved to your browser's LocalStorage as
 you go, and restored the next time you open this same diagram (see <a href="#viewer-drafts">Drafts
 in LocalStorage</a> below) — but LocalStorage never leaves your browser. To turn those edits into a file you can commit, attach, or feed back
-into the CLI, use the toolbar's <span class="btn-example">⬇ Export</span> menu's <strong>Save
+into the CLI, use the top bar's <span class="btn-example">⬇ Export</span> menu's <strong>Save
 proposed changes</strong> section, or the status indicator that sits next to the Export button
 at all times: <code>✓ Changes exported</code> (green) when nothing is pending, or <code>⚠️
 Unexported changes</code> (amber) as soon as you edit a note or add a proposed table/column.</p>

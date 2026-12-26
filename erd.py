@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-erdscope — interactive ER diagrams (and Excel table definitions) from a
-MySQL / PostgreSQL / SQLite database, application code, or a config schema
+erdscope — your SQL, database, or code as one interactive ER diagram file.
+Reads MySQL / PostgreSQL / SQLite, .sql files, application code, or a config
+schema; can also write Excel table definitions.
 Usage:
     python3 erd.py mysql://readonly@host:3306/dbname [-o erd.html]
     python3 erd.py postgres://readonly@host:5432/dbname[?schema=name]
@@ -18748,7 +18749,7 @@ def main():
         usage='%(prog)s [SOURCE] [options]',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description='''\
-Turn a SQL file, a database, or application code into one interactive ER diagram file.
+Your SQL, database, or code as one interactive ER diagram file.
 
   erdscope demo                                  try it with a sample database
   erdscope schema.sql                            draw a .sql file
