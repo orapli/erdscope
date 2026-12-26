@@ -278,7 +278,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: orapli/erdscope@v0.16.0
+      - uses: orapli/erdscope@v0.17.0
 </code></pre>
 
 <p>リポジトリにある <code>.erdscope.*</code> 設定、Rails の <code>db/schema.rb</code>、モデルのコードを
@@ -289,7 +289,7 @@ jobs:
 <p>MySQL/PostgreSQL サーバーから読めるのは、その時点のスキーマだけです。ジョブの中でマイグレーションを実行し、
 上のスナップショットをコミットしておけば、base ブランチ側のスナップショットが比較相手になります:</p>
 
-<pre><code>      - uses: orapli/erdscope@v0.16.0
+<pre><code>      - uses: orapli/erdscope@v0.17.0
         with:
           args: postgres://postgres:pg@127.0.0.1:5432/app_test   # マイグレーション実行後
           base-snapshot: schema.lock.json</code></pre>
