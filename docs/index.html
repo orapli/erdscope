@@ -1021,7 +1021,7 @@ body.dark .badge-proposed {
 <body>
 <div id="topbar">
   <h1>demo_shop — ERD</h1>
-  <a id="demo-cta" href="https://github.com/orapli/erdscope#readme" target="_blank" rel="noopener">Use it on your schema ↗</a>
+  <a id="demo-cta" href="try.html">Try it with your SQL</a>
   <span class="sep"></span>
   <select id="view-sel" title="Load a saved view"><option value="">Views...</option></select>
   <button id="view-save" class="tb-btn" title="Save the current view (checks, bans, positions, expansion settings) under a name">💾 Save</button>
@@ -5190,7 +5190,7 @@ function showDetails(){
         :(DESC[a.type]||'');
       if(a.inferred) desc+=' (inferred from the FK column name; no association is declared)';
       if(a.db_fk) desc+=' (from a database foreign-key constraint)';
-      if(a.schema_fk) desc+=' (from a foreign-key definition in db/schema.rb)';
+      if(a.schema_fk) desc+=' (from a foreign-key definition in the schema file)';
       if(a.manual) desc+=' (manually declared in the config file)';
       const inView=dispTables.has(a.target);
       const isHidden=hiddenTables.has(a.target);

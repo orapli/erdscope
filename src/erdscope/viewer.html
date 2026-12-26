@@ -5174,7 +5174,7 @@ function showDetails(){
         :(DESC[a.type]||'');
       if(a.inferred) desc+=' (inferred from the FK column name; no association is declared)';
       if(a.db_fk) desc+=' (from a database foreign-key constraint)';
-      if(a.schema_fk) desc+=' (from a foreign-key definition in db/schema.rb)';
+      if(a.schema_fk) desc+=' (from a foreign-key definition in the schema file)';
       if(a.manual) desc+=' (manually declared in the config file)';
       const inView=dispTables.has(a.target);
       const isHidden=hiddenTables.has(a.target);

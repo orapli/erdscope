@@ -216,8 +216,7 @@ HEAD = f"""<title>{PAGE_TITLE}</title>
   font-weight:600;text-decoration:none;white-space:nowrap}}
 #demo-cta:hover{{background:#2563eb}}
 </style>"""
-CTA = ('<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="https://github.com/orapli/erdscope#readme" '
-       'target="_blank" rel="noopener">Use it on your schema ↗</a>')
+CTA = ('<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="try.html">Try it with your SQL</a>')
 out = ROOT / 'docs' / 'index.html'
 html = out.read_text(encoding='utf-8')
 for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop — ERD</h1>', CTA)):

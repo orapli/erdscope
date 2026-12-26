@@ -1,16 +1,18 @@
 def main():
     p = argparse.ArgumentParser(
         description='Generate an interactive ER diagram (and optional Excel table definitions) '
-                    'from a MySQL / PostgreSQL / SQLite database, application code '
+                    'from a MySQL / PostgreSQL / SQLite database, a .sql file, application code '
                     '(Rails / Prisma / Django / SQLAlchemy / Laravel), and/or a config schema '
                     '— any one source is enough')
     p.add_argument('--version', '-V', action='version', version=f'erdscope {__version__}')
     p.add_argument('database',
-                   metavar='mysql://user@host/db | postgres://user@host/db | sqlite:///file.db',
+                   metavar='mysql://user@host/db | postgres://user@host/db | sqlite:///file.db | schema.sql',
                    nargs='?',
                    help='Database connection URL. postgres:// takes an optional '
                         '?schema=name (default public); sqlite:///path/to/app.db reads a '
-                        'local file (no server, nothing to install). MySQL/Postgres can '
+                        'local file (no server, nothing to install). A .sql file with '
+                        'CREATE TABLE statements (pg_dump -s, mysqldump --no-data, ...) '
+                        'works without any database. MySQL/Postgres can '
                         'also be assembled from `engine`/`host`/`port`/`user`/`database` in '
                         'the config file (no password field there — use MYSQL_PWD/PGPASSWORD, '
                         '~/.my.cnf/~/.pgpass, or the interactive prompt). A read-only '
@@ -106,7 +108,7 @@ def main():
                         'without a primary key, foreign keys without an index, foreign '
                         'keys whose type differs from the referenced key, isolated tables. '
                         'Affected tables are marked in the HTML. Index and type checks '
-                        'need a database or db/schema.rb as the source')
+                        'need a database, db/schema.rb or a .sql file as the source')
     p.add_argument('--lint-fail', action='store_true',
                    help='With --lint, exit 1 when there is at least one warning (after '
                         'writing all outputs)')
@@ -241,7 +243,9 @@ def _run_pipeline(args):
     adapter_paths = list(cfg_adapters) + list(getattr(args, 'adapter', []) or [])
     if adapter_paths:
         load_adapter_plugins(adapter_paths)
-    url = args.database or assemble_config_url(config)
+    sql_file = args.database if (args.database or '').lower().endswith('.sql') \
+        and '://' not in args.database else None
+    url = None if sql_file else args.database or assemble_config_url(config)
     # DB is optional now (§10): a schema can also come from --models and/or
     # config.tables. Only a NON-EMPTY url with an unrecognized scheme is an
     # error (a mistyped/wrong argument); a missing url just skips the DB layer.
@@ -293,9 +297,9 @@ def _run_pipeline(args):
     # ── valid-input check (§10): at least one SCHEMA source (DB / Framework /
     #    config.tables / config.sources). relations alone is not a source — it
     #    needs a base. ──
-    if not (url or models_list or config_tables or config_sources):
+    if not (url or sql_file or models_list or config_tables or config_sources):
         sys.exit('Error: no schema input. Provide at least one of: a database URL '
-                 '(mysql:// or postgres://) as the argument or config `database`; '
+                 '(mysql:// or postgres://) as the argument or config `database`; a .sql file; '
                  '--models pointing at a Rails/Prisma/Django project; a config `sources` '
                  'entry; or a config file with a `tables:` section.')
 
@@ -315,7 +319,7 @@ def _run_pipeline(args):
     # then dispatch through the source-type registry. Cross-kind priority still
     # comes from _PHYSICAL_RANK/_LOGICAL_RANK, not list order, so a schema
     # layer listed before a framework layer still resolves ties correctly.
-    specs = normalize_input_specs(models_list, config_sources)
+    specs = normalize_input_specs(models_list, config_sources, sql_file)
     layers += run_input_specs(specs, args.table_map)
     fw_root = specs[0]['path'] if specs else None  # first spec drives the title fallback (§10)
 

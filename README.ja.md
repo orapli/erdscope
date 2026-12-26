@@ -8,7 +8,7 @@
   [![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB)](https://pypi.org/project/erdscope/)
   [![License](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
 
-  [ライブデモ](https://orapli.github.io/erdscope/) · [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html) · [日本語マニュアル](https://orapli.github.io/erdscope/manual.ja.html) · [English README](README.md)
+  **[SQLを貼って試す](https://orapli.github.io/erdscope/try.html?lang=ja)** · [ライブデモ](https://orapli.github.io/erdscope/) · [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html) · [日本語マニュアル](https://orapli.github.io/erdscope/manual.ja.html) · [English README](README.md)
 </div>
 
 erdscopeは、**自己完結型のインタラクティブなER図**と、必要に応じて
@@ -26,6 +26,9 @@ erdscope demo
 `uvx erdscope demo`でインストールせずに試せます。
 
 [![erdscopeが生成したインタラクティブなER図](docs/screenshot.png)](https://orapli.github.io/erdscope/)
+
+**インストール不要:** [`CREATE TABLE`文を貼る](https://orapli.github.io/erdscope/try.html?lang=ja)だけで、
+ブラウザでER図を操作できます。SQLはページの中で読み取り、どこにも送信しません。
 
 ## こんな場面で役立ちます
 
@@ -59,6 +62,7 @@ erdscope demo
 | 入力元 | erdscopeが読み取るもの | 向いている用途 |
 |---|---|---|
 | **データベース** | MySQL、PostgreSQL、SQLiteのカタログ | 実際にデプロイされているスキーマの調査 |
+| **`.sql`ファイル** | MySQL、PostgreSQL、SQLite、SQL Serverの`CREATE TABLE`文 | まず試したいとき、データベースに接続できないとき |
 | **アプリケーションコード** | Rails、Prisma、Django、SQLAlchemy、Laravelプロジェクト | データベースへ接続せずにプロジェクトをレビュー |
 | **設定ファイル** | JSONまたはYAMLの入力宣言、テーブル、リレーション、ノート、グループ | 設定の再利用、スキーマ設計、ドキュメントの追加 |
 
@@ -84,6 +88,16 @@ MySQLでも同じ形式を使えます。SQLiteはドライバー不要で、Pyt
 ```bash
 erdscope sqlite:///path/to/app.db -o schema.html
 ```
+
+### `.sql`ファイルを読み込む
+
+```bash
+pg_dump -s myapp > schema.sql        # または: mysqldump --no-data myapp > schema.sql
+erdscope schema.sql -o schema.html
+```
+
+ダンプのほか、SQL Serverのスクリプト、Railsの`structure.sql`、手書きのDDLも読めます。ファイルは
+読むだけで実行はせず、使えなかった箇所は行番号付きで知らせます。
 
 ### データベースなしでアプリケーションモデルをレビューする
 
@@ -238,7 +252,8 @@ python3 erd.py demo
 
 ## 対応する入力
 
-erdscopeは、MySQL 8.4、PostgreSQL 16、CPython同梱のSQLite、Rails 7.x/8.x
+erdscopeは、MySQL 8.4、PostgreSQL 16、CPython同梱のSQLite、
+MySQL・PostgreSQL・SQLite・SQL Serverの`.sql`ファイル、Rails 7.x/8.x
 プロジェクト、Prisma 5/6のスキーマ、Django 4.2/5.xのモデル、SQLAlchemy宣言的モデル
 （従来型・2.0スタイル両方）、Laravel Eloquentモデルでテストされています。
 詳しい条件とパーサーの対応範囲は、

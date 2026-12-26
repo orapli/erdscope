@@ -41,10 +41,15 @@ def _mermaid_er_type_builder(spec, table_map):
     return mermaid_er_provider(spec['path'], given=spec['given'])
 
 
+def _sql_type_builder(spec, table_map):
+    return sql_provider(spec['path'], given=spec['given'])
+
+
 SOURCE_TYPES = {
     'rails.schema': _rails_schema_type_builder,
     'dbml': _dbml_type_builder,
     'mermaid.er': _mermaid_er_type_builder,
+    'sql': _sql_type_builder,
 }
 
 # Source types whose path must be an existing FILE, not a directory (D4) —
@@ -52,7 +57,7 @@ SOURCE_TYPES = {
 # message (a directory is the mistake someone makes when they meant the
 # containing project, or copy-pasted a `rails.models` path by habit).
 _FILE_SOURCE_TYPES = {'rails.schema': 'a schema.rb file', 'dbml': 'a .dbml file',
-                      'mermaid.er': 'a .mmd/.mermaid file'}
+                      'mermaid.er': 'a .mmd/.mermaid file', 'sql': 'a .sql file'}
 
 
 def _models_type_builder(overlay_cls):
@@ -140,7 +145,7 @@ def _expand_rails_project(spec):
     return expanded
 
 
-def normalize_input_specs(models_list, config_sources):
+def normalize_input_specs(models_list, config_sources, sql_file=None):
     """Build the deterministic, ordered InputSpec list merge_ir's layers come
     from (D4): config `sources` first, in declared order (a `rails.project`
     entry expands in place to its rails.schema/rails.models pair — see
@@ -149,9 +154,13 @@ def normalize_input_specs(models_list, config_sources):
     type None — auto-detected at dispatch), preserving their given order.
     Later entries win same-kind merge ties (existing merge rule); CLI
     --models sorting after config `sources` is consistent with "CLI wins
-    over config". Each spec keeps the user's original path STRING alongside
+    over config". `sql_file`, a .sql path given in place of the database URL,
+    comes first. Each spec keeps the user's original path STRING alongside
     the resolved Path (see the InputSpec shape note above)."""
     specs = []
+    if sql_file:
+        specs.append({'id': 'sql', 'type': 'sql', 'given': sql_file,
+                      'path': Path(sql_file).expanduser().resolve(), 'allow_empty': False})
     for s in config_sources:
         spec = {'id': s['id'], 'type': s['type'], 'given': s['path'],
                 'path': Path(s['path']).expanduser().resolve(),
@@ -218,6 +227,8 @@ def _source_type_expects(type_name):
         return 'a db/schema.rb with create_table blocks'
     if type_name == 'dbml':
         return 'a .dbml file with Table blocks'
+    if type_name == 'sql':
+        return 'a .sql file with CREATE TABLE statements'
     if type_name == 'mermaid.er':
         return 'a .mmd/.mermaid file with an erDiagram (entity blocks and/or relationships)'
     for cls in FRAMEWORK_OVERLAYS:
@@ -253,12 +264,14 @@ def _run_untyped_spec(spec, table_map):
         print(f'Merged {result["source"]["provider"]} {_progress_noun(result)} from {given}',
               file=sys.stderr)
         return result
+    if path.is_file() and path.suffix.lower() == '.sql':
+        return _run_typed_spec({**spec, 'type': 'sql'}, table_map)
     matches = framework_overlays_matching(path)
     if not matches:
         model_types = ', '.join(n for n in known_source_type_names() if n.endswith('.models'))
         sys.exit(f'Error: could not detect the code kind at {given} '
-                 f'(registered model types: {model_types or "none"}; db/schema.rb is also '
-                 'auto-detected — declare `sources[].type` in the config to be explicit)')
+                 f'(registered model types: {model_types or "none"}; db/schema.rb and .sql '
+                 'files are also auto-detected — declare `sources[].type` in the config to be explicit)')
     winner = matches[0]
     if len(matches) > 1:
         names = ', '.join(c.name for c in matches)

@@ -266,6 +266,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <a class="sec" href="#troubleshooting">トラブルシューティング</a>
   <a class="sec" href="#extending">拡張</a>
   <span class="nav-sep"></span>
+  <a class="util" href="try.html?lang=ja">SQLを貼って試す</a>
   <a class="util" href="index.html">ライブデモ</a>
   <a class="util" href="recipes.ja.html">レシピ集</a>
   <a class="util" href="https://github.com/orapli/erdscope">GitHub</a>
@@ -408,7 +409,10 @@ erdscope mysql://readonly@127.0.0.1:3306/myapp_production \
 erdscope postgres://readonly@127.0.0.1:5432/myapp_production -o erd.html
 
 # SQLite: ファイルを指すだけ — サーバー不要、インストール不要
-erdscope sqlite:///path/to/app.db -o erd.html</code></pre>
+erdscope sqlite:///path/to/app.db -o erd.html
+
+# 接続できるデータベースがないとき: CREATE TABLE 文の入った .sql ファイル
+erdscope schema.sql -o erd.html</code></pre>
 </div>
 <p>生成された <code>erd.html</code> を任意のブラウザで開いてください — すべてが1ファイルに内包されている
 ので、メールで送ったり、Wiki にコミットしたり、共有ドライブに置いたりできます。</p>
@@ -487,9 +491,10 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <tr><td>PostgreSQL</td><td><strong>16</strong> — CI 上の実サーバー統合テスト（<code>pg_catalog</code>/<code>information_schema</code>）</td></tr>
 <tr><td>SQLite</td><td>CPython 同梱の <code>sqlite3</code> モジュール（サポート対象の 3.x すべて）</td></tr>
 <tr><td>Rails <code>schema.rb</code></td><td>Rails <strong>7.x / 8.x</strong> が出力する形式（<code>ActiveRecord::Schema[7.x]</code>、および旧来のバージョン表記なしヘッダー）</td></tr>
-<tr><td>Rails モデル</td><td>Rails <strong>7.x / 8.x</strong> 時点のアソシエーション DSL — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>、<code>through:</code>、<code>polymorphic:</code>、STI、concern、独自基底クラス。Mastodon の実コードベースでも動作確認済み。動的に計算される定義（および <code>structure.sql</code>）は対象外</td></tr>
+<tr><td>Rails モデル</td><td>Rails <strong>7.x / 8.x</strong> 時点のアソシエーション DSL — <code>has_many</code>/<code>has_one</code>/<code>belongs_to</code>/<code>has_and_belongs_to_many</code>/<code>delegated_type</code>、<code>through:</code>、<code>polymorphic:</code>、STI、concern、独自基底クラス。Mastodon の実コードベースでも動作確認済み。動的に計算される定義は対象外（<code>structure.sql</code> は <code>.sql</code> ファイルとして読み込めます）</td></tr>
 <tr><td>Prisma</td><td>Prisma <strong>5 / 6</strong> 時点のスキーマ言語 — <code>@map</code>/<code>@@map</code>、enum、名前付きリレーション、暗黙・明示の多対多、自己参照、複合 <code>@@id</code>/<code>@@unique</code>、<code>@@schema</code></td></tr>
 <tr><td>Django</td><td>Django <strong>4.2 / 5.x</strong> 時点のモデル — FK / OneToOne / M2M（<code>through=</code> 含む）、抽象基底、<code>db_table</code>/<code>db_column</code>、<code>GenericForeignKey</code>（ポリモーフィックのマーカーとして保持）。swappable な <code>AUTH_USER_MODEL</code> への FK はカラムを保持しエッジのみスキップ</td></tr>
+<tr><td>SQL ファイル（<code>schema.sql</code>、<code>sources[].type: sql</code>）</td><td><code>pg_dump</code> 16、<code>mysqldump</code>（MariaDB）、<code>sqlite3 .schema</code> が出力する <code>CREATE TABLE</code>・<code>ALTER TABLE</code>・<code>CREATE INDEX</code>・<code>COMMENT ON</code>、および SQL Server のスクリプトと手書きの DDL</td></tr>
 <tr><td>DBML（<code>sources[].type: dbml</code>）</td><td><a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> に記載の構文 — <code>Table</code>/カラム設定（<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/インライン <code>ref</code>）、<code>indexes { (a, b) [pk] }</code> による複合主キー、独立文・ブロック双方の <code>Ref</code>（4種類のシンボルすべて）、<code>Enum</code>（認識はするが素通り）。<code>TableGroup</code>・独立した <code>Note</code> オブジェクト・複合（複数カラム）<code>Ref</code> は今回のスコープ外 — <a href="#input-sources">型付き入力ソース</a>参照</td></tr>
 <tr><td>Mermaid <code>erDiagram</code>（<code>sources[].type: mermaid.er</code>）</td><td><a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram 構文</a> — エンティティブロック（<code>PK</code>/<code>FK</code>/<code>UK</code>、クォート付きコメント）とリレーション行（実線・破線を問わずcrow's-foot記法の全組み合わせ）。単体の <code>.mmd</code>/<code>.mermaid</code> ファイルのみ対応 — Markdown フェンス抽出は未対応</td></tr>
 <tr><td>SQLAlchemy（<code>sources[].type: sqlalchemy.models</code>）</td><td>従来型 <code>declarative_base()</code>・2.0 <code>DeclarativeBase</code> 両スタイルの宣言的モデル — 型オブジェクト明示の <code>Column(...)</code>/<code>mapped_column(...)</code>、<code>ForeignKey</code>、<code>relationship(secondary=...)</code> の多対多。静的 AST 解析のみ（モデルを import しない）。2.0 の型注釈のみのカラム・関連は <code>Mapped[...]</code> から読み取り（型・null 許可・対象クラス・多重度）</td></tr>
@@ -557,7 +562,7 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <code>--models</code>／設定の <code>models</code> は、パスがどんな種類のプロジェクトかを自動判別します
 （Rails の <code>app/models</code> ディレクトリ、<code>schema.prisma</code>、Django プロジェクト、
 Laravel アプリ、SQLAlchemy モデルのディレクトリ — パスがファイルの場合、<code>db/schema.rb</code>
-（Rails の静的スキーマダンプ）であることも判別します）。
+（Rails の静的スキーマダンプ）や <a href="#sql-files"><code>.sql</code> ファイル</a>であることも判別します）。
 設定ファイル専用の <code>sources:</code> キーは、これに代わる型指定の方法です — <code>{ id, type, path }</code>
 オブジェクトのリストで、各エントリが自分の <code>type</code> を名乗るため判別が一切不要になります。
 <code>models</code> とは独立していて、両方指定すればどちらも適用されます（順序は <code>sources</code>
@@ -623,6 +628,18 @@ sources:
 生の DB FK の機械的な名前よりも優先されます。<code>schema.rb</code> 由来の外部キーをモデルの
 <code>belongs_to</code> も宣言している場合は、1本のエッジにマージされ（モデル側の名前が採用され、来歴は
 <code>declared</code> になります）— これは実 DB FK に対してすでに行われているのと同じ調停です。
+</p>
+<p id="sql-files">
+<strong><code>sql</code></strong> は <code>.sql</code> ファイルを読み込みます。<code>pg_dump -s</code>、
+<code>mysqldump --no-data</code>、SQLite の <code>.schema</code>、SQL Server のスクリプト、Rails の
+<code>structure.sql</code>、手書きの DDL に対応しています。データベース URL の代わりに渡す
+（<code>erdscope schema.sql</code>）ほか、<code>--models schema.sql</code>、またはここで
+<code>type: sql</code> として指定できます。ファイルは読むだけで、実行はしません。<code>CREATE TABLE</code>・
+<code>ALTER TABLE</code>・<code>CREATE INDEX</code>・<code>COMMENT ON</code> を上から順に読み、テーブル、カラム、
+デフォルト値、コメント、キー、インデックス、外部キーを取り出します。データ、関数、ビュー、パーティションは対象外です。
+ファイル内にないテーブルへの参照など、使えなかった箇所は行番号付きで警告します。複数カラムの外部キーはカラムごとに
+1本の関連として描き、式インデックスは省きます。優先順位は <code>rails.schema</code> と同じです。インストールせずに
+試すには<a href="try.html?lang=ja">ブラウザ用ページ</a>を使ってください。SQL の読み方は同じで、何も送信しません。
 </p>
 <p>
 <strong><code>dbml</code></strong> は <a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">DBML</a> ファイルをテキスト解析だけで静的に解析します — テーブル・カラム・
@@ -930,11 +947,11 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <pre><code>erdscope [mysql://user@host/db | postgres://user@host/db | sqlite:///file.db | demo] [options]</code></pre>
 <table>
 <tr><th>引数</th><th>説明</th></tr>
-<tr><td><code>mysql://…</code>、<code>postgres://…</code>、または <code>sqlite:///…</code></td><td>位置引数。データベース接続 URL。<code>postgres://</code> は任意の <code>?schema=name</code>（デフォルト <code>public</code>）を受け付けます。<code>postgresql://</code> という表記も使えます。<code>sqlite:///path/to/app.db</code> は標準ライブラリの <code>sqlite3</code> でローカルファイルを読みます（サーバー不要・インストール不要）。MySQL/PostgreSQL/SQLite は設定ファイルの <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> から組み立てることもできます（パスワード用のフィールドはありません。<code>engine: sqlite</code> の場合 <code>database</code> はファイルパスで <code>host</code>/<code>port</code>/<code>user</code> は指定できません — <a href="#config-file">設定ファイル</a>参照）。</td></tr>
+<tr><td><code>mysql://…</code>、<code>postgres://…</code>、<code>sqlite:///…</code>、または <code>schema.sql</code></td><td>位置引数。データベース接続 URL、または <code>CREATE TABLE</code> 文の入った <code>.sql</code> ファイル（<a href="#sql-files">SQL ファイル</a>参照）。<code>postgres://</code> は任意の <code>?schema=name</code>（デフォルト <code>public</code>）を受け付けます。<code>postgresql://</code> という表記も使えます。<code>sqlite:///path/to/app.db</code> は標準ライブラリの <code>sqlite3</code> でローカルファイルを読みます（サーバー不要・インストール不要）。MySQL/PostgreSQL/SQLite は設定ファイルの <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> から組み立てることもできます（パスワード用のフィールドはありません。<code>engine: sqlite</code> の場合 <code>database</code> はファイルパスで <code>host</code>/<code>port</code>/<code>user</code> は指定できません — <a href="#config-file">設定ファイル</a>参照）。</td></tr>
 <tr><td><code>demo</code></td><td>位置引数。実際のデータベースの代わりに、同梱のサンプル e コマースデータベースから生成します — 一時ディレクトリに使い捨ての SQLite コピーを作成し、通常のパイプラインを実行して、結果をブラウザで開きます。この表の他のオプションもすべて併用できます。設定ファイルの自動検出は強制的に無効化され、明示的な <code>--config</code> 指定も警告付きで無視されるため、カレントディレクトリの状態に関わらずデモは常に同じ結果になります。デフォルトの出力先は（<code>erd.html</code> ではなく）<code>erd_demo.html</code> なので、通常実行の出力を上書きしません</td></tr>
 <tr><td><code>-o, --output OUTPUT</code></td><td>出力 HTML ファイル（デフォルト: <code>erd.html</code>）</td></tr>
 <tr><td><code>--no-html</code></td><td>HTML 図を一切生成せず、指定した他の出力だけを書き出します — <code>--emit-*</code> ファイルや <code>--excel</code> ワークブックの生成が目的の CI 実行で便利です。<code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> のいずれか1つ以上が必須で、指定がないと何も出力されないためエラー終了します。<code>-o/--output</code> とは併用不可</td></tr>
-<tr><td><code>--models PATH</code></td><td>アプリケーションコードから解析した関連セマンティクスをマージ: Rails プロジェクト（または <code>app/models</code> ディレクトリ）、<code>schema.prisma</code>、Django プロジェクト、SQLAlchemy のモデルディレクトリ、Laravel の <code>app/Models</code> ディレクトリ、または Rails の <code>db/schema.rb</code> ファイル — ソースは自動判別されます。繰り返し指定して複数のフレームワークをマージできます（競合時は後に指定した方が優先）。曖昧さのない、型を明示した代替手段については設定の<a href="#input-sources"><code>sources:</code></a>を参照してください</td></tr>
+<tr><td><code>--models PATH</code></td><td>アプリケーションコードから解析した関連セマンティクスをマージ: Rails プロジェクト（または <code>app/models</code> ディレクトリ）、<code>schema.prisma</code>、Django プロジェクト、SQLAlchemy のモデルディレクトリ、Laravel の <code>app/Models</code> ディレクトリ、Rails の <code>db/schema.rb</code> ファイル、または <code>.sql</code> ファイル — ソースは自動判別されます。繰り返し指定して複数のフレームワークをマージできます（競合時は後に指定した方が優先）。曖昧さのない、型を明示した代替手段については設定の<a href="#input-sources"><code>sources:</code></a>を参照してください</td></tr>
 <tr><td><code>--adapter PATH</code></td><td>独自のデータベースアダプタ（<code>DBAdapter</code>）やフレームワークオーバーレイ（<code>FrameworkOverlay</code>）を登録する Python プラグインを読み込みます — <a href="#extending">拡張</a>を参照。繰り返し指定可。config の <code>adapters</code> でも指定できます</td></tr>
 <tr><td><code>--excel FILE.xlsx</code></td><td>テーブル定義書も出力: 概要シート＋テーブルごとのシート</td></tr>
 <tr><td><code>--excel-template FILE.xlsx</code></td><td>ワークブックの色/フォント/罫線をテンプレート <code>.xlsx</code> から上書き — 5セル契約については<a href="#excel-template">エクスポート</a>を参照。<code>--excel</code> なしでは効果がなく（警告が出ます）</td></tr>
@@ -1128,7 +1145,7 @@ Auto-expand をオフにした後も画面に残っている（KEPT）テーブ�
 <p>図には3種類の関連が反映されますが、キャンバス上の線のスタイルは<strong>2種類</strong>しかなく、
 残りは Details ペインのバッジで区別されます。</p>
 <ul>
-<li><strong>実線</strong> — デフォルト: <code>--models</code> による宣言済みの association、実際の DB FK 制約、または Rails の <code>db/schema.rb</code> から静的に解析された外部キー（<a href="#input-sources"><code>sources[].type: rails.schema</code></a>）。キャンバス上ではこの3つとも同じ見た目です。Details ペインの関連一覧では、制約に基づくエッジには <span class="badge badge-dbfk">DB FK</span> バッジ、<code>schema.rb</code> 由来のエッジには <span class="badge badge-schemafk">schema FK</span> バッジが付き、単なる宣言済み association にはバッジが付きません。</li>
+<li><strong>実線</strong> — デフォルト: <code>--models</code> による宣言済みの association、実際の DB FK 制約、または Rails の <code>db/schema.rb</code> （<a href="#input-sources"><code>sources[].type: rails.schema</code></a>）や <code>.sql</code> ファイルから静的に解析された外部キー。キャンバス上ではこの3つとも同じ見た目です。Details ペインの関連一覧では、制約に基づくエッジには <span class="badge badge-dbfk">DB FK</span> バッジ、<code>schema.rb</code> や <code>.sql</code> ファイル由来のエッジには <span class="badge badge-schemafk">schema FK</span> バッジが付き、単なる宣言済み association にはバッジが付きません。</li>
 <li><strong>破線</strong> — 多対多の関連（join テーブル経由でしか到達できないもの / <code>has_and_belongs_to_many</code> / <code>through</code>。直接の <code>belongs_to</code>/<code>has_one</code> がない場合）。</li>
 <li><strong>薄い点線</strong> — <code>--infer-fk</code> による名前ベースの推測。そのエッジを支える association がすべて推測によるものである場合のみ表示されます。Details ペインには <span class="badge badge-inf">inferred</span> バッジが付きます。カラム一覧の「FK」バッジは、推測だけでは<em>決して</em>付与されません — 実際の association がある場合のみです。</li>
 </ul>
@@ -1517,7 +1534,7 @@ PNG と SVG は通常どおり使えます。</p>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>参照先の主キーと型が違う外部キーカラム（例: <code>integer</code> → <code>bigint</code>）</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>ほかのどのテーブルとも関連がないテーブル</td></tr>
 </table>
-<p>外部キーの2つのルールには、データベースまたは <code>db/schema.rb</code> の入力が必要です。アプリケーション
+<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、<code>.sql</code> ファイルのいずれかの入力が必要です。アプリケーション
 コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
 表示されます。<code>missing-primary-key</code> も、アプリケーションコードにしか現れないテーブルは対象外です。
 <code>schema.rb</code> では、省略された <code>id</code> が <code>integer</code>（SQLite や古い Rails）か

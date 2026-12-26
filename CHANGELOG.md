@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   committed snapshot (`base-snapshot`).
 - **`--diff-format markdown`.** The same report for other CI systems: Markdown
   with a Mermaid diagram that GitHub and GitLab draw in place.
+- **`.sql` files as input.** `erdscope schema.sql` draws the tables of a file with
+  `CREATE TABLE` statements: `pg_dump -s`, `mysqldump --no-data`, SQLite's `.schema`,
+  SQL Server scripts, Rails' `structure.sql` or hand-written DDL. No database is
+  needed and nothing is executed. Also available as `--models schema.sql` and as the
+  config source type `sql`; `--lint` checks its indexes and types.
+- **A page to try it in the browser.** [try.html](https://orapli.github.io/erdscope/try.html)
+  turns pasted SQL into the diagram without installing anything, in English and
+  Japanese. The SQL stays in the browser: the page's own policy blocks requests.
 - **Viewer: works on phones and tablets.** Drag pans, pinch zooms, a tap selects
   and a double-tap focuses; a selected table can be dragged. Up to 760px wide,
   the diagram fills the screen and the table list and details open over it.
@@ -34,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Viewer: dark mode follows the system setting** until 🌙 is used.
 - **Viewer:** "Exit focus" is shown only in focus mode, active toolbar buttons are
   less heavy, and the dimmed text in the top bar is readable.
+
+### Fixed
+
+- **SQLite: every index is read.** Only one index per table reached the diagram, so
+  `--lint` could report an indexed foreign key as unindexed, and a 1:1 relation could
+  be shown as many-to-one.
 
 ## [0.15.0] - 2026-12-26
 

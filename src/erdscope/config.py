@@ -679,6 +679,8 @@ def _framework_project_name(mroot):
     basename."""
     p = mroot
     if p.is_file():                                    # e.g. .../schema.prisma
+        if p.suffix.lower() == '.sql':
+            return p.stem                              # shop.sql -> "shop"
         if p.name == 'schema.rb' and p.parent.name == 'db':  # .../<proj>/db/schema.rb
             p = p.parent.parent
         else:

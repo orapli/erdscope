@@ -68,7 +68,8 @@ def parse_sqlite(url):
                     print(f"Warning: table {tname!r} has a composite foreign key "
                           f"({', '.join(cols_)}); it is shown as one edge per column; "
                           f"composite FKs are not yet supported", file=sys.stderr)
-            for irow in cur.execute(f'PRAGMA index_list("{q}")'):
+            # fetchall: index_info below reuses the cursor, which would end this loop
+            for irow in cur.execute(f'PRAGMA index_list("{q}")').fetchall():
                 iname, unique = irow[1], irow[2]
                 partial = len(irow) > 4 and bool(irow[4])  # `partial` column (SQLite >= 3.8.9)
                 iq = iname.replace('"', '""')
