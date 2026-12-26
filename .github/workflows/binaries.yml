@@ -1,0 +1,84 @@
+# Prototype: builds erdscope with Python inside, for people who have no
+# Python, and measures its size and speed. It publishes nothing; the builds
+# are workflow artifacts.
+name: Binaries (prototype)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/project-thread-zv4rfp']
+    paths: ['.github/workflows/binaries.yml', 'benchmarks/bench_startup.py']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: macos-arm64, os: macos-15 }
+          - { name: macos-x64, os: macos-15-intel }
+          - { name: windows-x64, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install pyinstaller==6.22.3 "psycopg[binary]" PyMySQL PyYAML
+
+      - name: Build a single file and a folder
+        run: |
+          set -eu
+          for mode in onefile onedir; do
+            pyinstaller -y --$mode --name erdscope --distpath dist/$mode \
+              --workpath build/$mode --specpath build \
+              --hidden-import pymysql --hidden-import yaml --hidden-import psycopg \
+              --collect-all psycopg_binary erd.py
+          done
+          python -c "import shutil; shutil.make_archive('dist/onedir', 'gztar', 'dist/onedir')"
+
+      - name: The database drivers and YAML are inside
+        # An unreachable server must give a connection error, not "no driver".
+        run: |
+          set -u
+          app=dist/onefile/erdscope
+          for url in postgres://u:p@127.0.0.1:1/x mysql://u:p@127.0.0.1:1/x; do
+            out=$($app "$url" -o x.html 2>&1)
+            echo "$out"
+            echo "$out" | grep -q "could not connect" || exit 1
+          done
+          $app demo --no-open -o demo.html --emit-config demo.yml && test -s demo.html && test -s demo.yml
+
+      - name: Measure
+        run: |
+          set -eu
+          pip install --quiet .
+          {
+            echo "## ${{ matrix.name }}"
+            python benchmarks/bench_startup.py --build "erd.py=python erd.py" \
+              --build "pip install=erdscope" \
+              --build "single file=dist/onefile/erdscope" \
+              --build "folder=dist/onedir/erdscope/erdscope"
+            echo
+            python - <<'PY'
+          from pathlib import Path
+          one = next(Path('dist/onefile').iterdir())
+          folder = sum(f.stat().st_size for f in Path('dist/onedir').rglob('*') if f.is_file())
+          for name, size in [('single file', one.stat().st_size), ('folder', folder),
+                             ('folder, .tar.gz', Path('dist/onedir.tar.gz').stat().st_size)]:
+              print(f'- {name}: {size / 1e6:.1f} MB')
+          PY
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erdscope-${{ matrix.name }}
+          path: dist/onefile/
+          retention-days: 14
