@@ -29,6 +29,30 @@ erdscope demo
 サンプルのショップER図がブラウザで開きます。[uv](https://docs.astral.sh/uv/)があれば、
 `uvx erdscope demo`でインストールせずに試せます。
 
+<details>
+<summary><b>Pythonがない場合: Python不要の版をダウンロード</b></summary>
+
+0.15.0より後の[リリース](https://github.com/orapli/erdscope/releases/latest)には、
+Pythonとデータベースドライバーを同梱した版が付きます。
+
+```bash
+# macOS (Appleシリコン。Intelは macos-x64)とLinux(linux-x64 または linux-arm64)
+curl -L https://github.com/orapli/erdscope/releases/latest/download/erdscope-macos-arm64.tar.gz | tar xz
+./erdscope/erdscope demo
+```
+
+```powershell
+# Windows
+curl.exe -LO https://github.com/orapli/erdscope/releases/latest/download/erdscope-windows-x64.zip
+tar -xf erdscope-windows-x64.zip
+.\erdscope\erdscope demo
+```
+
+ブラウザでダウンロードすると、署名がないため、macOSやWindowsが開発元を確認できないと
+警告することがあります。チェックサムはリリースの`SHA256SUMS`にあります。
+
+</details>
+
 [![erdscopeが生成したインタラクティブなER図](docs/screenshot.png)](https://orapli.github.io/erdscope/)
 
 ## こんな場面で役立ちます

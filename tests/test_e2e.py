@@ -6227,6 +6227,38 @@ class TestLaneRouting(unittest.TestCase):
         self.assertGreater(res['changed'], 0)
         self.assertEqual((res['wrong'], res['hits']), (0, 0))
 
+    def test_obstacle_index_agrees_with_checking_every_table(self):
+        # the grid is only a shortcut: same hits and distances as a plain loop
+        bad = self.page.evaluate("""() => {
+            let seed = 7;
+            const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 * n;
+            const ts = getDisplayTables(), bad = [];
+            let hits = 0;
+            for (const spread of [300, 1500, 9000]) {
+                ts.forEach(t => { nodePos[t] = {x: rnd(spread), y: rnd(spread)}; });
+                nodePos[ts[0]] = {x: spread * 20, y: 0}; // one table far out
+                edgeObstacles = ts;
+                withObstacles(() => { for (let n = 0; n < 1500; n++) {
+                    const e = {source: ts[n % ts.length], target: ts[(n + 1) % ts.length]};
+                    const a = {x: rnd(spread * 1.4) - spread * .2, y: rnd(spread * 1.4) - spread * .2};
+                    // slanted, vertical, horizontal, nearly vertical
+                    const b = [{x: rnd(spread), y: rnd(spread)}, {x: a.x, y: rnd(spread)},
+                               {x: rnd(spread), y: a.y}, {x: a.x + 1e-7, y: rnd(spread)}][n % 4];
+                    const boxes = ts.filter(t => t !== e.source && t !== e.target).map(edgeExpandedBox);
+                    const hit = boxes.some(x => segmentHitsBox(a.x, a.y, b.x, b.y, x));
+                    const gap = hit ? 0 : Math.min(...boxes.map(x => Math.hypot(
+                        Math.max(0, x.x0 - Math.max(a.x, b.x), Math.min(a.x, b.x) - x.x1),
+                        Math.max(0, x.y0 - Math.max(a.y, b.y), Math.min(a.y, b.y) - x.y1))));
+                    hits += hit;
+                    if (polylineHitsObstacles([a, b], e) !== hit
+                        || polylineMinClearance([a, b], e) !== gap) bad.push([spread, n]);
+                } });
+            }
+            return {bad, hits};
+        }""")
+        self.assertEqual(bad['bad'], [])
+        self.assertGreater(bad['hits'], 100)
+
     def test_edges_that_cannot_be_planned_are_still_drawn(self):
         # overlapping tables leave no free port
         n = self.page.evaluate("""() => {

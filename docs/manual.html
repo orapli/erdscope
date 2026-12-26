@@ -463,7 +463,12 @@ to the <code>erdscope</code> command used throughout this manual:
 <pre><code>curl -O https://raw.githubusercontent.com/orapli/erdscope/main/erd.py
 python3 erd.py mysql://readonly@127.0.0.1:3306/myapp -o erd.html</code></pre>
 </div>
-<p>Requirements: <strong>Python 3.9+</strong>, nothing else, strictly speaking. Two libraries make the tool
+<p id="binaries"><strong>No Python?</strong> <a href="https://github.com/orapli/erdscope/releases/latest">Releases</a> after 0.15.0 include archives for
+Windows, macOS and Linux with Python, the MySQL and PostgreSQL drivers and YAML support inside. Unpack one
+and run <code>erdscope/erdscope</code>; every option in this manual works the same. Two limits: an
+<code>--adapter</code> plugin can only import what is in the archive, and the files are not signed, so macOS and
+Windows may warn about them when they come from a browser.</p>
+<p>Requirements otherwise: <strong>Python 3.9+</strong>, nothing else, strictly speaking. Two libraries make the tool
 nicer to use but are entirely optional — erdscope degrades gracefully when they're missing.
 With the pip package, extras pull them in for you: <code>pip install 'erdscope[mysql]'</code> (PyMySQL),
 <code>'erdscope[postgres]'</code> (psycopg), <code>'erdscope[yaml]'</code> (PyYAML), or

@@ -1,0 +1,70 @@
+# Builds erdscope with Python inside for each system and tries it out. The
+# archives become workflow artifacts; release.yml attaches them to a release.
+name: Binaries
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/binaries.yml', 'tools/build_binary.py']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build
+        # uv's Python also runs on older Linux and macOS versions than the
+        # runner's own, and so does what is built with it.
+        run: |
+          pip install uv
+          uv venv --managed-python --python 3.13 "$RUNNER_TEMP/build"
+          python=$(ls "$RUNNER_TEMP"/build/bin/python "$RUNNER_TEMP"/build/Scripts/python.exe 2>/dev/null || true)
+          uv pip install --python "$python" pyinstaller==6.22.3 "psycopg[binary]" PyMySQL PyYAML
+          "$python" tools/build_binary.py
+
+      - name: Unpack and try it
+        # Without Python on the PATH. An unreachable server must give a
+        # connection error, not "no driver".
+        run: |
+          mkdir "$RUNNER_TEMP/try"
+          python -c "import shutil, sys; shutil.unpack_archive(*sys.argv[1:])" dist/erdscope-* "$RUNNER_TEMP/try"
+          cd "$RUNNER_TEMP/try"
+          app=$PWD/erdscope/erdscope
+          export PATH=/usr/bin:/bin
+          "$app" --version
+          "$app" demo --no-open -o demo.html --emit-config demo.yml
+          test -s demo.html
+          test -s demo.yml
+          for url in postgres://u:p@127.0.0.1:1/x mysql://u:p@127.0.0.1:1/x; do
+            out=$("$app" "$url" -o x.html 2>&1) || true  # it must fail
+            echo "$out"
+            grep -q "could not connect" <<< "$out"
+          done
+
+      - name: Start time
+        run: |
+          pip install --quiet .
+          python benchmarks/bench_startup.py --build "pip install=erdscope" \
+            --build "download=$(python -c 'import os, pathlib; print(pathlib.Path(os.environ["RUNNER_TEMP"], "try/erdscope/erdscope").as_posix())')" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.os }}
+          path: dist/erdscope-*
+          retention-days: 14
