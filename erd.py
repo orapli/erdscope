@@ -5,14 +5,14 @@ Reads MySQL / PostgreSQL / SQLite, .sql files, application code, or a config
 schema; can also write Excel table definitions.
 Usage:
     python3 erd.py mysql://readonly@host:3306/dbname [-o erd.html]
-    python3 erd.py postgres://readonly@host:5432/dbname[?schema=name]
+    python3 erd.py postgres://readonly@host:5432/dbname[?schema=name|a,b|*]
     python3 erd.py sqlite:///path/to/app.db [--excel defs.xlsx]
     python3 erd.py schema.sql                # CREATE TABLE statements, any dialect
     python3 erd.py --models /path/to/app     # code only — no database needed
     python3 erd.py demo                      # bundled sample, no DB of your own
 
 Any one of three sources is enough: a database, application code
-(--models: Rails / Prisma / Django, auto-detected), or a config `tables:`
+(--models: Rails, Prisma, Drizzle, Django, ..., auto-detected), or a config `tables:`
 schema. They merge as layered providers — database -> code -> config.
 
 Intermediate representation (IR) — everything downstream (HTML/JS, exports)
@@ -22,8 +22,9 @@ consumes this shape:
         "primary_key": "id" | ["order_id","item_id"] | None,   # list = composite PK
         "comment"?: str,
         "schema_missing"?: bool,        # model exists but no DB table
+        "view"?: bool, "reads"?: [str], # a view, and the tables it reads
         "columns": [{"name","type","nullable","primary",
-                     "sql_type"?, "default"?, "extra"?, "comment"?}],
+                     "sql_type"?, "default"?, "extra"?, "values"?, "comment"?}],
         "indexes": [{"name","columns":[...],"unique":bool}],
         "associations": [{"type": has_many|belongs_to|has_one|has_and_belongs_to_many,
                           "name", "target",
@@ -45,7 +46,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     ColumnIR = {"name": str,                        # required — identity key
                 "type"?: str, "sql_type"?: str, "nullable"?: bool,
                 "primary"?: bool,                   # composite PKs: several cols true
-                "default"?: str, "extra"?: str, "comment"?: str|None}
+                "default"?: str, "extra"?: str, "values"?: [str], "comment"?: str|None}
     IndexIR  = {"name"?: str, "columns": list[str], "unique"?: bool}
     AssociationFragment = {"type": ..., "name": str, "target": str,
                            "foreign_key"?: str,     # single-column FK only (§4.2)
@@ -59,7 +60,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     # Each parser is (moving toward) "parse only, no merging" and returns:
     Source         = {"kind": "db"|"framework"|"config"|"schema",
                       "provider": "mysql"|"postgres"|"rails"|"prisma"|"django"|"config"
-                                 |"rails.schema"|"sql",
+                                 |"rails.schema"|"laravel.migrations"|"sql",
                       "location"?: str}            # url (no password) / dir / config path
     Warning        = str   # human-readable; caller adds the "Warning:" prefix
     ProviderResult = {"source": Source, "tables": IR, "warnings": list[Warning]}
@@ -146,6 +147,11 @@ def validate_tables_ir(tables, provider='provider', require_complete=False):
             raise ValueError(f'{where}.comment must be a string or null')
         if 'schema_missing' in table and not isinstance(table['schema_missing'], bool):
             raise ValueError(f'{where}.schema_missing must be a boolean')
+        if 'view' in table and not isinstance(table['view'], bool):
+            raise ValueError(f'{where}.view must be a boolean')
+        if 'reads' in table and not (isinstance(table['reads'], list) and all(
+                isinstance(x, str) for x in table['reads'])):
+            raise ValueError(f'{where}.reads must be a list of strings')
         pk = table.get('primary_key')
         if 'primary_key' in table and not (
                 pk is None or isinstance(pk, str)
@@ -163,6 +169,9 @@ def validate_tables_ir(tables, provider='provider', require_complete=False):
             if 'comment' in col and col['comment'] is not None \
                     and not isinstance(col['comment'], str):
                 raise ValueError(f'{cwhere}.comment must be a string or null')
+            if 'values' in col and not (isinstance(col['values'], list) and all(
+                    isinstance(v, str) for v in col['values'])):
+                raise ValueError(f'{cwhere}.values must be a list of strings')
             for field in ('nullable', 'primary'):
                 if field in col and not isinstance(col[field], bool):
                     raise ValueError(f'{cwhere}.{field} must be a boolean')
@@ -256,6 +265,16 @@ def _assoc_provenance(assoc):
     flags. Prefer the explicit provenance, else derive it from the flags. Lets
     the internals (reconcile_db_fks) treat both shapes uniformly."""
     return assoc.get('provenance') or provenance_of(assoc)
+
+def enum_values(sql_type):
+    """The values of an inline MySQL enum('a','b') or set(...), else []."""
+    m = re.match(r'(?:enum|set)\s*\((.*)\)', sql_type or '', re.I | re.S)
+    return [v.replace("''", "'") for v in re.findall(r"'((?:[^']|'')*)'", m.group(1))] if m else []
+
+
+def values_not_in_type(column):
+    """A column's allowed values, unless its SQL type spells them out already."""
+    return [] if enum_values(column.get('sql_type')) else column.get('values') or []
 
 # ---------------------------------------------------------------------------
 # SQL type shorthand (information_schema DATA_TYPE -> display type)
@@ -362,6 +381,21 @@ class DBAdapter(abc.ABC):
     def fetch(self, url):
         """Return complete DB tables IR for ``url``. Called once, then validated."""
         raise NotImplementedError
+
+    def fetch_views(self, url):
+        """Views in the same form, each with ``view: True`` and ``reads``, the names
+        of the tables it selects from. Optional; called after ``fetch`` for --views."""
+        return {}
+
+
+def views_ir(names, col_rows, reads):
+    """Views from (name, comment) rows, column rows as for mysql_ir, and
+    (view, table it reads) pairs."""
+    views = mysql_ir(names, col_rows, [], [])
+    for name, view in views.items():
+        view['view'] = True
+        view['reads'] = sorted({table for v, table in reads if v == name and table != name})
+    return views
 
 
 def db_adapter_for(scheme):
@@ -474,7 +508,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 
     table_rows: (TABLE_NAME, TABLE_COMMENT)
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
-                 COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
+                 COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
+                 [, ENUM_VALUES]) — the optional field is a JSON list
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME
                  [, CONSTRAINT, SEQ, REFERENCED_COLUMN]) — the optional fields
                  group a composite key and name the referenced column ('' = the
@@ -490,7 +525,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
                          'primary_key': None}
         if tcomment:
             tables[tname]['comment'] = tcomment
-    for tname, col, dtype, ctype, is_null, key, default, extra, comment in col_rows:
+    for row in col_rows:
+        tname, col, dtype, ctype, is_null, key, default, extra, comment = row[:9]
         t = tables.get(tname)
         if t is None:
             continue  # views etc. — not in table_rows
@@ -501,6 +537,9 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['default'] = default
         if extra:
             c['extra'] = extra
+        values = json.loads(row[9]) if len(row) > 9 and row[9] else enum_values(ctype)
+        if values:
+            c['values'] = values
         if comment:
             c['comment'] = comment
         if key == 'PRI':
@@ -528,12 +567,14 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             # selects, so it must not make an FK look 1:1. Private marker:
             # serialize_for_viewer strips it, every other output whitelists keys.
             e['_partial'] = True
+        if partial or len(row) > 6 and str(row[6]) in ('1', 'True', 't', 'true'):
+            e['_special'] = True  # private, for --lint: not a plain index on its columns
         if not col:
             # functional/expression index component (MySQL 8 reports
             # COLUMN_NAME NULL): no column to show. The index no longer covers
             # exactly its listed columns, so it can't count as unique for 1:1
             # detection.
-            e['unique'] = False
+            e['unique'], e['_special'] = False, True
             continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):
@@ -650,25 +691,56 @@ def parse_mysql(url):
         f"ORDER BY TABLE_NAME, ORDINAL_POSITION")
     fk_rows = mysql_query_rows(url,
         f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, "
-        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME "
+        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME, "
+        f"REFERENCED_TABLE_SCHEMA "
         f"FROM information_schema.KEY_COLUMN_USAGE "
         f"WHERE TABLE_SCHEMA='{db}' AND REFERENCED_TABLE_NAME IS NOT NULL")
+    # a table of the same name here is not the one such a key points to
+    outside = [r for r in fk_rows if r[6].lower() != db.lower()]
+    fk_rows = [r[:6] for r in fk_rows if r not in outside]
+    for r in outside:
+        print(f'Warning: {r[0]}.{r[1]} references {r[6]}.{r[2]}, a table in another database — '
+              'relation skipped', file=sys.stderr)
     index_rows = mysql_query_rows(url,
-        f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME "
+        f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, 0, "
+        f"CASE WHEN INDEX_TYPE IN ('BTREE', 'HASH') AND SUB_PART IS NULL THEN 0 ELSE 1 END "
         f"FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='{db}' "
         f"ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
+
+def parse_mysql_views(url):
+    """Views for --views. What a view reads comes from its definition, which
+    MySQL shows only to accounts with the SHOW VIEW privilege."""
+    db = _url_unquote(urlparse(url).path.lstrip('/'))  # checked by parse_mysql
+    views = mysql_query_rows(url,
+        f"SELECT TABLE_NAME, VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA='{db}'")
+    if not views:
+        return {}
+    col_rows = mysql_query_rows(url,
+        f"SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE, "
+        f"'', c.COLUMN_DEFAULT, '', c.COLUMN_COMMENT "
+        f"FROM information_schema.COLUMNS c JOIN information_schema.VIEWS v "
+        f"ON v.TABLE_SCHEMA = c.TABLE_SCHEMA AND v.TABLE_NAME = c.TABLE_NAME "
+        f"WHERE c.TABLE_SCHEMA='{db}' ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION")
+    # the stored definition always names tables as `db`.`table`
+    named = re.compile(rf'(?<!\.)`{re.escape(db)}`\.`((?:[^`]|``)+)`(?!\.)', re.I)
+    reads = [(name, table.replace('``', '`')) for name, sql in views for table in named.findall(sql)]
+    return views_ir([(name, '') for name, _ in views], col_rows, reads)
+
 
 @register_adapter
 class MySQLAdapter(DBAdapter):
     """MySQL / MariaDB, read from information_schema (PyMySQL, or the mysql CLI
     as a dependency-free fallback)."""
-    schemes = ('mysql',)
+    schemes = ('mysql', 'mariadb')
     name = 'mysql'
     label = 'MySQL'
 
     def fetch(self, url):
         return parse_mysql(url)
+
+    def fetch_views(self, url):
+        return parse_mysql_views(url)
 # ---------------------------------------------------------------------------
 # PostgreSQL adapter (pg_catalog via psycopg/psycopg2 or the psql CLI)
 # ---------------------------------------------------------------------------
@@ -726,67 +798,46 @@ def postgres_query_rows(url, sql):
     return [tuple(_unescape_copy_field(v) for v in line.split('\t'))
             for line in _cli_lines(r.stdout)]
 
-def postgres_index_sql(schema):
-    """Index query. The 6th column flags a PARTIAL index (`WHERE ...`,
+def _pg_literal(s):
+    return "'" + s.replace("'", "''") + "'"
+
+def _pg_label(home, ns='n', rel='c'):
+    """SQL for a table's name in the diagram: bare in the `home` schema,
+    `schema.table` anywhere else."""
+    return (f"CASE WHEN {ns}.nspname = {_pg_literal(home)} THEN {rel}.relname::text "
+            f"ELSE {ns}.nspname || '.' || {rel}.relname END")
+
+def _pg_order(home, ns='n', rel='c'):
+    return f"{ns}.nspname <> {_pg_literal(home)}, {ns}.nspname, {rel}.relname"
+
+def postgres_index_sql(schema, scope=None):
+    """Index query. `scope` is the SQL condition selecting the tables (default:
+    everything in `schema`, whose tables keep their bare names). The 6th column flags a PARTIAL index (`WHERE ...`,
     pg_index.indpred set): mysql_ir keeps it as the private `_partial` marker
     so a conditional unique index never promotes an FK to 1:1."""
     return (
-        f"SELECT c.relname, i.relname, "
+        f"SELECT {_pg_label(schema)}, i.relname, "
         f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
         f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)), "
-        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END "
+        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END, "
+        f"CASE WHEN am.amname = 'btree' THEN 0 ELSE 1 END "
         f"FROM pg_index ix "
         f"JOIN pg_class c ON c.oid = ix.indrelid "
         f"JOIN pg_class i ON i.oid = ix.indexrelid "
+        f"JOIN pg_am am ON am.oid = i.relam "
         f"JOIN pg_namespace n ON n.oid = c.relnamespace "
         f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
         f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
         f"AND k.attnum > 0 "
-        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
+        f"WHERE {scope or f'n.nspname = {_pg_literal(schema)}'} AND c.relkind IN ('r', 'p') "
         f"AND NOT c.relispartition "
         f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
-        f"ORDER BY c.relname, i.relname, k.ord")
+        f"ORDER BY {_pg_order(schema)}, i.relname, k.ord")
 
-def parse_postgres(url):
-    """Read the schema from a live PostgreSQL database and build the IR.
-
-    Shapes pg_catalog query results into the exact information_schema row
-    layout mysql_ir() consumes, so the (engine-agnostic) IR builder — PK
-    detection, unique-index 1:1 promotion, index assembly — is shared, not
-    duplicated. Notes vs. MySQL:
-    - schema defaults to 'public'; override with ?schema=name in the URL
-    - partitioned parents (relkind 'p') are included, their partitions and
-      views are not — matching MySQL's BASE TABLE filter in spirit
-    - identity/serial columns land in `extra` (like auto_increment), and a
-      serial's noisy nextval(...) default is blanked for display parity
-    """
-    u = urlparse(url)
-    db = _url_unquote(u.path.lstrip('/'))
-    if not re.fullmatch(r'\w+', db or ''):
-        sys.exit('Error: the postgres URL must include a database name, '
-                 'e.g. postgres://readonly@127.0.0.1:5432/myapp_production')
-    schema = 'public'
-    for part in u.query.split('&'):
-        if part.startswith('schema='):
-            schema = part[len('schema='):]
-    if not re.fullmatch(r'\w+', schema):
-        sys.exit(f'Error: invalid schema name {schema!r} in the postgres URL')
-    # No password in the URL and none set via PGPASSWORD: prompt (interactive
-    # only, same as the MySQL path). An empty answer leaves PGPASSWORD unset
-    # so libpq's own ~/.pgpass lookup still applies.
-    if u.password is None and not os.environ.get('PGPASSWORD') and sys.stdin.isatty():
-        pw = getpass.getpass(
-            f"PostgreSQL password for {u.username or 'postgres'}@{u.hostname or '127.0.0.1'}: ")
-        if pw:
-            os.environ['PGPASSWORD'] = pw
-    base = (f"FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-            f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
-            f"AND NOT c.relispartition")
-    table_rows = postgres_query_rows(url,
-        f"SELECT c.relname, COALESCE(obj_description(c.oid, 'pg_class'), '') "
-        f"{base} ORDER BY c.relname")
-    col_rows = postgres_query_rows(url,
-        f"SELECT c.relname, a.attname, "
+def _pg_columns_sql(home, scope, kinds="'r', 'p'"):
+    """Column query for mysql_ir, over the relations `scope` and `kinds` select."""
+    return (
+        f"SELECT {_pg_label(home)}, a.attname, "
         f"format_type(a.atttypid, NULL), "
         f"format_type(a.atttypid, a.atttypmod), "
         f"CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
@@ -797,27 +848,130 @@ def parse_postgres(url):
         f"CASE WHEN a.attidentity <> '' THEN 'identity' "
         f"WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN 'serial' "
         f"ELSE '' END, "
-        f"COALESCE(col_description(c.oid, a.attnum), '') "
+        f"COALESCE(col_description(c.oid, a.attnum), ''), "
+        f"(SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e "
+        f"WHERE e.enumtypid IN (a.atttypid, (SELECT typelem FROM pg_type y WHERE y.oid = a.atttypid)))::text "
         f"FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
         f"JOIN pg_namespace n ON n.oid = c.relnamespace "
         f"LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
-        f"WHERE n.nspname = '{schema}' AND c.relkind IN ('r', 'p') "
+        f"WHERE {scope} AND c.relkind IN ({kinds}) "
         f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
-        f"ORDER BY c.relname, a.attnum")
-    fk_rows = postgres_query_rows(url,
-        f"SELECT conrel.relname, a.attname, confrel.relname, con.conname, k.ord, ra.attname "
+        f"ORDER BY {_pg_order(home)}, a.attnum")
+
+def _pg_schemas(url, query):
+    """The schemas `?schema=` asks for, first one first: a name, a comma-separated
+    list, or `*` for every schema that holds tables (`public` first)."""
+    asked = 'public'
+    for part in query.split('&'):
+        if part.startswith('schema='):
+            asked = _url_unquote(part[len('schema='):])
+    if asked == '*':
+        rows = postgres_query_rows(url,
+            "SELECT DISTINCT n.nspname, n.nspname <> 'public' "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema' "
+            "AND n.nspname NOT LIKE 'pg\\_%' ORDER BY n.nspname <> 'public', n.nspname")
+        return [r[0] for r in rows] or ['public']
+    schemas = list(dict.fromkeys(s.strip() for s in asked.split(',')))
+    for s in schemas:
+        if not re.fullmatch(r'\w+', s):
+            sys.exit(f'Error: invalid schema name {s!r} in the postgres URL')
+    return schemas
+
+def parse_postgres(url):
+    """Read the schema from a live PostgreSQL database and build the IR.
+
+    Shapes pg_catalog query results into the exact information_schema row
+    layout mysql_ir() consumes, so the (engine-agnostic) IR builder — PK
+    detection, unique-index 1:1 promotion, index assembly — is shared, not
+    duplicated. Notes vs. MySQL:
+    - schema defaults to 'public'; override with ?schema=name, ?schema=a,b or
+      ?schema=* in the URL. Tables of the first schema keep their bare name,
+      the others are `schema.table`
+    - a table outside those schemas that a foreign key points to (Supabase's
+      auth.users) is included too, so the relation has somewhere to go
+    - partitioned parents (relkind 'p') are included, their partitions and
+      views are not — matching MySQL's BASE TABLE filter in spirit
+    - identity/serial columns land in `extra` (like auto_increment), and a
+      serial's noisy nextval(...) default is blanked for display parity
+    """
+    u = urlparse(url)
+    db = _url_unquote(u.path.lstrip('/'))
+    if not re.fullmatch(r'\w+', db or ''):
+        sys.exit('Error: the postgres URL must include a database name, '
+                 'e.g. postgres://readonly@127.0.0.1:5432/myapp_production')
+    # No password in the URL and none set via PGPASSWORD: prompt (interactive
+    # only, same as the MySQL path). An empty answer leaves PGPASSWORD unset
+    # so libpq's own ~/.pgpass lookup still applies.
+    if u.password is None and not os.environ.get('PGPASSWORD') and sys.stdin.isatty():
+        pw = getpass.getpass(
+            f"PostgreSQL password for {u.username or 'postgres'}@{u.hostname or '127.0.0.1'}: ")
+        if pw:
+            os.environ['PGPASSWORD'] = pw
+    schemas = _pg_schemas(url, u.query)
+    home, listed = schemas[0], ', '.join(_pg_literal(s) for s in schemas)
+    label, order = _pg_label(home), _pg_order(home)
+    fk_sql = (
+        f"SELECT {_pg_label(home, 'n', 'conrel')}, a.attname, "
+        f"{_pg_label(home, 'rn', 'confrel')}, con.conname, k.ord, ra.attname, "
+        f"CASE WHEN rn.nspname IN ({listed}) THEN '' ELSE confrel.oid::text END "
         f"FROM pg_constraint con "
         f"JOIN pg_class conrel ON conrel.oid = con.conrelid "
         f"JOIN pg_class confrel ON confrel.oid = con.confrelid "
         f"JOIN pg_namespace n ON n.oid = conrel.relnamespace "
+        f"JOIN pg_namespace rn ON rn.oid = confrel.relnamespace "
         f"CROSS JOIN LATERAL unnest(con.conkey, con.confkey) "
         f"WITH ORDINALITY AS k(attnum, refattnum, ord) "
         f"JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum "
         f"JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refattnum "
-        f"WHERE con.contype = 'f' AND n.nspname = '{schema}' "
-        f"ORDER BY conrel.relname, a.attname")
-    index_rows = postgres_query_rows(url, postgres_index_sql(schema))
-    return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
+        f"WHERE con.contype = 'f' AND ##WHICH## "
+        f"ORDER BY {_pg_order(home, 'n', 'conrel')}, a.attname")
+    fk_rows = postgres_query_rows(url, fk_sql.replace('##WHICH##', f"n.nspname IN ({listed})"))
+    outside = {r[6]: r[2] for r in fk_rows if r[6]}
+    if outside:
+        print(f"Note: also reading {', '.join(sorted(outside.values()))}, which foreign keys in "
+              f"schema {', '.join(schemas)} point to", file=sys.stderr)
+    scope = f"n.nspname IN ({listed})"
+    if outside:
+        oids = ', '.join(sorted(outside, key=int))
+        scope = f"({scope} OR c.oid IN ({oids}))"
+        fk_rows += postgres_query_rows(url, fk_sql.replace('##WHICH##', f"conrel.oid IN ({oids})"))
+    base = (f"FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            f"WHERE {scope} AND c.relkind IN ('r', 'p') AND NOT c.relispartition")
+    table_rows = postgres_query_rows(url,
+        f"SELECT {label}, COALESCE(obj_description(c.oid, 'pg_class'), ''), n.nspname "
+        f"{base} ORDER BY {order}")
+    if len(schemas) > 1:
+        for s in sorted(set(schemas) - {r[2] for r in table_rows}):
+            print(f'Warning: schema {s!r} has no tables', file=sys.stderr)
+    col_rows = postgres_query_rows(url, _pg_columns_sql(home, scope))
+    index_rows = postgres_query_rows(url, postgres_index_sql(home, scope))
+    return mysql_ir([r[:2] for r in table_rows], col_rows, [r[:6] for r in fk_rows], index_rows)
+
+def parse_postgres_views(url):
+    """Views and materialized views of the chosen schemas, for --views. Those an
+    extension brought along are left out."""
+    schemas = _pg_schemas(url, urlparse(url).query)
+    home, listed = schemas[0], ', '.join(_pg_literal(s) for s in schemas)
+    scope = (f"n.nspname IN ({listed}) AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = c.oid "
+             f"AND x.classid = 'pg_class'::regclass AND x.deptype = 'e')")
+    names = postgres_query_rows(url,
+        f"SELECT {_pg_label(home)}, COALESCE(obj_description(c.oid, 'pg_class'), '') "
+        f"FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"WHERE {scope} AND c.relkind IN ('v', 'm') ORDER BY {_pg_order(home)}")
+    if not names:
+        return {}
+    reads = postgres_query_rows(url,
+        f"SELECT DISTINCT {_pg_label(home)}, {_pg_label(home, 'sn', 's')} "
+        f"FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"JOIN pg_depend d ON d.objid = r.oid AND d.classid = 'pg_rewrite'::regclass "
+        f"AND d.refclassid = 'pg_class'::regclass "
+        f"JOIN pg_class s ON s.oid = d.refobjid JOIN pg_namespace sn ON sn.oid = s.relnamespace "
+        f"WHERE {scope} AND c.relkind IN ('v', 'm') AND s.oid <> c.oid "
+        f"AND s.relkind IN ('r', 'p', 'v', 'm', 'f')")
+    return views_ir(names, postgres_query_rows(url, _pg_columns_sql(home, scope, "'v', 'm'")), reads)
+
 
 @register_adapter
 class PostgresAdapter(DBAdapter):
@@ -829,6 +983,9 @@ class PostgresAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_postgres(url)
+
+    def fetch_views(self, url):
+        return parse_postgres_views(url)
 # ---------------------------------------------------------------------------
 # SQLite adapter (the sqlite3 stdlib module — always available, zero dependency)
 # ---------------------------------------------------------------------------
@@ -906,13 +1063,45 @@ def parse_sqlite(url):
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
-                    if colname is None:
-                        continue  # expression index component — no column name
+                    # colname is None for an expression: mysql_ir skips that part
                     index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
                                        1 if partial else 0))
     finally:
         conn.close()
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
+
+def parse_sqlite_views(url):
+    """Views for --views. SQLite keeps only their SQL, so the tables they read are
+    the known names after FROM, JOIN and commas."""
+    import sqlite3
+    conn = sqlite3.connect(f'{Path(sqlite_path_from_url(url)).resolve().as_uri()}?mode=ro', uri=True)
+    try:
+        cur = conn.cursor()
+        known = {row[0].lower(): row[0] for row in cur.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+        col_rows, reads, names = [], [], []
+        for name, sql in cur.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name").fetchall():
+            quoted = name.replace('"', '""')
+            try:
+                columns = cur.execute(f'PRAGMA table_info("{quoted}")').fetchall()
+            except sqlite3.Error as e:
+                print(f'Warning: view {name!r} is broken ({e}) — skipped', file=sys.stderr)
+                continue
+            names.append((name, ''))
+            for _, column, ctype, *_ in columns:
+                col_rows.append((name, column, (ctype or '').split('(')[0].strip().lower(), ctype or '',
+                                 'YES', '', '', '', ''))
+            sql = re.sub(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'", ' ', sql or '', flags=re.S)
+            for m in re.finditer(r'(?:\b(?:from|join)\b|,)\s*\(*\s*(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))',
+                                 sql, re.I):
+                table = known.get(next(filter(None, m.groups())).lower())
+                if table:
+                    reads.append((name, table))
+    finally:
+        conn.close()
+    return views_ir(names, col_rows, reads)
+
 
 @register_adapter
 class SQLiteAdapter(DBAdapter):
@@ -924,6 +1113,9 @@ class SQLiteAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_sqlite(url)
+
+    def fetch_views(self, url):
+        return parse_sqlite_views(url)
 # ---------------------------------------------------------------------------
 # Layered IR merge — Phase A (identity merge) + Phase B (reconcile_db_fks)
 # REFACTOR_PLAN.md §7 (field rules), §8 (association identity), §9 (provenance).
@@ -957,10 +1149,10 @@ _PHYSICAL_RANK = {'config': 4, 'db': 3, 'schema': 2, 'framework': 1, 'sketch': 0
 _LOGICAL_RANK = {'config': 4, 'framework': 3, 'schema': 2, 'db': 1, 'sketch': 0}
 # Column attributes split by authority kind (§7.2). Everything not physical
 # (i.e. `comment`) is logical.
-_PHYSICAL_COL_ATTRS = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra')
+_PHYSICAL_COL_ATTRS = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values')
 # Deterministic column-attribute emit order (str-set iteration is hash-seed
 # dependent, so never iterate a set for output order).
-_COL_ATTR_ORDER = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment')
+_COL_ATTR_ORDER = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values', 'comment')
 # Representative-provenance precedence (§9.1): manual > declared > db_fk >
 # schema_fk > inferred — a live DB FK is more authoritative than the same edge
 # parsed statically out of schema.rb.
@@ -1192,6 +1384,19 @@ def _merge_table(tname, contribs, layer_sources):
             col_contribs.setdefault(nm, []).append((kind, order, c))
     merged['columns'] = [_merge_column(tname, nm, col_contribs[nm])
                          for nm in col_order if nm not in col_drops]
+    # what model code says about a column it doesn't declare itself (Rails enums):
+    # private, and only for a column some other layer has
+    known = {}
+    for _, _, frag in contribs:
+        known.update(frag.get('_values', {}))
+    for c in merged['columns']:
+        if c['name'] in known:
+            c.setdefault('values', known[c['name']])
+    # ── views: present-only, from a database or the config ──
+    for key in ('view', 'reads'):
+        said = [(_PHYSICAL_RANK[kind], order, frag[key]) for kind, order, frag in contribs if key in frag]
+        if said:
+            merged[key] = _pick_by_authority_warned(said, f'{tname}.{key}')
     # ── primary_key: physical authority, present-only (§7.3) ──
     pk = [(_PHYSICAL_RANK[kind], order, frag['primary_key'])
           for kind, order, frag in contribs if 'primary_key' in frag]
@@ -1449,6 +1654,918 @@ def reconcile_db_fks(tables):
 # ---------------------------------------------------------------------------
 # Pluralizer / inflector
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# TypeScript reader shared by the Drizzle and TypeORM overlays.
+#
+# Both ORMs declare a schema in ordinary TypeScript: columns come out of helper
+# functions, spread constants and other files. Matching text would miss those, so
+# this reads the files properly in two steps, still without running anything:
+#
+#   * TsParser turns a file into declarations and expression trees. It knows the
+#     expression syntax schemas are written in, skips types, and turns anything
+#     else into an `other` node instead of failing;
+#   * TsProject evaluates an expression as far as the source allows: constants,
+#     objects, spreads, template strings, calls to functions of the project, and
+#     names from other files. What it cannot know is TS_UNKNOWN. A subclass gives
+#     meaning to the ORM's own functions.
+# ---------------------------------------------------------------------------
+import os
+import re
+from pathlib import Path
+
+
+_TS_EXTENSIONS = ('.ts', '.mts', '.cts', '.tsx', '.js', '.mjs', '.cjs')
+_TS_SKIP_DIRS = {'node_modules', 'dist', 'build', 'out', 'coverage', 'vendor', 'venv',
+                 '__tests__', '__mocks__', 'test', 'tests', 'e2e'}
+_TS_SKIP_FILE_RE = re.compile(r'\.(test|spec|d|stories)\.[cm]?[jt]sx?$')
+_TS_TOKEN_RE = re.compile(
+    r'(?P<ws>\s+|//[^\n]*|/\*.*?(?:\*/|\Z))'
+    r'|(?P<str>"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+    r'|(?P<num>\d[\w.]*|\.\d\w*)'
+    r'|(?P<id>#?[A-Za-z_$\u0080-\uffff][\w$]*)'
+    r'|(?P<op>=>|\?\.(?!\d)|\.\.\.|\?\?=?|\|\|=?|&&=?|[=!]==?|\*\*|[+-]{2}|[-+*/%]=|.)', re.S)
+_TS_REGEX_RE = re.compile(r'/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*')
+_TS_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0', 'b': '\b', 'f': '\f', 'v': '\v'}
+_TS_OPEN = {'(': ')', '[': ']', '{': '}'}
+_TS_BINARY = {'+', '-', '*', '/', '%', '**', '==', '===', '!=', '!==', '<', '>', '=',
+              '&&', '||', '??', '&', '|', '^', 'in', 'instanceof'}
+_TS_MODIFIERS = {'public', 'private', 'protected', 'readonly', 'static', 'declare', 'override',
+                 'abstract', 'accessor'}
+
+
+def _ts_unescape(body):
+    return re.sub(r'\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)', lambda m: (
+        chr(int(re.sub(r'\W', '', m.group(1)[1:]), 16)) if m.group(1)[0] in 'ux' and len(m.group(1)) > 1
+        else _TS_ESCAPES.get(m.group(1), '' if m.group(1) == '\n' else m.group(1))), body, flags=re.S)
+
+
+def _ts_tokens(text, line=1):
+    """[(kind, value, line)]; kinds: id, str, num, op, tpl (value = list of text and
+    (source, line) pieces), re."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '`':
+            parts, buf, start, i = [], [], line, i + 1
+            while i < n and text[i] != '`':
+                if text[i] == '\\':
+                    buf.append(text[i:i + 2])
+                    i += 2
+                elif text.startswith('${', i):
+                    depth, j = 1, i + 2
+                    while j < n and depth:
+                        if text[j] == '`':  # a nested template
+                            j = text.find('`', j + 1)
+                            if j < 0:
+                                j = n
+                                break
+                        depth += {'{': 1, '}': -1}.get(text[j], 0)
+                        j += 1
+                    parts += [_ts_unescape(''.join(buf)), (text[i + 2:j - 1], line)]
+                    buf = []
+                    line += text.count('\n', i, j)
+                    i = j
+                else:
+                    line += text[i] == '\n'
+                    buf.append(text[i])
+                    i += 1
+            parts.append(_ts_unescape(''.join(buf)))
+            out.append(('tpl', parts, start))
+            i += 1
+            continue
+        if c == '/' and text[i + 1:i + 2] not in ('/', '*') and not (
+                out and (out[-1][0] in ('str', 'num', 'tpl') or out[-1][1] in (')', ']', '}')
+                         or out[-1][0] == 'id' and out[-1][1] not in ('return', 'typeof', 'case'))):
+            m = _TS_REGEX_RE.match(text, i)
+            if m:
+                out.append(('re', m.group(), line))
+                i = m.end()
+                continue
+        m = _TS_TOKEN_RE.match(text, i)
+        kind, value = m.lastgroup, m.group()
+        if kind == 'str':
+            out.append(('str', _ts_unescape(value[1:-1]), line))
+        elif kind != 'ws':
+            out.append((kind, value, line))
+        line += value.count('\n')
+        i = m.end()
+    return out
+
+
+class TsParser:
+    """Expression nodes are dicts with `k` (kind) and `line`; see _primary/_postfix.
+    `block(i, end)` reads the declarations of a file or function body."""
+
+    def __init__(self, text, line=1):
+        self.toks = _ts_tokens(text, line)
+        self.n = len(self.toks)
+        # index of each bracket's partner
+        self.match, stack = {}, []
+        for i, (kind, value, _) in enumerate(self.toks):
+            if kind != 'op':
+                continue
+            if value in _TS_OPEN:
+                stack.append(i)
+            elif value in (')', ']', '}'):
+                while stack and _TS_OPEN[self.toks[stack[-1]][1]] != value:
+                    stack.pop()
+                if stack:
+                    self.match[stack.pop()] = i
+
+    def op(self, i, *values):
+        return i < self.n and self.toks[i][0] == 'op' and self.toks[i][1] in values
+
+    def word(self, i, *values):
+        return i < self.n and self.toks[i][0] == 'id' and (not values or self.toks[i][1] in values)
+
+    def line(self, i):
+        return self.toks[min(i, self.n - 1)][2] if self.n else 1
+
+    def close(self, i):
+        return self.match.get(i, self.n)
+
+    def node(self, i, k, **fields):
+        return {'k': k, 'line': self.line(i), **fields}
+
+    # --- types: only ever skipped ------------------------------------------
+    def type_args(self, i):
+        """Index after a balanced `<...>` starting at i, or None."""
+        depth = 0
+        while i < self.n:
+            if self.op(i, '<'):
+                depth += 1
+            elif self.op(i, '>'):
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            elif self.op(i, *_TS_OPEN):
+                i = self.close(i)
+            elif self.op(i, ';', ')', ']', '}', '&&', '||'):
+                return None
+            i += 1
+        return None
+
+    def skip_type(self, i, stop=()):
+        """Index after a type annotation. It ends at a stop token, or where a new
+        line starts something that cannot continue a type."""
+        start = i
+        while i < self.n:
+            if self.op(i, ',', ';', ')', ']', '}', *stop):
+                return i
+            if i > start and self.toks[i][2] > self.toks[i - 1][2] \
+                    and not self.op(i, '|', '&', '[', '=>', '.', '?', ':') \
+                    and not self.op(i - 1, '|', '&', '=>', ':', '<', '.', '?'):
+                return i
+            if self.op(i, '<'):
+                i = self.type_args(i) or i + 1
+            elif self.op(i, *_TS_OPEN):
+                i = self.close(i) + 1
+            else:
+                i += 1
+        return i
+
+    # --- expressions --------------------------------------------------------
+    def expr(self, i):
+        """(node, next index). Assignment level: arrow functions, ternaries, binaries."""
+        left, i = self.unary(i)
+        while i < self.n:
+            if self.word(i, 'as', 'satisfies'):
+                i = i + 2 if self.word(i + 1, 'const') else self.skip_type(i + 1, ('?', ':', '='))
+            elif self.op(i, '?'):
+                then, i = self.expr(i + 1)
+                other, i = self.expr(i + 1) if self.op(i, ':') else (self.node(i, 'other'), i)
+                left = self.node(i, 'cond', test=left, then=then, other=other)
+            elif (self.op(i, *_TS_BINARY) or self.word(i, 'in', 'instanceof')):
+                op = self.toks[i][1]
+                right, j = self.unary(i + 1)
+                left, i = self.node(i, 'bin', op=op, left=left, right=right), max(j, i + 1)
+            else:
+                break
+        return left, i
+
+    def unary(self, i):
+        if self.op(i, '!', '-', '+', '~', '++', '--') or self.word(i, 'typeof', 'await', 'void', 'delete'):
+            value, j = self.unary(i + 1)
+            if self.op(i, '-') and value['k'] == 'lit' and isinstance(value['v'], (int, float)):
+                return self.node(i, 'lit', v=-value['v']), j
+            return (value if self.word(i, 'await') else self.node(i, 'other')), j
+        return self.postfix(*self.primary(i))
+
+    def args(self, i):
+        """The arguments of a call whose `(` is at i."""
+        end, out = self.close(i), []
+        i += 1
+        while i < end:
+            if self.op(i, ','):
+                i += 1
+                continue
+            spread = self.op(i, '...')
+            value, j = self.expr(i + spread)
+            out.append(self.node(i, 'spread', of=value) if spread else value)
+            i = self.to_comma(max(j, i + 1), end)
+        return out, end + 1
+
+    def to_comma(self, i, end):
+        while i < end and not self.op(i, ','):
+            i = self.close(i) + 1 if self.op(i, *_TS_OPEN) else i + 1
+        return i
+
+    def postfix(self, left, i):
+        while i < self.n:
+            if self.op(i, '.', '?.') and self.word(i + 1):
+                left, i = self.node(i + 1, 'member', of=left, name=self.toks[i + 1][1]), i + 2
+            elif self.op(i, '?.') and self.op(i + 1, '(', '['):
+                i += 1
+            elif self.op(i, '('):
+                args, j = self.args(i)
+                left, i = self.node(i, 'call', fn=left, args=args), j
+            elif self.op(i, '[') and self.line(i) == self.line(i - 1):
+                key, _ = self.expr(i + 1)
+                left, i = self.node(i, 'index', of=left, key=key), self.close(i) + 1
+            elif self.op(i, '!') and not self.op(i + 1, '=') and self.line(i) == self.line(i - 1):
+                i += 1
+            elif i < self.n and self.toks[i][0] == 'tpl':
+                left, i = self.node(i, 'call', fn=left, args=[self.template(i)], tagged=True), i + 1
+            elif self.op(i, '<'):
+                j = self.type_args(i)
+                if j is None or not (self.op(j, '(') or j < self.n and self.toks[j][0] == 'tpl'):
+                    break
+                i = j
+            else:
+                break
+        return left, i
+
+    def template(self, i):
+        parts = [p if isinstance(p, str) else TsParser(*p).expr(0)[0] for p in self.toks[i][1]]
+        return self.node(i, 'tpl', parts=parts)
+
+    def primary(self, i):
+        if i >= self.n:
+            return self.node(i, 'other'), i
+        kind, value, _ = self.toks[i]
+        if kind == 'str':
+            return self.node(i, 'lit', v=value), i + 1
+        if kind == 'num':
+            text = value.replace('_', '').rstrip('n')
+            try:
+                number = int(text, 0)
+            except ValueError:
+                try:
+                    number = float(text)
+                except ValueError:
+                    return self.node(i, 'other'), i + 1
+            return self.node(i, 'lit', v=number), i + 1
+        if kind == 'tpl':
+            return self.template(i), i + 1
+        if kind == 're':
+            return self.node(i, 'other'), i + 1
+        if kind == 'id':
+            if self.op(i + 1, '=>'):
+                return self.arrow(i, [('id', value, None)], i + 1)
+            if value in ('true', 'false', 'null', 'undefined'):
+                return self.node(i, 'lit', v={'true': True, 'false': False}.get(value)), i + 1
+            if value == 'async' and (self.op(i + 1, '(') or self.word(i + 1)):
+                return self.primary(i + 1)
+            if value == 'function':
+                j = i + 1 + self.word(i + 1)
+                return self.function(j)
+            if value == 'class':
+                return self.klass(i)
+            if value == 'new':
+                callee, j = self.primary(i + 1)
+                while self.op(j, '.') and self.word(j + 1):
+                    callee, j = self.node(j, 'member', of=callee, name=self.toks[j + 1][1]), j + 2
+                if self.op(j, '<'):
+                    j = self.type_args(j) or j
+                args, j = self.args(j) if self.op(j, '(') else ([], j)
+                return self.node(i, 'call', fn=callee, args=args, new=True), j
+            return self.node(i, 'id', name=value), i + 1
+        if value == '(':
+            end = self.close(i)
+            arrow = end + 1
+            if self.op(arrow, ':'):  # (x): Type => ...
+                arrow = self.skip_type(arrow + 1, ('=>', '='))
+            if self.op(arrow, '=>'):
+                return self.arrow(i, self.params(i), arrow)
+            inner, _ = self.expr(i + 1)
+            return inner, end + 1
+        if value == '[':
+            items, j = self.args(i)
+            return self.node(i, 'arr', items=items), j
+        if value == '{':
+            return self.object(i)
+        if value == '<':  # a generic arrow function, or an old-style cast
+            j = self.type_args(i)
+            if j:
+                return self.primary(j)
+        return self.node(i, 'other'), i if value in (')', ']', '}', ',', ';') else i + 1
+
+    def object(self, i):
+        end, props = self.close(i), []
+        j = i + 1
+        while j < end:
+            if self.op(j, ','):
+                j += 1
+                continue
+            if self.op(j, '...'):
+                value, k = self.expr(j + 1)
+                props.append((None, value))
+                j = self.to_comma(max(k, j + 1), end)
+                continue
+            while self.word(j, 'async', 'get', 'set') and not self.op(j + 1, ',', ':', '(', '}') \
+                    or self.op(j, '*'):
+                j += 1
+            kind, name, _ = self.toks[j]
+            if self.op(j, '['):
+                name, k = self.expr(j + 1)[0], self.close(j) + 1
+            else:
+                k = j + 1
+            if self.op(k, '<'):
+                k = self.type_args(k) or k
+            if self.op(k, ':'):
+                value, k = self.expr(k + 1)
+            elif self.op(k, '('):
+                value, k = self.function(k)
+            else:
+                value = self.node(j, 'id', name=name) if kind == 'id' else self.node(j, 'other')
+            props.append((name, value))
+            j = self.to_comma(max(k, j + 1), end)
+        return self.node(i, 'obj', props=props), end + 1
+
+    def params(self, i):
+        """The parameters in the parentheses at i: ('id', name, default) or
+        ('obj', [(key, local name)], default)."""
+        end, out = self.close(i), []
+        i += 1
+        while i < end:
+            if self.op(i, '{'):
+                names, j, stop = [], i + 1, self.close(i)
+                while j < stop:
+                    if self.word(j):
+                        local = self.toks[j + 2][1] if self.op(j + 1, ':') and self.word(j + 2) \
+                            else self.toks[j][1]
+                        names.append((self.toks[j][1], local))
+                    j = self.to_comma(j, stop) + 1
+                param, i = ['obj', names, None], stop + 1
+            else:
+                i += self.op(i, '...')
+                param, i = ['id', self.toks[i][1], None], i + 1
+            i += self.op(i, '?')
+            if self.op(i, ':'):
+                i = self.skip_type(i + 1, ('=',))
+            if self.op(i, '='):
+                param[2], i = self.expr(i + 1)
+            out.append(tuple(param))
+            i = self.to_comma(i, end) + 1
+        return out
+
+    def body(self, i):
+        """Declarations and returned expression of the `{` block at i."""
+        end = self.close(i)
+        block = self.block(i + 1, end)
+        return block, end + 1
+
+    def arrow(self, start, params, i):
+        if self.op(i + 1, '{'):
+            block, j = self.body(i + 1)
+            return self.node(start, 'fn', params=params, defs=block['defs'], ret=block['ret']), j
+        value, j = self.expr(i + 1)
+        return self.node(start, 'fn', params=params, defs={}, ret=value), j
+
+    def function(self, i):
+        """`(params): Type { body }`, i at the `(` or its type parameters."""
+        if self.op(i, '<'):
+            i = self.type_args(i) or i
+        if not self.op(i, '('):
+            return self.node(i, 'other'), i + 1
+        params, j = self.params(i), self.close(i) + 1
+        if self.op(j, ':'):
+            j += 1
+            if self.op(j, '{'):  # an object type
+                j = self.close(j) + 1
+            j = self.skip_type(j, ('{',))
+        if not self.op(j, '{'):  # an overload or abstract method
+            return self.node(i, 'fn', params=params, defs={}, ret=None), j
+        block, k = self.body(j)
+        return self.node(i, 'fn', params=params, defs=block['defs'], ret=block['ret']), k
+
+    # --- classes ------------------------------------------------------------
+    def decorators(self, i):
+        out = []
+        while self.op(i, '@'):
+            value, i = self.postfix(*self.primary(i + 1))
+            out.append(value)
+        return out, i
+
+    def klass(self, i, decorators=()):
+        """A class whose `class` keyword is at i."""
+        start, i = i, i + 1
+        name = None
+        if self.word(i) and not self.word(i, 'extends', 'implements'):
+            name, i = self.toks[i][1], i + 1
+        if self.op(i, '<'):
+            i = self.type_args(i) or i
+        base = None
+        if self.word(i, 'extends'):
+            base, i = self.postfix(*self.primary(i + 1))
+        while i < self.n and not self.op(i, '{'):
+            i = self.type_args(i) or i + 1 if self.op(i, '<') else i + 1
+        end, members = self.close(i), []
+        i += 1
+        while i < end:
+            decos, i = self.decorators(i)
+            while self.word(i) and self.toks[i][1] in _TS_MODIFIERS | {'async', 'get', 'set'} \
+                    and not self.op(i + 1, ':', '?', '!', '=', ';', '('):
+                i += 1
+            if not (i < end and self.toks[i][0] in ('id', 'str')):
+                i = self.close(i) + 1 if self.op(i, *_TS_OPEN) else i + 1
+                continue
+            member = self.node(i, 'field', name=self.toks[i][1], decorators=decos, type=[])
+            i += 1
+            i += self.op(i, '?', '!')
+            if self.op(i, '(', '<'):  # a method
+                _, i = self.function(i)
+                continue
+            if self.op(i, ':'):
+                j = self.skip_type(i + 1, ('=',))
+                member['type'], i = [t[1] for t in self.toks[i + 1:j] if t[0] != 'tpl'], j
+            if self.op(i, '='):
+                _, i = self.expr(i + 1)
+            if decos:
+                members.append(member)
+            i += self.op(i, ';')
+        return self.node(start, 'class', name=name, base=base, members=members,
+                         decorators=list(decorators)), end + 1
+
+    # --- statements ---------------------------------------------------------
+    def block(self, i=0, end=None):
+        """{'defs': {name: node}, 'ret': node, 'imports': {local: (module, name)},
+        'exports': {name: (module or None, name)}, 'stars': [module]}"""
+        end = self.n if end is None else end
+        out = {'defs': {}, 'ret': None, 'imports': {}, 'exports': {}, 'stars': []}
+        pending = []  # decorators waiting for their class
+        branches = []  # (condition, value) of each `if (...) return ...`
+        while i < end:
+            if self.op(i, '@'):
+                pending, i = self.decorators(i)
+                continue
+            if self.word(i, 'import') and not self.op(i + 1, '(', '.'):
+                i = self.import_(i + 1, out)
+                continue
+            if self.word(i, 'export'):
+                if self.op(i + 1, '*', '{') or self.word(i + 1, 'type') and self.op(i + 2, '{'):
+                    i = self.export(i + 1 + self.word(i + 1, 'type'), out)
+                    continue
+                if self.word(i + 1, 'default') and not self.word(i + 2, 'class', 'function', 'abstract', 'async'):
+                    out['defs']['default'], i = self.expr(i + 2)
+                    continue
+                i += 1 + self.word(i + 1, 'default')
+                continue
+            if self.word(i, 'const', 'let', 'var') and self.word(i + 1, 'enum'):
+                i += 1
+            if self.word(i, 'const', 'let', 'var'):
+                i = self.declaration(i + 1, end, out['defs'])
+            elif self.word(i, 'enum') and self.word(i + 1) and self.op(i + 2, '{'):
+                node = self.enum(i + 2)
+                out['defs'][self.toks[i + 1][1]] = node
+                i = self.close(i + 2) + 1
+            elif self.word(i, 'function') and self.word(i + 1):
+                node, j = self.function(i + 2)
+                if node['k'] == 'fn' and (node['ret'] or self.toks[i + 1][1] not in out['defs']):
+                    out['defs'][self.toks[i + 1][1]] = node
+                i = j
+            elif self.word(i, 'class') and self.word(i + 1):
+                node, i = self.klass(i, pending)
+                out['defs'][node['name']] = node
+                pending = []
+            elif self.word(i, 'if') and self.op(i + 1, '(') and out['ret'] is None:
+                test, _ = self.expr(i + 2)
+                i = self.close(i + 1) + 1
+                if self.op(i, '{'):
+                    inner, i = self.body(i)
+                    value = inner['ret']
+                elif self.word(i, 'return'):
+                    value, j = self.expr(i + 1)
+                    i = max(j, i + 1)
+                else:
+                    continue
+                if value:
+                    branches.append((test, value))
+            elif self.word(i, 'else') and self.op(i + 1, '{'):
+                inner, i = self.body(i + 1)
+                out['ret'] = out['ret'] or inner['ret']
+            elif self.word(i, 'return') and out['ret'] is None:
+                out['ret'], j = self.expr(i + 1)
+                i = max(j, i + 1)
+            elif self.word(i, 'interface', 'namespace') or self.word(i, 'type') and self.word(i + 1):
+                while i < end and not self.op(i, '{', '=', ';'):
+                    i += 1
+                i = self.close(i) + 1 if self.op(i, '{') else self.skip_type(i + 1)
+            elif self.op(i, *_TS_OPEN):
+                i = self.close(i) + 1
+            else:
+                i += 1
+        for test, value in reversed(branches):
+            out['ret'] = {'k': 'cond', 'line': test['line'], 'test': test, 'then': value,
+                          'other': out['ret'] or {'k': 'other', 'line': test['line']}}
+        return out
+
+    def declaration(self, i, end, defs):
+        while i < end:
+            names = None
+            if self.word(i):
+                name, i = self.toks[i][1], i + 1
+            elif self.op(i, '{'):  # const { a, b: c } = ...
+                name, names = None, [p for p in self.params_of_pattern(i)]
+                i = self.close(i) + 1
+            else:
+                return i + 1
+            i += self.op(i, '!')
+            if self.op(i, ':'):
+                i = self.skip_type(i + 1, ('=',))
+            if not self.op(i, '='):
+                return i
+            value, j = self.expr(i + 1)
+            i = max(j, i + 1)
+            if names is None:
+                defs[name] = value
+            else:
+                for key, local in names:
+                    defs[local] = self.node(i, 'member', of=value, name=key)
+            if not self.op(i, ','):
+                return i
+            i += 1
+        return i
+
+    def params_of_pattern(self, i):
+        j, stop = i + 1, self.close(i)
+        while j < stop:
+            if self.word(j):
+                yield self.toks[j][1], (self.toks[j + 2][1] if self.op(j + 1, ':') and self.word(j + 2)
+                                        else self.toks[j][1])
+            j = self.to_comma(j, stop) + 1
+
+    def enum(self, i):
+        end, props, number = self.close(i), [], 0
+        j = i + 1
+        while j < end:
+            name = self.toks[j][1]
+            if self.op(j + 1, '='):
+                value, _ = self.expr(j + 2)
+                if value['k'] == 'lit' and isinstance(value['v'], int):
+                    number = value['v'] + 1
+            else:
+                value, number = self.node(j, 'lit', v=number), number + 1
+            props.append((name, value))
+            j = self.to_comma(j, end) + 1
+        return self.node(i, 'obj', props=props)
+
+    def names(self, i):
+        """`{ a, b as c, type d }` at i -> [(a, a), (b, c), ...]"""
+        end, out = self.close(i), []
+        i += 1
+        while i < end:
+            if self.word(i, 'type') and self.word(i + 1) and not self.word(i + 1, 'as'):
+                i += 1
+            if self.toks[i][0] in ('id', 'str'):
+                name = self.toks[i][1]
+                out.append((name, self.toks[i + 2][1] if self.word(i + 1, 'as') else name))
+            i = self.to_comma(i, end) + 1
+        return out
+
+    def import_(self, i, out):
+        if i < self.n and self.toks[i][0] == 'str':
+            return i + 1
+        i += self.word(i, 'type') and not self.word(i + 1, 'from') and not self.op(i + 1, ',')
+        found = []
+        while i < self.n and not self.word(i, 'from') and not self.op(i, ';'):
+            if self.op(i, '{'):
+                found += self.names(i)
+                i = self.close(i) + 1
+            elif self.op(i, '*') and self.word(i + 1, 'as'):
+                found.append(('*', self.toks[i + 2][1]))
+                i += 3
+            else:
+                if self.word(i):
+                    found.append(('default', self.toks[i][1]))
+                i += 1
+        if i + 1 < self.n and self.toks[i + 1][0] == 'str':
+            for name, local in found:
+                out['imports'][local] = (self.toks[i + 1][1], name)
+            return i + 2
+        return i + 1
+
+    def export(self, i, out):
+        if self.op(i, '*'):
+            alias = self.toks[i + 2][1] if self.word(i + 1, 'as') else None
+            j = i + (3 if alias else 1) + 1
+            if j < self.n and self.toks[j][0] == 'str':
+                if alias:
+                    out['exports'][alias] = (self.toks[j][1], '*')
+                else:
+                    out['stars'].append(self.toks[j][1])
+            return j + 1
+        names, j = self.names(i), self.close(i) + 1
+        module = None
+        if self.word(j, 'from') and j + 1 < self.n and self.toks[j + 1][0] == 'str':
+            module, j = self.toks[j + 1][1], j + 2
+        for name, exported in names:
+            out['exports'][exported] = (module, name)
+        return j
+
+
+class _TsUnknown:
+    def __repr__(self):
+        return 'TS_UNKNOWN'
+
+    def __bool__(self):
+        return False
+
+
+TS_UNKNOWN = _TsUnknown()
+
+
+class TsLibrary:
+    """Something imported from a package: a function, or the package (name '*')."""
+
+    def __init__(self, module, name):
+        self.module, self.name = module, name
+
+
+class TsNamespace:
+    """`import * as x` of a project file."""
+
+    def __init__(self, module):
+        self.module = module
+
+
+class TsFunction:
+    def __init__(self, node, scope):
+        self.node, self.scope = node, scope
+
+
+class TsClass:
+    def __init__(self, node, scope):
+        self.node, self.scope, self.name = node, scope, node['name']
+
+
+class TsScope:
+    """Names visible at one place: a file's or a function call's."""
+
+    def __init__(self, module, defs, parent=None):
+        self.module, self.defs, self.parent = module, defs, parent
+        self.values, self.active = {}, set()
+
+
+class TsModule:
+    def __init__(self, path, block):
+        self.path = path
+        self.imports, self.exports, self.stars = block['imports'], block['exports'], block['stars']
+        self.scope = TsScope(self, block['defs'])
+
+
+def ts_files(root):
+    """Every TypeScript/JavaScript source file under `root`, sorted, without
+    dependencies, build output and tests."""
+    if root.is_file():
+        return [root]
+    out = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in _TS_SKIP_DIRS and not d.startswith('.'))
+        out += [Path(folder) / f for f in sorted(files)
+                if f.endswith(_TS_EXTENSIONS) and not _TS_SKIP_FILE_RE.search(f)]
+    return out
+
+
+def ts_find(root, pattern):
+    """Whether a source file under `root` matches (stops at the first)."""
+    return any(pattern.search(_ts_read(p)) for p in ts_files(root))
+
+
+def _ts_read(path):
+    try:
+        return path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
+class TsProject:
+    """The files of a project and the evaluator. Subclasses define `library`
+    (a regex of the ORM's package names), `call_library` and `member_of`."""
+    library = re.compile(r'(?!)')
+
+    def __init__(self, root, wanted):
+        """`wanted`: a regex; files that match are read up front, others only when
+        an import leads there."""
+        self.root = root
+        self.paths = ts_files(root)
+        self.modules, self.depth = {}, 0
+        self.sources = {p: _ts_read(p) for p in self.paths}
+        self.main = [self.module(p) for p in self.paths if wanted.search(self.sources[p])]
+
+    def module(self, path):
+        if path not in self.modules:
+            text = self.sources.get(path)
+            block = TsParser(_ts_read(path) if text is None else text).block()
+            self.modules[path] = TsModule(path, block)
+        return self.modules[path]
+
+    # --- names --------------------------------------------------------------
+    def find_module(self, spec, importer):
+        """The project file an import path means, or None."""
+        if spec.startswith('.'):
+            base = Path(os.path.normpath(importer.path.parent / spec))
+            stem = re.sub(r'\.[cm]?jsx?$', '', base.name)
+            for candidate in ([base] if base.suffix in _TS_EXTENSIONS else []) + [
+                    base.with_name(name + ext) for name in dict.fromkeys((base.name, stem))
+                    for ext in _TS_EXTENSIONS] + [base / ('index' + ext) for ext in _TS_EXTENSIONS]:
+                if candidate in self.sources or candidate.is_file():
+                    return self.module(candidate)
+            return None
+        # an alias (`@/db/schema`, `src/db/schema`): the file whose path ends the same way
+        tail = spec.split('/', 1)[-1] if spec[0] in '@~#' else spec
+        tail = re.sub(r'\.[cm]?[jt]sx?$', '', tail)
+        for ending in (f'/{tail}', f'/{tail}/index'):
+            hits = [p for p in self.paths if p.with_suffix('').as_posix().endswith(ending)]
+            if hits:
+                return self.module(min(hits, key=lambda p: (len(p.parts), p)))
+        return None
+
+    def imported(self, spec, name, importer, seen=()):
+        if self.library.match(spec):
+            return TsLibrary(spec, name)
+        module = self.find_module(spec, importer)
+        if module is None:
+            # another package of the same repository, perhaps: accept a name that
+            # only one file defines
+            hits = [m for m in self.main if name in m.scope.defs]
+            return self.lookup(hits[0].scope, name) if len(hits) == 1 else TsLibrary(spec, name)
+        return TsNamespace(module) if name == '*' else self.exported(module, name, seen)
+
+    def exported(self, module, name, seen=()):
+        if module in seen:
+            return TS_UNKNOWN
+        seen = (*seen, module)
+        if name in module.exports:
+            source, original = module.exports[name]
+            return (self.lookup(module.scope, original) if source is None
+                    else self.imported(source, original, module, seen))
+        if name in module.scope.defs:
+            return self.lookup(module.scope, name)
+        for source in module.stars:
+            value = self.imported(source, name, module, seen)
+            if value is not TS_UNKNOWN and not isinstance(value, TsLibrary):
+                return value
+        return TS_UNKNOWN
+
+    def lookup(self, scope, name):
+        while scope:
+            if name in scope.values:
+                return scope.values[name]
+            if name in scope.defs:
+                if name in scope.active:
+                    return TS_UNKNOWN  # defined in terms of itself
+                scope.active.add(name)
+                try:
+                    scope.values[name] = self.define(scope, name, scope.defs[name])
+                finally:
+                    scope.active.discard(name)
+                return scope.values[name]
+            if scope.parent is None and name in scope.module.imports:
+                spec, original = scope.module.imports[name]
+                scope.values[name] = self.imported(spec, original, scope.module)
+                return scope.values[name]
+            scope = scope.parent
+        return TS_UNKNOWN
+
+    def define(self, scope, name, node):
+        return self.value(node, scope)
+
+    # --- expressions --------------------------------------------------------
+    def value(self, node, scope):
+        if node is None or self.depth > 60:
+            return TS_UNKNOWN
+        self.depth += 1
+        try:
+            return self._value(node, scope)
+        finally:
+            self.depth -= 1
+
+    def _value(self, node, scope):
+        kind = node['k']
+        if kind == 'lit':
+            return node['v']
+        if kind == 'id':
+            return self.lookup(scope, node['name'])
+        if kind == 'tpl':
+            parts = [p if isinstance(p, str) else self.value(p, scope) for p in node['parts']]
+            if any(not isinstance(p, (str, int, float)) for p in parts):
+                return TS_UNKNOWN
+            return ''.join(map(str, parts))
+        if kind == 'obj':
+            out = {}
+            for key, value in node['props']:
+                if key is None:
+                    spread = self.value(value, scope)
+                    if isinstance(spread, dict):
+                        out.update(spread)
+                    elif spread is TS_UNKNOWN or isinstance(spread, TsLibrary):
+                        self.lost_spread(value, scope)
+                    continue
+                if isinstance(key, dict):
+                    key = self.value(key, scope)
+                if isinstance(key, (str, int)):
+                    out[str(key)] = self.value(value, scope)
+            return out
+        if kind == 'arr':
+            out = []
+            for item in node['items']:
+                value = self.value(item['of'] if item['k'] == 'spread' else item, scope)
+                if item['k'] == 'spread':
+                    out += value if isinstance(value, list) else []
+                else:
+                    out.append(value)
+            return out
+        if kind == 'fn':
+            return TsFunction(node, scope)
+        if kind == 'class':
+            return TsClass(node, scope)
+        if kind == 'member':
+            return self.member(self.value(node['of'], scope), node['name'])
+        if kind == 'index':
+            return self.member(self.value(node['of'], scope), self.value(node['key'], scope))
+        if kind == 'cond':
+            test = self.value(node['test'], scope)
+            if test is not TS_UNKNOWN:
+                return self.value(node['then' if test else 'other'], scope)
+            then, other = (self.value(node[k], scope) for k in ('then', 'other'))
+            return then if other in (TS_UNKNOWN, None) else other
+        if kind == 'bin':
+            left, right = self.value(node['left'], scope), self.value(node['right'], scope)
+            if node['op'] == '+' and isinstance(left, str) and isinstance(right, (str, int)):
+                return left + str(right)
+            if node['op'] in ('??', '||'):
+                return right if left in (TS_UNKNOWN, None) else left
+            if TS_UNKNOWN in (left, right):
+                return TS_UNKNOWN
+            if node['op'] == '&&':
+                return right if left else left
+            if node['op'] in ('===', '==', '!==', '!='):
+                return (left == right) == (node['op'][0] == '=')
+            return TS_UNKNOWN
+        if kind == 'call':
+            return self.call(node, scope)
+        return TS_UNKNOWN
+
+    def lost_spread(self, node, scope):
+        """Called when a `...spread` in an object can't be read."""
+
+    def member(self, value, name):
+        if isinstance(value, dict):
+            return value.get(name, TS_UNKNOWN) if isinstance(name, (str, int)) else TS_UNKNOWN
+        if isinstance(value, TsNamespace):
+            return self.exported(value.module, name)
+        if isinstance(value, TsLibrary) and value.name == '*':
+            return TsLibrary(value.module, name)
+        return self.member_of(value, name)
+
+    def member_of(self, value, name):
+        return TS_UNKNOWN
+
+    def call(self, node, scope):
+        args = []
+        for a in node['args']:
+            if a['k'] == 'spread':
+                more = self.value(a['of'], scope)
+                args += more if isinstance(more, list) else []
+            else:
+                args.append(self.value(a, scope))
+        callee = node['fn']
+        if callee['k'] == 'member' and callee['of'].get('name') == 'Object' and args \
+                and isinstance(args[0], dict):
+            values = {'keys': list(args[0]), 'values': list(args[0].values()), 'freeze': args[0]}
+            return values.get(callee['name'], TS_UNKNOWN)
+        fn = self.value(callee, scope)
+        if isinstance(fn, TsFunction):
+            return self.apply(fn, args)
+        return self.call_library(fn, args, node, scope)
+
+    def call_library(self, fn, args, node, scope):
+        return TS_UNKNOWN
+
+    def apply(self, fn, args):
+        """The result of calling a function of the project."""
+        scope = TsScope(fn.scope.module, fn.node['defs'], fn.scope)
+        for i, (kind, names, default) in enumerate(fn.node['params']):
+            value = args[i] if i < len(args) else TS_UNKNOWN
+            if value is TS_UNKNOWN and default is not None:
+                value = self.value(default, fn.scope)
+            if kind == 'id':
+                scope.values[names] = value
+            else:
+                for key, local in names:
+                    scope.values[local] = self.member(value, key)
+        return self.value(fn.node['ret'], scope)
 # ---------------------------------------------------------------------------
 # Framework overlays — the Framework layer's pluggable "code -> IR" surface.
 #
@@ -1728,6 +2845,39 @@ DJANGO_REL_FIELDS = {'ForeignKey', 'OneToOneField', 'ManyToManyField'}
 _DJANGO_SKIP_DIRS = {'venv', '.venv', 'env', 'site-packages', 'node_modules',
                      'migrations', '.git', 'tests', 'staticfiles'}
 
+def _django_pairs(node):
+    """Values of a literal choices list; a number reads `1 = Draft`."""
+    out = []
+    for item in node.elts:
+        pair = item.elts if isinstance(item, (ast.List, ast.Tuple)) else []
+        if len(pair) != 2 or not isinstance(pair[0], ast.Constant):
+            return None
+        value = pair[0].value
+        label = pair[1].args[0] if isinstance(pair[1], ast.Call) and pair[1].args else pair[1]
+        label = label.value if isinstance(label, ast.Constant) else ''
+        out.append(str(value) if isinstance(value, str) or not label else f'{value} = {label}')
+    return out
+
+
+def _django_choices(stmt):
+    """(name, values) for a choices list or a TextChoices/IntegerChoices class."""
+    if isinstance(stmt, ast.ClassDef):
+        bases = {b.attr if isinstance(b, ast.Attribute) else getattr(b, 'id', '') for b in stmt.bases}
+        if not bases & {'TextChoices', 'IntegerChoices', 'Choices'}:
+            return None, None
+        out = []
+        for s in stmt.body:
+            if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name):
+                v = s.value.elts[0] if isinstance(s.value, ast.Tuple) and s.value.elts else s.value
+                if isinstance(v, ast.Constant):
+                    out.append(v.value if isinstance(v.value, str) else f'{v.value} = {s.targets[0].id}')
+        return stmt.name, out
+    if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name) \
+            and isinstance(stmt.value, (ast.List, ast.Tuple)) and stmt.value.elts:
+        return stmt.targets[0].id, _django_pairs(stmt.value)
+    return None, None
+
+
 def parse_django(root):
     # collect model files: <app>/models.py and <app>/models/*.py
     files = []
@@ -1745,11 +2895,18 @@ def parse_django(root):
     # the last one parsed. by_name indexes the keys for base/reference
     # resolution, which still happens by bare class name.
     classes = {}  # (app, class name) -> {bases, fields, meta}
+    consts = {}   # (app, name) or (app, class, name) -> choices, from any class or list
     for app, path in files:
         try:
             tree = ast.parse(path.read_text(encoding='utf-8', errors='replace'))
         except SyntaxError:
             continue
+        for scope, body in [((app,), tree.body)] + [
+                ((app, n.name), n.body) for n in tree.body if isinstance(n, ast.ClassDef)]:
+            for stmt in body:
+                name, values = _django_choices(stmt)
+                if values:
+                    consts.setdefault((*scope, name), values)
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -1772,7 +2929,7 @@ def parse_django(root):
                     if ftype and (ftype in DJANGO_TYPES or ftype in DJANGO_REL_FIELDS
                                   or ftype == 'GenericForeignKey'):
                         fields.append({
-                            'name': stmt.targets[0].id, 'ftype': ftype,
+                            'name': stmt.targets[0].id, 'ftype': ftype, 'owner': (app, node.name),
                             'args': stmt.value.args,
                             'kw': {k.arg: k.value for k in stmt.value.keywords if k.arg},
                         })
@@ -1805,17 +2962,35 @@ def parse_django(root):
     def const(v):
         return v.value if isinstance(v, ast.Constant) else None
 
-    def merged_fields(key, seen=None):
-        # inherit fields from abstract base classes
-        seen = seen or set()
+    def choices_of(node, owner):
+        # choices=[(...)], choices=STATUS, choices=Status / Status.choices
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return _django_pairs(node)
+        if isinstance(node, ast.Attribute):
+            node = node.value if node.attr == 'choices' else ast.Name(id=node.attr)
+        if isinstance(node, ast.Attribute):
+            node = ast.Name(id=node.attr)
+        if not isinstance(node, ast.Name):
+            return None
+        near = [(*owner, node.id), (owner[0], node.id)]
+        return next((consts[k] for k in near if k in consts), None) \
+            or next((v for k, v in consts.items() if k[-1] == node.id), None)
+
+    def merged_fields(key, seen, parents):
+        # Fields of the class and its abstract bases. A base with a table of its
+        # own keeps its columns there (multi-table inheritance): it is added to
+        # `parents` instead.
         if key not in classes or key in seen:
             return []
         seen.add(key)
         out = []
         for b in classes[key]['bases']:
             bk = base_key(key, b)
-            if bk in model_keys:
-                out.extend(merged_fields(bk, seen))
+            if bk in table_of and bk not in seen:
+                seen.add(bk)
+                parents.append(bk)
+            elif bk in model_keys:
+                out.extend(merged_fields(bk, seen, parents))
         out.extend(classes[key]['fields'])
         return out
 
@@ -1856,8 +3031,8 @@ def parse_django(root):
     tables = {}
     for n in concrete:
         tname = table_of[n]
-        cols, assocs, pk = [], [], None
-        for f in merged_fields(n):
+        cols, assocs, pk, parents = [], [], None, []
+        for f in merged_fields(n, set(), parents):
             fname, ftype, kw = f['name'], f['ftype'], f['kw']
             if ftype == 'GenericForeignKey':
                 # the Django spelling of a polymorphic belongs_to; like the
@@ -1886,8 +3061,11 @@ def parse_django(root):
                     # contenttypes' ContentType, ...) — keep the column,
                     # skip only the edge
                     col = const(kw.get('db_column')) or f'{fname}_id'
+                    primary = bool(const(kw.get('primary_key')) or const(kw.get('parent_link')))
+                    if primary:
+                        pk = col
                     cols.append({'name': col, 'type': 'bigint',
-                                 'nullable': bool(const(kw.get('null'))), 'primary': False})
+                                 'nullable': bool(const(kw.get('null'))) and not primary, 'primary': primary})
                     if target:
                         # OneToOneField: the declaring side holds the FK, but
                         # we emit has_one so the edge renders as 1:1
@@ -1901,6 +3079,20 @@ def parse_django(root):
             cols.append({'name': col, 'type': DJANGO_TYPES[ftype],
                          'nullable': bool(const(kw.get('null'))) and not primary,
                          'primary': primary})
+            values = choices_of(kw.get('choices'), f['owner'])
+            if values:
+                cols[-1]['values'] = values
+        # Django links a child table to each parent's with a one-to-one key; the
+        # first is the primary key unless the model declares another
+        linked = {a['target'] for a in assocs if a['type'] == 'has_one'
+                  and a.get('foreign_key') == pk}
+        for i, parent in enumerate(p for p in parents if table_of[p] not in linked):
+            name = f'{parent[1].lower()}_ptr'
+            cols.insert(i, {'name': f'{name}_id', 'type': 'bigint',
+                            'nullable': False, 'primary': pk is None})
+            assocs.insert(i, {'type': 'has_one', 'name': name, 'target': table_of[parent],
+                              'foreign_key': f'{name}_id'})
+            pk = pk or f'{name}_id'
         if pk is None:  # Django creates an implicit id (BigAutoField)
             pk = 'id'
             cols.insert(0, {'name': 'id', 'type': 'bigint',
@@ -1931,6 +3123,517 @@ class DjangoOverlay(FrameworkOverlay):
     def build(self, root, table_map):
         return django_provider(root)
 # ---------------------------------------------------------------------------
+# Drizzle ORM schema reader (pgTable / mysqlTable / sqliteTable declarations,
+# relations() and defineRelations()), on top of ts_source.py. Static: nothing is
+# imported or run.
+# ---------------------------------------------------------------------------
+_DRIZZLE_LIB_RE = re.compile(r'drizzle-orm(?:/|$)')
+_DRIZZLE_IMPORT_RE = re.compile(r'''from\s+['"]drizzle-orm(?:/[\w-]+)?['"]|require\(['"]drizzle-orm''')
+_DRIZZLE_CORE_RE = re.compile(r'''from\s+['"]drizzle-orm/[\w-]+-core['"]|require\(['"]drizzle-orm/[\w-]+-core''')
+_DRIZZLE_TABLE_RE = re.compile(r'([a-z]+)Table(Creator)?$')
+_DRIZZLE_SCHEMA_RE = re.compile(r'[a-z]+Schema$')
+_DRIZZLE_ENUM_RE = re.compile(r'[a-z]+Enum$')
+_DRIZZLE_SNAKE_CASE_RE = re.compile(r'''casing\s*:\s*['"]snake_case['"]''')
+
+# builder -> (type in the diagram, SQL type); others keep their own name
+_DRIZZLE_TYPES = {
+    'text': ('text', 'text'), 'varchar': ('string', 'varchar'), 'char': ('string', 'char'),
+    'tinytext': ('text', 'tinytext'), 'mediumtext': ('text', 'mediumtext'),
+    'longtext': ('text', 'longtext'), 'integer': ('integer', 'integer'), 'int': ('integer', 'int'),
+    'smallint': ('integer', 'smallint'), 'tinyint': ('integer', 'tinyint'),
+    'mediumint': ('integer', 'mediumint'), 'serial': ('integer', 'serial'),
+    'smallserial': ('integer', 'smallserial'), 'bigserial': ('bigint', 'bigserial'),
+    'bigint': ('bigint', 'bigint'), 'boolean': ('boolean', 'boolean'),
+    'timestamp': ('datetime', 'timestamp'), 'datetime': ('datetime', 'datetime'),
+    'date': ('date', 'date'), 'time': ('time', 'time'), 'json': ('json', 'json'),
+    'jsonb': ('jsonb', 'jsonb'), 'uuid': ('uuid', 'uuid'), 'numeric': ('decimal', 'numeric'),
+    'decimal': ('decimal', 'decimal'), 'real': ('float', 'real'), 'float': ('float', 'float'),
+    'double': ('float', 'double'), 'doublePrecision': ('float', 'double precision'),
+    'blob': ('binary', 'blob'), 'bytea': ('binary', 'bytea'), 'binary': ('binary', 'binary'),
+    'varbinary': ('binary', 'varbinary'), 'inet': ('inet', 'inet'),
+}
+_DRIZZLE_BUILDERS = set(_DRIZZLE_TYPES) | {
+    'interval', 'cidr', 'macaddr', 'macaddr8', 'point', 'line', 'geometry', 'vector', 'halfvec',
+    'sparsevec', 'bit', 'year', 'singlestoreEnum', 'mysqlEnum', 'customType'}
+
+
+class _DrizzleColumn:
+    """A column builder: `text('email').notNull()`, before it has a table."""
+
+    def __init__(self, type_, sql_type, name=None, values=None):
+        self.type, self.sql_type, self.name, self.values = type_, sql_type, name, values
+        self.mods = {}         # method -> args
+        self.references = None
+
+    def copy(self):
+        new = _DrizzleColumn(self.type, self.sql_type, self.name, self.values)
+        new.mods, new.references = dict(self.mods), self.references
+        return new
+
+
+class _DrizzleTable:
+    def __init__(self, name, dialect, line):
+        self.name, self.dialect, self.line = name, dialect, line
+        self.columns = {}      # property -> _DrizzleColumn
+        self.extras = None     # (value, scope) of the third argument
+
+
+class _DrizzleRef:
+    """`users.id`, or in relations v2 `r.users.id.through(r.members.userId)`."""
+
+    def __init__(self, table, prop, through=None):
+        self.table, self.prop, self.through = table, prop, through
+
+
+class _DrizzleEnum:
+    def __init__(self, name, values):
+        self.name, self.values = name, values
+
+
+class _DrizzleCall:
+    """Any other call the reader looks at later: an index, a key, a relation."""
+
+    def __init__(self, name, args, line, chain=()):
+        self.name, self.args, self.line, self.chain = name, args, line, tuple(chain)
+
+    def get(self, method):
+        return next((a for m, a in self.chain if m == method), None)
+
+
+class _DrizzleMaker:
+    """A function value that is not in the project: a method of a builder, a table
+    function with its schema, a name creator."""
+
+    def __init__(self, call):
+        self.call = call
+
+
+class _DrizzleSql:
+    def __init__(self, text):
+        self.text = text
+
+
+class _DrizzleTools:
+    """The argument drizzle passes to callbacks: column builders (`t.text()`), or
+    `one`/`many`; `tables` for the `r` of defineRelations."""
+
+    def __init__(self, tables=None, side=None):
+        self.tables, self.side = tables, side
+
+
+def _drizzle_list(value):
+    return value if isinstance(value, list) else [value]
+
+
+class _DrizzleProject(TsProject):
+    library = _DRIZZLE_LIB_RE
+
+    def __init__(self, root):
+        self.tables, self.relations, self.warnings = [], [], []
+        super().__init__(root, _DRIZZLE_IMPORT_RE)
+        self.snake_case = any(_DRIZZLE_SNAKE_CASE_RE.search(s) for s in self.sources.values())
+        for module in self.main:
+            for name in module.scope.defs:
+                self.lookup(module.scope, name)
+
+    def warn(self, scope_or_module, line, message):
+        module = getattr(scope_or_module, 'module', scope_or_module)
+        try:
+            shown = module.path.relative_to(self.root).as_posix()
+        except ValueError:
+            shown = module.path.name
+        text = f'{shown}:{line}: {message}'
+        if text not in self.warnings:
+            self.warnings.append(text)
+
+    # --- meaning of drizzle's own names --------------------------------------
+    def call_library(self, fn, args, node, scope):
+        if isinstance(fn, _DrizzleMaker):
+            return fn.call(args, node, scope)
+        if not isinstance(fn, TsLibrary):
+            return TS_UNKNOWN
+        name = fn.name
+        if name == 'sql':
+            text = args[0] if args and isinstance(args[0], str) else None
+            return _DrizzleSql(text)
+        table = _DRIZZLE_TABLE_RE.match(name)
+        if table and table.group(2):
+            rename = args[0] if args else None
+            return _DrizzleMaker(lambda a, n, s: self.table(a, n, s, table.group(1), rename=rename))
+        if table:
+            return self.table(args, node, scope, table.group(1))
+        if name in ('getTableColumns', 'getColumns') and args and isinstance(args[0], _DrizzleTable):
+            return {k: c.copy() for k, c in args[0].columns.items()}
+        if name in _DRIZZLE_BUILDERS:
+            return self.column(name, args)
+        if _DRIZZLE_ENUM_RE.match(name):
+            values = args[1] if len(args) > 1 else None
+            values = list(values.values()) if isinstance(values, dict) else values
+            return _DrizzleEnum(args[0] if args else '', values if isinstance(values, list) else [])
+        if _DRIZZLE_SCHEMA_RE.match(name):
+            schema = args[0] if args and isinstance(args[0], str) else None
+            return _DrizzleTools(side=('schema', schema, name[:-len('Schema')]))
+        if name in ('relations', 'defineRelations', 'defineRelationsPart'):
+            self.relations.append((name, args, node['line'], scope))
+            return TS_UNKNOWN
+        return _DrizzleCall(name, args, node['line'])
+
+    def table(self, args, node, scope, dialect, schema=None, rename=None):
+        name = args[0] if args else None
+        if isinstance(rename, TsFunction):
+            name = self.apply(rename, [name])
+        if not isinstance(name, str):
+            self.warn(scope, node['line'], 'table name is not a constant — table skipped')
+            return TS_UNKNOWN
+        if schema and schema != 'public':
+            name = f'{schema}.{name}'
+        table = _DrizzleTable(name, dialect, node['line'])
+        columns = args[1] if len(args) > 1 else None
+        if isinstance(columns, TsFunction):
+            columns = self.apply(columns, [_DrizzleTools()])
+        if isinstance(columns, dict):
+            for prop, value in columns.items():
+                if isinstance(value, _DrizzleColumn):
+                    table.columns[prop] = value.copy()
+                else:
+                    self.warn(scope, node['line'], f'{name}.{prop}: column type not recognized '
+                              '— column skipped')
+        else:
+            self.warn(scope, node['line'], f'columns of {name!r} could not be read')
+        table.module = scope.module
+        if len(args) > 2:
+            table.extras = args[2]
+        self.tables.append(table)
+        return table
+
+    def lost_spread(self, node, scope):
+        self.warn(scope, node['line'], 'columns spread in from outside the project were not read')
+
+    def column(self, builder, args):
+        name = args[0] if args and isinstance(args[0], str) else None
+        rest = args[1:] if name is not None else args
+        if rest and rest[0] is TS_UNKNOWN and len(args) > 1:
+            rest = rest[1:]
+        options = next((a for a in rest if isinstance(a, dict)), {})
+        if builder == 'customType':
+            def build(a, node, scope, options=options):
+                kind = options.get('dataType')
+                kind = self.apply(kind, [a[-1] if a and isinstance(a[-1], dict) else {}]) \
+                    if isinstance(kind, TsFunction) else None
+                kind = kind if isinstance(kind, str) else 'custom'
+                base = re.sub(r'\(.*', '', kind).strip().lower()
+                return _DrizzleColumn(SQL_TYPES.get(base, base), kind,
+                                      a[0] if a and isinstance(a[0], str) else None)
+            return _DrizzleMaker(build)
+        if builder in ('mysqlEnum', 'singlestoreEnum'):
+            values = next((a for a in args if isinstance(a, (list, dict))), [])
+            values = [v for v in (values.values() if isinstance(values, dict) else values)
+                      if isinstance(v, str)]
+            return _DrizzleColumn('enum', 'enum({})'.format(','.join(f"'{v}'" for v in values)),
+                                  name, values)
+        type_, sql = _DRIZZLE_TYPES.get(builder, (to_snake(builder), to_snake(builder)))
+        sizes = [options.get(k) for k in ('length', 'precision', 'scale', 'fsp', 'dimensions')]
+        sizes = [str(s) for s in sizes if isinstance(s, int)]
+        if sizes:
+            sql += f"({', '.join(sizes)})"
+        if options.get('unsigned') is True:
+            sql += ' unsigned'
+        if options.get('withTimezone') is True:
+            sql += ' with time zone'
+        values = options.get('enum')
+        values = list(values.values()) if isinstance(values, dict) else values
+        return _DrizzleColumn(type_, sql, name, [v for v in values if isinstance(v, str)]
+                              if isinstance(values, list) else None)
+
+    def member_of(self, value, name):
+        if isinstance(value, _DrizzleColumn):
+            def modify(args, node, scope):
+                column = value.copy()
+                if name == 'references':
+                    column.references = (args, node['line'], scope.module)
+                elif name == 'array':
+                    column.sql_type += '[]'
+                    column.type += '[]'
+                else:
+                    column.mods[name] = args
+                return column
+            return _DrizzleMaker(modify)
+        if isinstance(value, _DrizzleTable):
+            return _DrizzleRef(value, name) if name in value.columns else TS_UNKNOWN
+        if isinstance(value, _DrizzleRef):
+            if name == 'through':
+                return _DrizzleMaker(lambda a, n, s: _DrizzleRef(
+                    value.table, value.prop, a[0] if a else None))
+            # .desc(), .asc(), .op(): still that column
+            return _DrizzleMaker(lambda a, n, s: value)
+        if isinstance(value, (_DrizzleCall, _DrizzleMaker)):
+            return _DrizzleMaker(lambda a, n, s: _DrizzleCall(value.name, value.args, value.line,
+                                                             value.chain + ((name, a),))
+                                 if isinstance(value, _DrizzleCall) else TS_UNKNOWN)
+        if isinstance(value, _DrizzleEnum):
+            return value.values if name == 'enumValues' else TS_UNKNOWN
+        if isinstance(value, TsLibrary):  # pgTable.withRLS(...)
+            return value if _DRIZZLE_TABLE_RE.match(value.name) else TS_UNKNOWN
+        if isinstance(value, _DrizzleTools):
+            if value.side and value.side[0] == 'schema':
+                _, schema, dialect = value.side
+                if name == 'table':
+                    return _DrizzleMaker(lambda a, n, s: self.table(a, n, s, dialect, schema=schema))
+                return TsLibrary('drizzle-orm', 'pgEnum' if name == 'enum' else name)
+            if name in ('one', 'many'):
+                if value.tables is None:
+                    return _DrizzleMaker(lambda a, n, s: _DrizzleCall(name, a, n['line']))
+                return _DrizzleTools(value.tables, name)
+            if value.tables is not None:
+                table = value.tables.get(name)
+                if value.side and table:
+                    return _DrizzleMaker(lambda a, n, s: _DrizzleCall(
+                        value.side, [table, *a], n['line']))
+                return table or TS_UNKNOWN
+            return TsLibrary('drizzle-orm', name)
+        return TS_UNKNOWN
+
+    def call(self, node, scope):
+        # an enum is called to make a column: `status: statusEnum('status')`
+        if node['fn']['k'] != 'member':
+            fn = self.value(node['fn'], scope)
+            if isinstance(fn, _DrizzleEnum):
+                name = self.value(node['args'][0], scope) if node['args'] else None
+                return _DrizzleColumn(fn.name, fn.name, name if isinstance(name, str) else None,
+                                      [v for v in fn.values if isinstance(v, str)])
+        return super().call(node, scope)
+
+    # --- the tables -----------------------------------------------------------
+    def column_name(self, table, prop):
+        return table.columns[prop].name or (to_snake(prop) if self.snake_case else prop)
+
+    def refs(self, value):
+        """[_DrizzleRef] of a column or a list of columns."""
+        return [v for v in _drizzle_list(value) if isinstance(v, _DrizzleRef)]
+
+    def default_text(self, args):
+        value = args[0] if args else None
+        if isinstance(value, bool):
+            return str(value).lower()
+        if isinstance(value, (str, int, float)):
+            return str(value)
+        if isinstance(value, (dict, list)):
+            try:
+                return json.dumps(value, ensure_ascii=False)
+            except TypeError:
+                return ''
+        return value.text or '' if isinstance(value, _DrizzleSql) else ''
+
+    def build(self):
+        tables, owner = {}, {}
+        for t in self.tables:
+            if t.name in owner:
+                if owner[t.name].module is not t.module:
+                    self.warn(t.module, t.line, f'table {t.name!r} is also defined in '
+                              f'{owner[t.name].module.path.name} — the first one is used')
+                continue
+            owner[t.name] = t
+            tables[t.name] = self.table_ir(t)
+        for name, t in owner.items():
+            self.read_references(t, tables)
+            self.read_extras(t, tables)
+        for name, args, line, scope in self.relations:
+            self.read_relations(name, args, scope, tables)
+        for name, t in owner.items():
+            self.finish(t, tables[name])
+        return tables
+
+    def table_ir(self, t):
+        columns, indexes, pk = [], [], []
+        for prop, c in t.columns.items():
+            name, mods = self.column_name(t, prop), c.mods
+            primary = 'primaryKey' in mods
+            column = {'name': name, 'type': c.type, 'sql_type': c.sql_type, 'primary': primary,
+                      'nullable': not (primary or 'notNull' in mods or 'serial' in c.sql_type
+                                       or 'generatedAlwaysAsIdentity' in mods
+                                       or 'generatedByDefaultAsIdentity' in mods)}
+            default = self.default_text(mods['default']) if 'default' in mods else (
+                'now()' if 'defaultNow' in mods else 'gen_random_uuid()' if 'defaultRandom' in mods else '')
+            if default:
+                column['default'] = default
+            if 'autoincrement' in mods or primary and mods['primaryKey'] and isinstance(
+                    mods['primaryKey'][0], dict) and mods['primaryKey'][0].get('autoIncrement') is True:
+                column['extra'] = 'auto_increment'
+            elif any('AsIdentity' in m for m in mods):
+                column['extra'] = 'identity'
+            if c.values:
+                column['values'] = list(c.values)
+            columns.append(column)
+            if primary:
+                pk.append(name)
+            if 'unique' in mods:
+                given = mods['unique'][0] if mods['unique'] else None
+                indexes.append({'name': given if isinstance(given, str) else
+                                f'{t.name.split(".")[-1]}_{name}_unique', 'columns': [name], 'unique': True})
+        return {'columns': columns, 'indexes': indexes, 'associations': [],
+                'primary_key': None if not pk else pk[0] if len(pk) == 1 else pk}
+
+    def add_key(self, t, tables, props, target, target_props):
+        """A foreign key: one relation per column, like the database readers."""
+        frag = tables[t.name]
+        names = [self.column_name(t, p) for p in props]
+        if target.name not in tables:
+            return
+        for name in names:
+            stem = re.sub(r'(_id|Id)$', '', name) or name
+            frag['associations'].append({'type': 'belongs_to', 'name': stem, 'target': target.name,
+                                         'foreign_key': name})
+        frag.setdefault('_fks', []).append({
+            'columns': names, 'target': target.name,
+            'ref_columns': [self.column_name(target, p) for p in target_props]})
+
+    def read_references(self, t, tables):
+        for prop, c in t.columns.items():
+            if not c.references:
+                continue
+            args, line, module = c.references
+            target = self.apply(args[0], []) if args and isinstance(args[0], TsFunction) else None
+            if isinstance(target, _DrizzleRef):
+                self.add_key(t, tables, [prop], target.table, [target.prop])
+            else:
+                self.warn(module, line, f'{t.name}.{self.column_name(t, prop)}: reference not '
+                          'recognized — relation skipped')
+
+    def read_extras(self, t, tables):
+        extras = t.extras
+        if isinstance(extras, TsFunction):
+            extras = self.apply(extras, [t])
+        frag = tables[t.name]
+        for item in extras.values() if isinstance(extras, dict) else extras if isinstance(extras, list) else ():
+            if not isinstance(item, _DrizzleCall):
+                continue
+            options = item.args[0] if item.args and isinstance(item.args[0], dict) else {}
+            if item.name == 'primaryKey':
+                refs = self.refs(options.get('columns')) or self.refs(item.args)
+                if refs:
+                    names = [self.column_name(r.table, r.prop) for r in refs]
+                    frag['primary_key'] = names[0] if len(names) == 1 else names
+                    for c in frag['columns']:
+                        if c['name'] in names:
+                            c.update(primary=True, nullable=False)
+            elif item.name == 'foreignKey':
+                ours, theirs = self.refs(options.get('columns')), self.refs(options.get('foreignColumns'))
+                if ours and len(ours) == len(theirs):
+                    self.add_key(t, tables, [r.prop for r in ours], theirs[0].table, [r.prop for r in theirs])
+                else:
+                    self.warn(t.module, item.line, f'{t.name}: foreignKey() not recognized — relation skipped')
+            elif item.name in ('index', 'uniqueIndex', 'unique'):
+                on = item.get('on') or item.get('onOnly') or item.get('using')
+                refs = self.refs(on or [])
+                if not refs:
+                    continue  # an expression index has no column to show
+                names = [self.column_name(r.table, r.prop) for r in refs]
+                plain = len(refs) == len([a for a in on if not isinstance(a, str)])
+                name = item.args[0] if item.args and isinstance(item.args[0], str) else \
+                    '_'.join([t.name.split('.')[-1], *names, 'idx' if item.name == 'index' else 'unique'])
+                index = {'name': name, 'columns': names, 'unique': item.name != 'index' and plain}
+                if index['unique'] and item.get('where') is not None:
+                    index['_partial'] = True
+                if not plain or item.get('where') is not None or item.get('on') is None and item.get('using'):
+                    index['_special'] = True
+                frag['indexes'].append(index)
+
+    def read_relations(self, kind, args, scope, tables):
+        if kind == 'relations':
+            if len(args) > 1 and isinstance(args[0], _DrizzleTable) and isinstance(args[1], TsFunction):
+                self.add_relations(args[0], self.apply(args[1], [_DrizzleTools()]), tables)
+            return
+        named = {}
+        for value in args:
+            value = value if not isinstance(value, TsNamespace) else {
+                n: self.exported(value.module, n) for n in self.exported_names(value.module)}
+            if isinstance(value, dict):
+                named.update({k: v for k, v in value.items() if isinstance(v, _DrizzleTable)})
+            elif isinstance(value, TsFunction):
+                result = self.apply(value, [_DrizzleTools(named)])
+                for name, entries in result.items() if isinstance(result, dict) else ():
+                    if name in named:
+                        self.add_relations(named[name], entries, tables)
+
+    def exported_names(self, module, seen=()):
+        if module in seen:
+            return []
+        out = [*module.scope.defs, *module.exports]
+        for source in module.stars:
+            other = self.find_module(source, module)
+            out += self.exported_names(other, (*seen, module)) if other else []
+        return out
+
+    def add_relations(self, t, entries, tables):
+        frag = tables.get(t.name)
+        if frag is None or not isinstance(entries, dict):
+            return
+        for name, call in entries.items():
+            if not (isinstance(call, _DrizzleCall) and call.args and isinstance(call.args[0], _DrizzleTable)
+                    and call.args[0].name in tables):
+                continue
+            target = call.args[0]
+            options = call.args[1] if len(call.args) > 1 and isinstance(call.args[1], dict) else {}
+            fields = self.refs(options.get('fields') or options.get('from') or [])
+            assoc = {'type': 'has_many' if call.name == 'many' else 'has_one', 'name': name,
+                     'target': target.name}
+            if fields and isinstance(fields[0].through, _DrizzleRef):
+                assoc.update(type='has_and_belongs_to_many', through=fields[0].through.table.name)
+            elif fields and call.name == 'one':
+                ours = [self.column_name(t, f.prop) for f in fields if f.table is t]
+                keyed = {a['foreign_key']: a for a in frag['associations'] if a.get('foreign_key')
+                         and a['target'] == target.name}
+                if any(o in keyed for o in ours):
+                    # the same key, now with the name the code uses
+                    if len(ours) == 1:
+                        keyed[ours[0]]['name'] = name
+                    continue
+                back = tables[target.name]['associations']
+                pk = frag['primary_key']
+                theirs = self.refs(options.get('references') or options.get('to') or [])
+                if ours == [pk] and theirs and (theirs[0].table.columns[theirs[0].prop].references
+                                                or any(a.get('foreign_key') and a['target'] == t.name for a in back)):
+                    pass  # the key is on the other table
+                elif len(ours) == 1:
+                    assoc.update(type='belongs_to', foreign_key=ours[0])
+                else:
+                    assoc['type'] = 'belongs_to'
+            frag['associations'].append(assoc)
+
+    def finish(self, t, frag):
+        for a in frag['associations']:
+            if a['type'] == 'belongs_to' and a.get('foreign_key') and (
+                    _unique_single_col(frag, a['foreign_key']) or frag['primary_key'] == a['foreign_key']):
+                a['type'] = 'has_one'
+        if t.dialect == 'mysql':  # InnoDB creates an index for every foreign key
+            for fk in frag.get('_fks', []):
+                keys = [ix['columns'] for ix in frag['indexes']] + [_drizzle_list(frag['primary_key'])]
+                if not any(k[:len(fk['columns'])] == fk['columns'] for k in keys):
+                    frag['indexes'].append({'name': '_'.join(fk['columns'] + ['fk']),
+                                            'columns': fk['columns'], 'unique': False})
+
+
+def parse_drizzle(root):
+    """(tables, warnings) of the Drizzle schema at `root`, a file or a directory."""
+    project = _DrizzleProject(Path(root))
+    return project.build(), project.warnings
+
+
+@register_overlay
+class DrizzleOverlay(FrameworkOverlay):
+    """A Drizzle ORM project or schema file. Content-based: the schema can live
+    anywhere, so detect() looks as deep as build() does."""
+    name = 'drizzle'
+    priority = 6
+    expects = 'TypeScript files that declare tables with pgTable, mysqlTable or sqliteTable'
+
+    def detect(self, root):
+        return ts_find(root, _DRIZZLE_CORE_RE) if root.is_dir() or root.suffix in _TS_EXTENSIONS else False
+
+    def build(self, root, table_map):
+        tables, warnings = parse_drizzle(root)
+        return make_provider_result('framework', self.name, tables, location=str(root), warnings=warnings)
+# ---------------------------------------------------------------------------
 # Laravel Eloquent model parser (a directory of *.php model files, typically
 # app/Models) — regex-based static analysis, same flavor as rails.py.
 #
@@ -1949,11 +3652,12 @@ _LARAVEL_CLASS_DEF_RE = re.compile(r'(\babstract\s+)?(?:final\s+)?\bclass\s+(\w+
 _LARAVEL_TABLE_OVERRIDE_RE = re.compile(r"protected\s+\$table\s*=\s*['\"]([^'\"]+)['\"]")
 _LARAVEL_METHOD_DEF_RE = re.compile(r'function\s+(\w+)\s*\([^)]*\)')
 _LARAVEL_ASSOC_CALL_RE = re.compile(
-    r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|morphTo|morphMany|morphOne|morphToMany)'
+    r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|'
+    r'morphTo|morphMany|morphOne|morphToMany|morphedByMany|hasManyThrough|hasOneThrough)'
     r'\s*\(([^)]*)\)'
 )
 _LARAVEL_UNSUPPORTED_CALL_RE = re.compile(
-    r'\$this->(hasManyThrough|hasOneThrough|morphedByMany)\s*\(')
+    r'\$this->(through)\s*\(')
 _LARAVEL_CLASS_CONST_RE = re.compile(r'^\\?([\w\\]+)::class$')
 
 # Eloquent method -> IR association type. morphMany/morphOne/morphToMany share
@@ -1964,6 +3668,8 @@ _LARAVEL_RELATION_TYPE = {
     'hasMany': 'has_many', 'hasOne': 'has_one', 'belongsTo': 'belongs_to',
     'belongsToMany': 'has_and_belongs_to_many',
     'morphMany': 'has_many', 'morphOne': 'has_one', 'morphToMany': 'has_and_belongs_to_many',
+    'morphedByMany': 'has_and_belongs_to_many',
+    'hasManyThrough': 'has_many', 'hasOneThrough': 'has_one',
 }
 
 
@@ -1988,7 +3694,8 @@ def _looks_like_laravel_models(root):
     this file). A Laravel PROJECT ROOT (the directory you'd `--models ./my-app`)
     has no .php files at the top, so the conventional `app/Models` marker
     directory is checked the same shallow way — mirroring how Rails detection
-    accepts an app root via its own marker layout. build()'s actual parse
+    accepts an app root via its own marker layout. Migrations count as well, for
+    apps that keep their models elsewhere. build()'s actual parse
     still descends recursively (see _iter_php_files) once a project is
     already known to be Laravel."""
     candidates = sorted(root.glob('*.php')) + sorted((root / 'app' / 'Models').glob('*.php'))
@@ -2000,7 +3707,9 @@ def _looks_like_laravel_models(root):
         if (_LARAVEL_DETECT_CLASS_RE.search(content)
                 or _LARAVEL_DETECT_ELOQUENT_USE in content):
             return True
-    return False
+    return laravel_migrations_dir(root) is not None and any(
+        'Illuminate\\Database\\Migrations' in _ts_read(p)
+        for p in list(laravel_migrations_dir(root).glob('*.php'))[:5])
 
 
 def _strip_php_comments(content):
@@ -2115,7 +3824,14 @@ def _build_association(method, name, args_str, target_override, path, line_no, w
                 assoc['through'] = pivot
         return assoc
 
-    if method in ('morphMany', 'morphOne', 'morphToMany'):
+    if method in ('hasManyThrough', 'hasOneThrough'):
+        assoc = {'type': _LARAVEL_RELATION_TYPE[method], 'name': name, 'target': target}
+        middle = _target_class_name(args[1]) if len(args) > 1 else None
+        if middle:
+            assoc['through'] = target_override.get(class_to_table(middle), class_to_table(middle))
+        return assoc
+
+    if method in ('morphMany', 'morphOne', 'morphToMany', 'morphedByMany'):
         return {'type': _LARAVEL_RELATION_TYPE[method], 'name': name,
                 'target': target, 'polymorphic': True}
 
@@ -2232,18 +3948,19 @@ def laravel_provider(models_dir, table_map=None):
     nothing about column types, so each table Fragment carries just
     `associations` and OMITS the `columns` key entirely (§4: an absent key
     keeps the lower/DB layer's columns, so a framework-only merge never erases
-    real schema). `database/migrations/*.php` and mass-assignment
-    ($fillable/$casts) are deliberately NOT read to synthesize columns for
-    this pass — $fillable is a whitelist, not the full column set, and
-    inferring columns from it would misrepresent the schema; a typed
-    `laravel.migrations` source is a plausible future addition, not this one.
+    real schema). Columns come from laravel_migrations.py, a layer of its own.
+    Mass-assignment ($fillable/$casts) is deliberately NOT read: $fillable is a
+    whitelist, not the full column set.
     """
     models_dir = Path(models_dir)
     # accept a Laravel project root: when the conventional app/Models exists,
     # parse that subtree instead of the whole app (routes/tests/database PHP
-    # is never model code) — the same root the detect() marker check accepts
-    if (models_dir / 'app' / 'Models').is_dir():
-        models_dir = models_dir / 'app' / 'Models'
+    # is never model code) — the same root the detect() marker check accepts.
+    # An app that keeps its models elsewhere has them somewhere under app/.
+    for below in ('app/Models', 'app'):
+        if (models_dir / below).is_dir():
+            models_dir = models_dir / below
+            break
     fragment = {}
     warnings = []
 
@@ -2350,7 +4067,10 @@ def parse_prisma(schema_path):
     text = _prisma_strip_comments(text)
 
     blocks = _prisma_model_blocks(text)
-    enums = set(re.findall(r'enum\s+(\w+)\s*\{', text))
+    enums = {}  # name -> the values as the database has them (@map)
+    for name, body in re.findall(r'\benum\s+(\w+)\s*\{([^}]*)\}', text):
+        enums[name] = [m.group(2) or m.group(1) for m in re.finditer(
+            r'^\s*(\w+)(?:[ \t]*@map\("([^"]+)"\))?', body, re.M)]
 
     def table_of(model):
         mm = re.search(r'@@map\("([^"]+)"\)', blocks[model])
@@ -2420,6 +4140,8 @@ def parse_prisma(schema_path):
                 'nullable': bool(optional) and not primary,
                 'primary': primary,
             })
+            if enums.get(ftype):
+                cols[-1]['values'] = enums[ftype]
 
         # block-level attributes (the @@ lines pass 1 skips), read from the
         # raw block: @@id([a, b]) is a composite PK (primary_key becomes the
@@ -2724,6 +4446,26 @@ def _parse_rails_models(models_dir, fragment, table_map):
                 # private, for --lint: this column doesn't reference the primary key
                 frag.setdefault('_other_key_fks', []).append(assoc['foreign_key'])
             frag['associations'].append(assoc)
+        for column, values in _rails_enums(body):
+            frag.setdefault('_values', {}).setdefault(column, values)
+
+def _rails_enums(body):
+    """(column, values) of `enum :status, { draft: 0 }`, `enum status: %i[a b]` and
+    the like. A value reads `0 = draft`: what the column holds, then its name."""
+    for m in re.finditer(r'^[ \t]*enum\s*\(?\s*(?::(\w+)\s*(?:,|=>)|(\w+):)\s*'
+                         r'(\{[^}]*\}|\[[^\]]*\]|%[iIwW][\[({][^\])}]*[\])}]|(?=\w+:))(.*)', body, re.M):
+        column, inside = m.group(1) or m.group(2), m.group(3) or m.group(4)
+        if inside[:1] == '%':
+            names = [(w, i) for i, w in enumerate(inside[3:-1].split())]
+        elif inside[:1] == '[':
+            names = [(w, i) for i, w in enumerate(re.findall(r'[:\'"](\w+)', inside))]
+        else:
+            names = [(a or b, v) for a, b, v in re.findall(
+                r'(?:[\'"]?(\w+)[\'"]?:|[:\'"](\w+)[\'"]?\s*=>)\s*(-?\d+|[\'"][^\'"]*[\'"])', inside)]
+        values = [v[1:-1] if isinstance(v, str) and v[:1] in '\'"' else f'{v} = {name}' for name, v in names]
+        if values:
+            yield column, values
+
 
 @register_overlay
 class RailsOverlay(FrameworkOverlay):
@@ -2901,6 +4643,7 @@ def parse_sqlalchemy(root):
     warnings = []
     classes = {}       # class name -> {bases, tablename, abstract, fields, file, lineno}
     table_vars = {}    # variable name -> table name, from `x = Table('name', ...)`
+    enums = {}         # Python enum class -> (member names, their values)
     root_bases = {'DeclarativeBase'}  # + every declarative_base() variable found below
 
     def const(v):
@@ -2941,6 +4684,11 @@ def parse_sqlalchemy(root):
                 continue
             bases = [b.attr if isinstance(b, ast.Attribute) else
                      b.id if isinstance(b, ast.Name) else '' for b in node.bases]
+            if {'Enum', 'StrEnum', 'IntEnum'} & set(bases):
+                members = [(s.targets[0].id, const(s.value)) for s in node.body
+                           if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name)]
+                enums.setdefault(node.name, ([n for n, _ in members], [str(n if v is None else v) for n, v in members]))
+                continue
             tablename, abstract, fields, table_args_fks = None, False, [], []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
@@ -3074,6 +4822,16 @@ def parse_sqlalchemy(root):
         name = call_type_name(node)
         return None if name is None else SQLALCHEMY_TYPES.get(name, name.lower())
 
+    def enum_of(type_node, annotation):
+        # Enum('a', 'b') or Enum(Status), which stores the member names
+        if isinstance(type_node, ast.Call) and _sqlalchemy_call_name(type_node) in ('Enum', 'ENUM'):
+            texts = [a.value for a in type_node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            if texts:
+                return texts
+            by_value = any(k.arg == 'values_callable' for k in type_node.keywords)
+            return next((enums[n][by_value] for n in map(call_type_name, type_node.args) if n in enums), None)
+        return enums[annotation][0] if type_node is None and annotation in enums else None
+
     def parse_col_call(call):
         # Column/mapped_column's positional args: an optional leading string
         # (physical column name override), an optional type (Name/Call/
@@ -3171,6 +4929,9 @@ def parse_sqlalchemy(root):
                 # other) and gets '' rather than a guess
                 ctype = 'bigint' if fk_call is not None else ''
             cols.append({'name': col_name, 'type': ctype, 'nullable': nullable, 'primary': primary})
+            values = enum_of(type_node, ann_name)
+            if values:
+                cols[-1]['values'] = values
             if fk_call is not None:
                 target = fk_target_table(fk_call)
                 if target:
@@ -3273,6 +5034,365 @@ class SQLAlchemyOverlay(FrameworkOverlay):
 
     def build(self, root, table_map):
         return sqlalchemy_provider(root)
+# ---------------------------------------------------------------------------
+# TypeORM entity reader (@Entity classes and their column/relation decorators),
+# on top of ts_source.py. Static: nothing is imported or run.
+# ---------------------------------------------------------------------------
+_TYPEORM_IMPORT_RE = re.compile(r'''from\s+['"](?:@[\w-]+/)?typeorm['"]|require\(['"](?:@[\w-]+/)?typeorm['"]''')
+_TYPEORM_ENTITY_RE = re.compile(r'@(?:Child)?Entity\s*\(')
+_TYPEORM_SNAKE_RE = re.compile(r'namingStrategy\s*:\s*new\s+Snake\w*Strategy|new\s+SnakeNamingStrategy\b')
+_TYPEORM_COLUMNS = {'Column', 'PrimaryColumn', 'PrimaryGeneratedColumn', 'CreateDateColumn',
+                    'UpdateDateColumn', 'DeleteDateColumn', 'VersionColumn', 'ObjectIdColumn'}
+_TYPEORM_RELATIONS = {'ManyToOne', 'OneToOne', 'OneToMany', 'ManyToMany'}
+# SQL type names TypeORM accepts beyond SQL_TYPES, and TypeScript's own types
+_TYPEORM_TYPES = {
+    'timestamptz': 'datetime', 'datetime2': 'datetime', 'timetz': 'time', 'int2': 'integer',
+    'int4': 'integer', 'int8': 'bigint', 'float4': 'float', 'float8': 'float', 'double': 'float',
+    'bool': 'boolean', 'nvarchar': 'string', 'nchar': 'string', 'character': 'string',
+    'tinytext': 'text', 'ntext': 'text', 'simple-array': 'text', 'simple-json': 'text',
+    'simple-enum': 'enum', 'binary': 'binary', 'varbinary': 'binary', 'mediumblob': 'binary',
+    'string': 'string', 'number': 'integer', 'Date': 'datetime', 'boolean': 'boolean', 'Buffer': 'binary',
+}
+
+
+class _TypeormDecorator:
+    def __init__(self, name, args, line):
+        self.name, self.args, self.line = name, args, line
+
+    def options(self):
+        """The last object argument."""
+        return next((a for a in reversed(self.args) if isinstance(a, dict)), {})
+
+
+def _typeorm_camel(text):
+    """TypeORM's camelCase() for generated names: `user_id` -> `userId`."""
+    return re.sub(r'[_\s]+(.)?', lambda m: (m.group(1) or '').upper(), text[:1].lower() + text[1:])
+
+
+class _TypeormProject(TsProject):
+    library = re.compile(r'(?:@[\w-]+/)?typeorm(?:/|$)')
+
+    def __init__(self, root):
+        self.warnings, self.classes = [], []
+        super().__init__(root, _TYPEORM_ENTITY_RE)
+        self.snake_case = any(_TYPEORM_SNAKE_RE.search(s) for s in self.sources.values())
+
+    def warn(self, module, line, message):
+        try:
+            shown = module.path.relative_to(self.root).as_posix()
+        except ValueError:
+            shown = module.path.name
+        self.warnings.append(f'{shown}:{line}: {message}')
+
+    def call_library(self, fn, args, node, scope):
+        # `Column({...})`, also when a decorator of the project returns it
+        return _TypeormDecorator(fn.name, args, node['line']) if isinstance(fn, TsLibrary) else TS_UNKNOWN
+
+    def decorators(self, nodes, scope):
+        found = [self.value(n, scope) for n in nodes]
+        return {d.name: d for d in found if isinstance(d, _TypeormDecorator)}, \
+               [d for d in found if isinstance(d, _TypeormDecorator)]
+
+    # --- classes --------------------------------------------------------------
+    def base_of(self, cls):
+        base = self.value(cls.node['base'], cls.scope) if cls.node['base'] else None
+        return base if isinstance(base, TsClass) and base.node is not cls.node else None
+
+    def members(self, cls, seen=()):
+        """{name: (member, class it is written in)}, inherited ones first."""
+        if cls.node in seen:
+            return {}
+        base = self.base_of(cls)
+        out = self.members(base, (*seen, cls.node)) if base else {}
+        for m in cls.node['members']:
+            out[m['name']] = (m, cls)
+        return out
+
+    def target(self, value, module):
+        """The entity a relation names: `() => User`, `'User'`, `type => User`."""
+        if isinstance(value, TsFunction):
+            value = self.apply(value, [])
+        if isinstance(value, dict):  # { type: () => User }
+            return self.target(value.get('type'), module)
+        if isinstance(value, TsLibrary):
+            value = value.name
+        if isinstance(value, TsClass):
+            return self.by_node.get(id(value.node))
+        if isinstance(value, str):
+            return self.by_name.get(value) or next(
+                (e for e in self.entities if e['table'] == value), None)
+        return None
+
+    def find_entities(self):
+        self.entities, self.by_node, self.by_name = [], {}, {}
+        children = []
+        for module in self.main:
+            for name in list(module.scope.defs):
+                if module.scope.defs[name]['k'] != 'class':
+                    continue
+                cls = self.lookup(module.scope, name)
+                decos, all_ = self.decorators(cls.node['decorators'], cls.scope)
+                if 'ChildEntity' in decos:
+                    children.append(cls)
+                if 'Entity' not in decos:
+                    continue
+                d = decos['Entity']
+                options = d.options()
+                table = d.args[0] if d.args and isinstance(d.args[0], str) else options.get('name')
+                if not isinstance(table, str):
+                    if table is TS_UNKNOWN or d.args and d.args[0] is TS_UNKNOWN:
+                        self.warn(module, d.line, f'table name of {name} is not a constant — '
+                                  'using the default name')
+                    table = to_snake(cls.name)
+                schema = options.get('schema')
+                if isinstance(schema, str) and schema != 'public':
+                    table = f'{schema}.{table}'
+                entity = {'cls': cls, 'table': table, 'decorators': all_, 'module': module,
+                          'members': self.members(cls)}
+                self.entities.append(entity)
+                self.by_node[id(cls.node)] = entity
+                self.by_name.setdefault(cls.name, entity)
+        # single-table inheritance: children live in their parent's table
+        for cls in children:
+            base = self.base_of(cls)
+            while base and id(base.node) not in self.by_node:
+                base = self.base_of(base)
+            if base:
+                parent = self.by_node[id(base.node)]
+                self.by_node[id(cls.node)] = parent
+                self.by_name.setdefault(cls.name, parent)
+                for key, value in self.members(cls).items():
+                    parent['members'].setdefault(key, value)
+                    parent.setdefault('child_members', set()).add(key)
+
+    # --- columns ----------------------------------------------------------------
+    def column_name(self, prop, options, prefix=''):
+        name = options.get('name')
+        if isinstance(name, str):
+            return _typeorm_camel(f'{prefix}_{name}') if prefix else name
+        if self.snake_case:
+            return to_snake(f'{prefix}_{prop}' if prefix else prop)
+        return _typeorm_camel(f'{prefix}_{prop}') if prefix else prop
+
+    def column(self, deco, member, prop, prefix=''):
+        options = deco.options()
+        kind = deco.args[0] if deco.args and isinstance(deco.args[0], (str, TsLibrary)) else options.get('type')
+        type_node = [t for t in member['type'] if t not in ('null', 'undefined', '|')]
+        if deco.name == 'PrimaryGeneratedColumn':
+            kind = 'uuid' if kind == 'uuid' else options.get('type') or 'integer'
+        elif deco.name in ('CreateDateColumn', 'UpdateDateColumn', 'DeleteDateColumn'):
+            kind = kind if isinstance(kind, str) else 'timestamp'
+        elif deco.name == 'VersionColumn':
+            kind = 'integer'
+        if isinstance(kind, TsLibrary):
+            kind = kind.name
+        if not isinstance(kind, str):  # taken from the property's TypeScript type
+            kind = type_node[0] if len(type_node) == 1 and type_node[0] in _TYPEORM_TYPES else ''
+            if not kind and isinstance(options.get('enum'), (dict, list)):
+                kind = 'enum'
+        sql = {'string': 'varchar', 'number': 'integer', 'Date': 'timestamp'}.get(kind, kind)
+        size = options.get('length') or options.get('precision')
+        if isinstance(size, (int, str)) and not isinstance(size, bool):
+            scale = options.get('scale')
+            sql += f'({size}, {scale})' if isinstance(scale, int) else f'({size})'
+        type_ = _TYPEORM_TYPES.get(kind) or SQL_TYPES.get(kind.lower(), kind.lower()) or 'string'
+        if options.get('array') is True:
+            type_, sql = type_ + '[]', sql + '[]'
+        primary = deco.name.startswith('Primary') or options.get('primary') is True
+        column = {'name': self.column_name(prop, options, prefix), 'type': type_, 'primary': primary,
+                  'nullable': not primary and (options.get('nullable') is True or deco.name == 'DeleteDateColumn')}
+        if sql:
+            column['sql_type'] = sql
+        default = options.get('default')
+        if isinstance(default, TsFunction):
+            default = self.apply(default, [])
+        if deco.name in ('CreateDateColumn', 'UpdateDateColumn') and not isinstance(default, str):
+            default = 'now()'
+        if isinstance(default, bool):
+            default = str(default).lower()
+        if isinstance(default, (str, int, float)) and default != '':
+            column['default'] = str(default)
+        if deco.name == 'PrimaryGeneratedColumn' and column['type'] != 'uuid':
+            column['extra'] = 'auto_increment'
+        values = options.get('enum')
+        values = list(values.values()) if isinstance(values, dict) else values
+        if isinstance(values, list) and values and all(isinstance(v, (str, int)) for v in values):
+            column['values'] = [str(v) for v in values]
+        if isinstance(options.get('comment'), str) and options['comment']:
+            column['comment'] = options['comment']
+        return column
+
+    def read_columns(self, entity, frag, members, prefix='', depth=0):
+        """Fill `frag` from the column decorators; relations are left for later."""
+        for prop, (member, cls) in members.items():
+            decos, all_ = self.decorators(member['decorators'], cls.scope)
+            deco = next((d for d in all_ if d.name in _TYPEORM_COLUMNS), None)
+            if deco:
+                embedded = deco.args[0] if deco.args else None
+                embedded = self.apply(embedded, []) if isinstance(embedded, TsFunction) else None
+                if isinstance(embedded, TsClass) and depth < 5:
+                    given = deco.options().get('prefix')
+                    inner = '' if given is False else given if isinstance(given, str) else prop
+                    self.read_columns(entity, frag, self.members(embedded),
+                                      '_'.join(filter(None, (prefix, inner))), depth + 1)
+                    continue
+                column = self.column(deco, member, prop, prefix)
+                if prop in entity.get('child_members', ()) and not column['primary']:
+                    column['nullable'] = True
+                frag['columns'].append(column)
+                entity['names'][prop] = column['name']
+                if deco.options().get('unique') is True:
+                    self.add_index(frag, None, [column['name']], True)
+            if any(d.name in _TYPEORM_RELATIONS for d in all_):
+                entity['relations'].append((prop, all_, cls))
+            for d in all_:
+                if d.name in ('Index', 'Unique'):
+                    entity['indexes'].append((d, prop))
+
+    def add_index(self, frag, name, columns, unique, partial=False):
+        if any(i['columns'] == columns and i['unique'] == unique for i in frag['indexes']):
+            return
+        index = {'columns': columns, 'unique': unique}
+        index['name'] = name or '_'.join([*columns, 'unique' if unique else 'idx'])
+        if partial and unique:
+            index['_partial'] = True
+        frag['indexes'].append(index)
+
+    # --- relations ----------------------------------------------------------------
+    def primary(self, entity, tables):
+        return [c for c in tables[entity['table']]['columns'] if c['primary']]
+
+    def join_columns(self, prop, decos, target, tables):
+        """[(column name, referenced column or None)] of the key a relation owns."""
+        given = decos['JoinColumn'].args[0] if 'JoinColumn' in decos and decos['JoinColumn'].args else {}
+        given = [g for g in _drizzle_list(given) if isinstance(g, dict)] or [{}]
+        keys = self.primary(target, tables)
+        if given == [{}] and len(keys) > 1:
+            given = [{'referencedColumnName': k['name']} for k in keys]
+        out = []
+        for g in given:
+            ref = g.get('referencedColumnName')
+            ref = target['names'].get(ref, ref) if isinstance(ref, str) else keys[0]['name'] if keys else None
+            name = g.get('name')
+            if not isinstance(name, str):
+                name = to_snake(f'{prop}_{ref or "id"}') if self.snake_case \
+                    else _typeorm_camel(f'{prop}_{ref or "id"}')
+            out.append((name, ref))
+        return out
+
+    def read_relation(self, entity, prop, all_, cls, tables):
+        decos = {d.name: d for d in all_}
+        deco = next(d for d in all_ if d.name in _TYPEORM_RELATIONS)
+        frag = tables[entity['table']]
+        target = self.target(deco.args[0] if deco.args else None, cls.scope.module)
+        if target is None:
+            self.warn(cls.scope.module, deco.line, f'{cls.name}.{prop}: related entity not recognized — '
+                      'relation skipped')
+            return
+        assoc = {'type': 'has_many', 'name': prop, 'target': target['table']}
+        if deco.name == 'ManyToMany':
+            assoc['type'] = 'has_and_belongs_to_many'
+            if 'JoinTable' in decos:
+                name = decos['JoinTable'].options().get('name')
+                assoc['through'] = name if isinstance(name, str) else to_snake('_'.join(
+                    [entity['table'].split('.')[-1], prop, target['table'].split('.')[-1]]))
+        elif deco.name == 'ManyToOne' or deco.name == 'OneToOne' and 'JoinColumn' in decos:
+            keys = self.join_columns(prop, decos, target, tables)
+            theirs = {c['name']: c for c in tables[target['table']]['columns']}
+            primary = 'PrimaryColumn' in decos or deco.options().get('primary') is True
+            for name, ref in keys:
+                if not any(c['name'] == name for c in frag['columns']):
+                    # the key has no property of its own: TypeORM creates it
+                    like = theirs.get(ref, {})
+                    column = {'name': name, 'type': like.get('type', 'integer'), 'primary': primary,
+                              'nullable': not primary and deco.options().get('nullable') is not False}
+                    if like.get('sql_type'):
+                        column['sql_type'] = like['sql_type']
+                    frag['columns'].append(column)
+                if len(keys) == 1:
+                    entity['names'].setdefault(prop, name)
+                    if deco.name == 'OneToOne':
+                        self.add_index(frag, None, [name], True)
+                frag['associations'].append({**assoc, 'foreign_key': name, 'type': 'belongs_to'})
+            return
+        elif deco.name == 'OneToOne':
+            assoc['type'] = 'has_one'
+        frag['associations'].append(assoc)
+
+    def index_columns(self, entity, value):
+        """Property names of @Index(['a', 'b']) or @Index((e) => [e.a, e.b]) as columns."""
+        if isinstance(value, TsFunction):
+            kind, name, _ = (value.node['params'] or [('id', '', None)])[0]
+            props = value.node['ret'] or {}
+            items = props.get('items') or [v for _, v in props.get('props', [])]
+            value = [i['name'] for i in items if i['k'] == 'member' and i['of'].get('name') == name]
+        return [entity['names'].get(v, v) for v in value if isinstance(v, str)] \
+            if isinstance(value, list) else []
+
+    def read_indexes(self, entity, frag):
+        known = {c['name'] for c in frag['columns']}
+        for d, prop in entity['indexes']:
+            name = d.args[0] if d.args and isinstance(d.args[0], str) else None
+            columns = next((self.index_columns(entity, a) for a in d.args
+                            if isinstance(a, (list, TsFunction))), None)
+            if columns is None:
+                columns = [entity['names'].get(prop, prop)] if prop else []
+            options = d.options()
+            if columns and set(columns) <= known:
+                self.add_index(frag, name, columns, d.name == 'Unique' or options.get('unique') is True,
+                               options.get('where') is not None)
+
+    def build(self):
+        self.find_entities()
+        tables = {}
+        for e in list(self.entities):
+            if e['table'] in tables:
+                self.warn(e['module'], e['cls'].node['line'], f'table {e["table"]!r} is defined by more than '
+                          'one entity — the first one is used')
+                self.entities.remove(e)
+                continue
+            e.update(names={}, relations=[], indexes=[(d, None) for d in e['decorators']
+                                                      if d.name in ('Index', 'Unique')])
+            tables[e['table']] = {'columns': [], 'indexes': [], 'associations': [], 'primary_key': None}
+            self.read_columns(e, tables[e['table']], e['members'])
+        for e in self.entities:
+            for prop, all_, cls in e['relations']:
+                self.read_relation(e, prop, all_, cls, tables)
+        for e in self.entities:
+            frag = tables[e['table']]
+            self.read_indexes(e, frag)
+            pk = [c['name'] for c in frag['columns'] if c['primary']]
+            frag['primary_key'] = None if not pk else pk[0] if len(pk) == 1 else pk
+            for a in frag['associations']:
+                if a['type'] == 'belongs_to' and (_unique_single_col(frag, a['foreign_key'])
+                                                  or frag['primary_key'] == a['foreign_key']):
+                    a['type'] = 'has_one'
+        return tables
+
+
+def parse_typeorm(root):
+    """(tables, warnings) of the TypeORM entities at `root`, a file or a directory."""
+    project = _TypeormProject(Path(root))
+    return project.build(), project.warnings
+
+
+@register_overlay
+class TypeormOverlay(FrameworkOverlay):
+    """A project with TypeORM entities. Content-based: entities can live
+    anywhere, so detect() looks as deep as build() does."""
+    name = 'typeorm'
+    priority = 7
+    expects = 'TypeScript files with @Entity() classes'
+
+    def detect(self, root):
+        if not (root.is_dir() or root.suffix in _TS_EXTENSIONS):
+            return False
+        return any(_TYPEORM_ENTITY_RE.search(s) and _TYPEORM_IMPORT_RE.search(s)
+                   for s in map(_ts_read, ts_files(root)))
+
+    def build(self, root, table_map):
+        tables, warnings = parse_typeorm(root)
+        return make_provider_result('framework', self.name, tables, location=str(root), warnings=warnings)
 # ---------------------------------------------------------------------------
 # Rails db/schema.rb parser — static text analysis, NO Ruby execution (D7).
 #
@@ -3660,6 +5780,8 @@ def _handle_index_stmt(args, line_no, table, warn, top_level_table_name=None,
     index = {'name': name, 'columns': cols, 'unique': unique}
     if unique and opts.get('where') is not None:
         index['_partial'] = True  # same private marker as mysql_ir: never makes an FK 1:1
+    if opts.keys() & {'where', 'length', 'type', 'opclass'} or opts.get('using', 'btree') != 'btree':
+        index['_special'] = True
     table['indexes'].append(index)
 
 
@@ -3926,6 +6048,14 @@ def rails_schema_provider(path, given=None):
     if current is not None:
         warn(len(lines), 'unterminated create_table block at end of file — skipped')
 
+    enums = {}
+    for m in re.finditer(r'^\s*create_enum\s*\(?\s*["\':]([\w.]+)["\']?\s*,\s*\[([^\]]*)\]', text, re.M):
+        enums[m.group(1).split('.')[-1]] = re.findall(r'"([^"]*)"', m.group(2)) or re.findall(r"'([^']*)'", m.group(2))
+    for t in tables.values():
+        for c in t['columns']:
+            values = enum_values(c.get('sql_type')) or enums.get(c.get('sql_type', '').split('[')[0].split('.')[-1])
+            if values:
+                c['values'] = values
     _resolve_pending_fks(tables, pending_fks, warn)
     if _pk_type_is_known(text, tables):
         for t in tables.values():
@@ -4215,6 +6345,7 @@ class _SqlReader:
         self.tables = []      # in file order
         self.by_name = {}     # lower-case name -> tables, across schemas
         self.ignored = set()  # names known not to be diagram tables (partitions, temp tables)
+        self.enums = {}       # CREATE TYPE ... AS ENUM: lower-case name -> values
         self.warnings = []    # (line, message id, args)
 
     def warn(self, tok, code, *args):
@@ -4260,10 +6391,15 @@ class _SqlReader:
     def create(self, toks):
         i, seen = 1, set()
         while i < len(toks) and i < 8 and toks[i]['up'] not in (
-                'TABLE', 'INDEX', 'VIEW', '(', 'ON', 'AS'):
+                'TABLE', 'INDEX', 'VIEW', 'TYPE', '(', 'ON', 'AS'):
             seen.add(toks[i]['up'])
             i += 1
-        if _sql_up(toks, i) == 'INDEX':
+        if _sql_up(toks, i) == 'TYPE':
+            name, i = _sql_name(toks, i + 1)
+            if name and [_sql_up(toks, i + k) for k in range(3)] == ['AS', 'ENUM', '(']:
+                self.enums[name[1].lower()] = [t['value'] for t in toks[i + 3:_sql_close(toks, i + 2)]
+                                               if t['kind'] == 'str']
+        elif _sql_up(toks, i) == 'INDEX':
             self.create_index(toks, i + 1, 'UNIQUE' in seen)
         elif _sql_up(toks, i) == 'TABLE' and not seen - {
                 'OR', 'REPLACE', 'GLOBAL', 'LOCAL', 'TEMPORARY', 'TEMP', 'UNLOGGED', 'FOREIGN',
@@ -4334,9 +6470,11 @@ class _SqlReader:
             name, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != 'ON':
             i += 1  # MySQL: CREATE INDEX i USING BTREE ON t (...)
+        special = _sql_up(toks, 1) in ('FULLTEXT', 'SPATIAL')
         i = _sql_skip_if(toks, i + 1, 'ONLY')
         target, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != '(':
+            special = special or toks[i]['up'] not in ('USING', 'BTREE')
             i += 1
         table = target and self.find(target)
         if not table or i >= len(toks):
@@ -4345,13 +6483,14 @@ class _SqlReader:
             return
         end = _sql_close(toks, i)
         partial = any(t['up'] == 'WHERE' for t in toks[end:])
-        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial)
+        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial, special)
 
-    def add_index(self, table, name, toks, unique, at, partial=False):
+    def add_index(self, table, name, toks, unique, at, partial=False, special=False):
         cols, whole = _sql_index_columns(toks)
         if cols:
             table['indexes'].append({'name': name, 'columns': cols, 'unique': unique and whole,
-                                     'partial': partial, 'at': at})
+                                     'partial': partial, 'at': at,
+                                     'special': partial or special or not whole})
 
     # ── the parts of a table: a column, or a key/constraint ──
     def item(self, table, toks):
@@ -4388,7 +6527,7 @@ class _SqlReader:
             while _sql_up(toks, i) in ('KEY', 'INDEX', 'FULLTEXT', 'SPATIAL'):
                 i += 1
             name = toks[i]['value'] if i < paren and toks[i]['up'] != 'USING' else name
-            self.add_index(table, name, inside, False, toks[0])
+            self.add_index(table, name, inside, False, toks[0], special=up in ('FULLTEXT', 'SPATIAL'))
         elif up == 'DEFAULT':  # SQL Server: ADD CONSTRAINT df DEFAULT (0) FOR [col]
             value, i = _sql_default(toks, i + 1, self.text)
             col = self.column(table, toks[i + 1]['value']) if i + 1 < len(toks) else None
@@ -4643,6 +6782,10 @@ class _SqlReader:
                 for key in ('default', 'extra', 'comment'):
                     if c[key]:
                         col[key] = c[key]
+                values = enum_values(c['sql_type']) or self.enums.get(
+                    c['sql_type'].lower().split('[')[0])
+                if values:
+                    col['values'] = values
                 columns.append(col)
             indexes, seen = [], set()
             for ix in t['indexes']:
@@ -4656,6 +6799,8 @@ class _SqlReader:
                     entry['name'] = ix['name']
                 if ix['partial']:
                     entry['_partial'] = True  # unique only within its WHERE; see mysql_ir
+                if ix.get('special'):
+                    entry['_special'] = True  # for --lint, ditto
                 indexes.append(entry)
             table = {'columns': columns, 'indexes': indexes, 'associations': [],
                      'primary_key': None if not pk else pk[0] if len(pk) == 1 else pk}
@@ -4716,6 +6861,1310 @@ def sql_provider(path, given=None):
         warnings=[f'{display}:{line}: ' + _SQL_MESSAGES[code].format(*args)
                   for line, code, args in warnings])
 # ---------------------------------------------------------------------------
+# laravel.migrations — the tables a Laravel app's database/migrations build.
+#
+# The migrations are read in order, never run: a small reader for the PHP they
+# are written in (calls, closures, arrays, if/foreach, helper methods, class
+# constants, config() files) follows each up() and applies what Schema:: and
+# Blueprint calls do to a table set. A value only known at run time makes the
+# call that needs it a file:line warning, not a guess.
+# ---------------------------------------------------------------------------
+_PHP_UNKNOWN = type('PhpUnknown', (), {'__repr__': lambda self: '<unknown>', '__bool__': lambda self: False})()
+_PHP_TOKEN_RE = re.compile(r'''
+    (?P<space>\s+ | //[^\n]*? (?=\?>|\n|$) | \#(?!\[)[^\n]* | /\*.*?\*/ | <\?php | <\?= | \?>)
+  | (?P<heredoc><<<[ \t]*(?P<q>["']?)(?P<tag>\w+)(?P=q)\r?\n(?P<doc>.*?)(?:\n[ \t]*|(?<=\n))(?P=tag)\b)
+  | (?P<single>'(?:[^'\\]|\\.)*')
+  | (?P<double>"(?:[^"\\]|\\.)*")
+  | (?P<var>\$\w+)
+  | (?P<number>\d[\d_]*(?:\.\d+)?)
+  | (?P<name>\\?[A-Za-z_][\w]*(?:\\[A-Za-z_]\w*)*)
+  | (?P<op>\*\*|\?->|->|=>|::|===|!==|==|!=|<=>|<=|>=|\?\?=|\?\?|&&|\|\||\+\+|--|\.\.\.|[-+*/.|&%]=|\#\[|.)
+''', re.X | re.S)
+_PHP_MODIFIERS = {'public', 'protected', 'private', 'static', 'final', 'abstract', 'readonly', 'var'}
+_PHP_BINARY = [  # loosest first
+    {'??'}, {'||', 'or'}, {'&&', 'and'}, {'|', '&'}, {'==', '!=', '===', '!=='},
+    {'<', '>', '<=', '>=', '<=>', 'instanceof'}, {'.', '+', '-'}, {'*', '/', '%'}, {'**'}]
+
+
+class _PhpError(ValueError):
+    pass
+
+
+def _php_tokens(text):
+    """[(kind, value, line)] with comments dropped; a double-quoted string is
+    'str' when nothing is interpolated, else 'template'."""
+    out, line = [], 1
+    for m in _PHP_TOKEN_RE.finditer(text):
+        kind, value, at = m.lastgroup, m.group(), line
+        line += value.count('\n')
+        if m.group('space') is not None:
+            continue
+        if m.group('heredoc') is not None:
+            kind, value = ('str' if m.group('q') == "'" or '$' not in m.group('doc') else 'template'), m.group('doc')
+        elif m.group('single') is not None:
+            kind, value = 'str', re.sub(r"\\([\\'])", r'\1', value[1:-1])
+        elif m.group('double') is not None:
+            value = value[1:-1]
+            kind = 'template' if re.search(r'(?<!\\)\$\w|\{\$', value) else 'str'
+            value = re.sub(r'\\(["\\$])', r'\1', value) if kind == 'str' else value
+        out.append((kind if kind != 'q' else 'op', value, at))
+    return out
+
+
+class _PhpParser:
+    """Expressions and statements as nested tuples: (kind, line, ...)."""
+
+    def __init__(self, tokens):
+        self.toks, self.i = tokens + [('end', '', tokens[-1][2] if tokens else 1)], 0
+
+    # --- tokens -------------------------------------------------------------
+    @property
+    def tok(self):
+        return self.toks[self.i]
+
+    def at(self, *values):
+        return self.tok[0] in ('op', 'name') and self.tok[1] in values
+
+    def take(self, *values):
+        if self.at(*values):
+            self.i += 1
+            return True
+        return False
+
+    def need(self, value):
+        if not self.take(value):
+            raise _PhpError(f'expected {value!r}')
+
+    def skip_group(self):
+        """Past the bracketed group that starts here."""
+        depth = 0
+        while self.tok[0] != 'end':
+            if self.tok[0] == 'op':
+                depth += (self.tok[1] in ('(', '[', '{', '#[')) - (self.tok[1] in (')', ']', '}'))
+            self.i += 1
+            if depth <= 0:
+                return
+
+    # --- expressions ----------------------------------------------------------
+    def expr(self):
+        line = self.tok[2]
+        left = self.binary(0)
+        if self.take('?'):
+            if self.take(':'):
+                return ('either', line, left, self.expr())
+            then = self.expr()
+            self.need(':')
+            return ('cond', line, left, then, self.expr())
+        if self.take('='):
+            self.take('&')
+            return ('assign', line, left, self.expr())
+        if self.take('??=', '.=', '+=', '-=', '*=', '/=', '|=', '&=', '%='):
+            self.expr()
+            return ('assign', line, left, ('unknown', line))
+        return left
+
+    def binary(self, level):
+        if level == len(_PHP_BINARY):
+            return self.unary()
+        left = self.binary(level + 1)
+        while self.at(*_PHP_BINARY[level]):
+            op, line = self.tok[1], self.tok[2]
+            self.i += 1
+            left = ('binary', line, op, left, self.binary(level + 1))
+            if self.at('='):  # `$a && $b = f()`
+                self.i += 1
+                self.expr()
+        return left
+
+    def unary(self):
+        line = self.tok[2]
+        if self.take('!'):
+            return ('not', line, self.unary())
+        if self.take('-'):
+            return ('minus', line, self.unary())
+        if self.take('@', '&', '+', '++', '--', 'clone', 'print', '...'):
+            return self.unary()
+        if self.take('throw', 'yield', 'include', 'require', 'include_once', 'require_once'):
+            self.expr()
+            return ('unknown', line)
+        if self.at('(') and self.toks[self.i + 1][0] == 'name' and self.toks[self.i + 2][1] == ')' \
+                and self.toks[self.i + 1][1].lower() in ('string', 'int', 'bool', 'array', 'float', 'object'):
+            self.i += 3
+            return self.unary()
+        return self.postfix(self.primary())
+
+    def primary(self):
+        kind, value, line = self.tok
+        if kind in ('str', 'template', 'var', 'number'):
+            self.i += 1
+            if kind == 'number':
+                value = float(value.replace('_', '')) if '.' in value else int(value.replace('_', ''))
+            return (kind, line, value)
+        if self.take('#['):
+            self.i -= 1
+            self.skip_group()
+            return self.primary()
+        if self.take('('):
+            inner = self.expr()
+            self.need(')')
+            return inner
+        if self.take('['):
+            return ('array', line, self.items(']'))
+        if kind != 'name':
+            raise _PhpError(f'unexpected {value!r}')
+        self.i += 1
+        word = value.lower()
+        if word == 'static' and self.at('fn', 'function'):
+            return self.primary()
+        if word in ('array', 'list') and self.take('('):
+            return ('array', line, self.items(')'))
+        if word in ('fn', 'function'):
+            return self.closure(word, line)
+        if word == 'new':
+            if self.at('class') or self.at('#['):
+                while not self.at('class'):
+                    self.skip_group()
+                self.i += 1
+                if self.at('('):
+                    self.skip_group()
+                return ('class', line, self.class_body())
+            made = self.primary()
+            if self.at('('):
+                self.skip_group()
+            return ('new', line, made)
+        if word == 'match':
+            self.skip_group()
+            self.skip_group()
+            return ('unknown', line)
+        return ('name', line, value)
+
+    def closure(self, word, line):
+        self.take('&')
+        params = self.params()
+        if self.take('use'):
+            self.skip_group()
+        self.return_type('{', '=>')
+        if word == 'fn':
+            self.need('=>')
+            return ('closure', line, params, [('return', line, self.expr())])
+        return ('closure', line, params, self.block())
+
+    def params(self):
+        """Parameter names with their default expression or None."""
+        self.need('(')
+        out = []
+        while not self.take(')'):
+            if self.tok[0] == 'end':
+                raise _PhpError('unterminated parameters')
+            if self.at('#['):
+                self.skip_group()
+                continue
+            kind, value, _ = self.tok
+            self.i += 1
+            if kind == 'var':
+                out.append((value, self.expr() if self.take('=') else None))
+        return out
+
+    def return_type(self, *ends):
+        if self.take(':'):
+            while not self.at(*ends) and self.tok[0] != 'end' and not self.at(';'):
+                self.i += 1
+
+    def items(self, close):
+        """[(key or None, value)] up to `close`; a spread has the key '...'."""
+        out = []
+        while not self.take(close):
+            if self.take(','):
+                continue
+            if self.take('...'):
+                out.append(('...', self.expr()))
+                continue
+            value = self.expr()
+            out.append((value, self.expr()) if self.take('=>') else (None, value))
+            if not self.at(',', close):
+                raise _PhpError(f'expected {close!r}')
+        return out
+
+    def args(self):
+        """Call arguments [(name or None, expression)]."""
+        self.need('(')
+        out = []
+        while not self.take(')'):
+            if self.take(','):
+                continue
+            name = None
+            if self.tok[0] == 'name' and self.toks[self.i + 1][1] == ':':
+                name = self.tok[1]
+                self.i += 2
+            spread = self.take('...')
+            if spread and self.at(')'):
+                continue
+            out.append(('...' if spread else name, self.expr()))
+            if not self.at(',', ')'):
+                raise _PhpError("expected ')'")
+        return out
+
+    def postfix(self, node):
+        while True:
+            line = self.tok[2]
+            if self.at('->', '?->', '::'):
+                static = self.tok[1] == '::'
+                self.i += 1
+                kind, value, line = self.tok
+                if kind == 'op' and value == '{':
+                    self.skip_group()
+                    value = None
+                elif kind in ('name', 'var'):
+                    self.i += 1
+                else:
+                    raise _PhpError(f'unexpected {value!r}')
+                if self.at('(') and value:
+                    node = ('call', line, node, value, self.args())
+                else:
+                    node = ('static' if static else 'prop', line, node, value)
+            elif self.at('('):
+                node = ('call', line, None, node, self.args())
+            elif self.take('['):
+                key = None if self.at(']') else self.expr()
+                self.need(']')
+                node = ('index', line, node, key)
+            elif self.take('++', '--'):
+                node = ('unknown', line)
+            else:
+                return node
+
+    # --- statements -------------------------------------------------------------
+    def block(self):
+        """`{ … }` or a single statement, as a list."""
+        if not self.take('{'):
+            return [self.statement()]
+        out = []
+        while not self.take('}'):
+            if self.tok[0] == 'end':
+                raise _PhpError('unterminated block')
+            out.append(self.statement())
+        return out
+
+    def statement(self):
+        start, line = self.i, self.tok[2]
+        try:
+            return self.read_statement(line)
+        except _PhpError:
+            # step over it; the caller says so if it touched the schema
+            self.i, seen = start, []
+            while self.tok[0] != 'end' and not self.at(';', '}'):
+                begin = self.i
+                self.skip_group() if self.at('{', '(', '[') else setattr(self, 'i', self.i + 1)
+                seen += [t[1] for t in self.toks[begin:self.i]]
+            self.take(';')
+            return ('skipped', line, 'Schema' in seen or '$table' in seen)
+
+    def read_statement(self, line):
+        if self.take(';'):
+            return ('pass', line)
+        if self.at('{'):
+            return ('block', line, self.block())
+        if self.take('if', 'elseif'):
+            self.need('(')
+            cond = self.expr()
+            self.need(')')
+            then, other = self.block(), []
+            if self.at('elseif'):
+                other = [self.read_statement(self.tok[2])]
+            elif self.take('else'):
+                other = self.block()
+            return ('if', line, cond, then, other)
+        if self.take('foreach'):
+            self.need('(')
+            over = self.expr()
+            self.need('as')
+            key, value = None, self.expr()
+            if self.take('=>'):
+                key, value = value, self.expr()
+            self.need(')')
+            return ('foreach', line, over, key, value, self.block())
+        if self.take('return'):
+            value = None if self.at(';') else self.expr()
+            self.take(';')
+            return ('return', line, value)
+        if self.at('throw', 'exit', 'die'):
+            while not self.take(';'):
+                self.skip_group() if self.at('{', '(', '[') else setattr(self, 'i', self.i + 1)
+                if self.tok[0] == 'end':
+                    break
+            return ('return', line, None)
+        if self.take('continue', 'break'):
+            self.take(';')
+            return ('continue', line)
+        if self.take('try'):
+            body = self.block()
+            while self.take('catch'):
+                self.skip_group()
+                self.skip_group()
+            if self.take('finally'):
+                body += self.block()
+            return ('block', line, body)
+        if self.at('while', 'for', 'switch', 'do', 'echo', 'global', 'function'):
+            raise _PhpError('not followed')
+        value = self.expr()
+        if not self.take(';') and self.tok[0] != 'end':
+            raise _PhpError("expected ';'")
+        return ('expr', line, value)
+
+    # --- classes and files --------------------------------------------------------
+    def class_body(self):
+        """{'values': {name: expression}, 'methods': {name: (params, block)}}"""
+        while not self.at('{'):
+            if self.tok[0] == 'end':
+                raise _PhpError('no class body')
+            self.i += 1
+        self.i += 1
+        values, methods = {}, {}
+        while not self.take('}') and self.tok[0] != 'end':
+            if self.at('#[', '{'):
+                self.skip_group()
+            elif self.take('function'):
+                self.take('&')
+                name = self.tok[1]
+                self.i += 1
+                params = self.params()
+                self.return_type('{')
+                if not self.take(';'):
+                    methods[name] = (params, self.block())
+            elif self.tok[0] in ('var', 'name') and self.toks[self.i + 1][1] == '=':
+                name = self.tok[1].lstrip('$')
+                self.i += 2
+                try:
+                    values[name] = self.expr()
+                except _PhpError:
+                    while not self.at(';') and self.tok[0] != 'end':
+                        self.i += 1
+            else:
+                self.i += 1
+        return {'values': values, 'methods': methods}
+
+    def file(self):
+        """(classes, the file's `return` expression or None)."""
+        classes, returned = [], None
+        while self.tok[0] != 'end':
+            if self.at('#['):
+                self.skip_group()
+            elif self.at('class') and self.toks[self.i + 1][0] == 'name':
+                self.i += 1
+                classes.append(self.class_body())
+            elif self.take('return'):
+                returned = self.expr()
+                if returned[0] == 'class':
+                    classes.append(returned[2])
+            else:
+                self.i += 1
+        return classes, returned
+
+
+# --- what the calls act on --------------------------------------------------------
+class _PhpReturn(Exception):
+    def __init__(self, value):
+        self.value = value
+
+
+class _PhpContinue(Exception):
+    pass
+
+
+class _LaravelSchema:
+    """The Schema facade (also what Schema::connection() returns)."""
+
+
+class _LaravelThis:
+    def __init__(self, cls):
+        self.cls = cls
+
+
+class _LaravelBlueprint:
+    def __init__(self, table, creating):
+        self.table, self.creating, self.ops = table, creating, []
+
+
+class _LaravelFluent:
+    """A column, index or foreign key being described by chained calls."""
+
+    def __init__(self, op, line, **data):
+        self.op, self.line, self.data, self.said = op, line, data, {}
+
+
+# column method -> (display type, SQL type)
+_LARAVEL_COLUMNS = {
+    'char': ('string', 'char'), 'string': ('string', 'varchar'), 'tinyText': ('text', 'tinytext'),
+    'text': ('text', 'text'), 'mediumText': ('text', 'mediumtext'), 'longText': ('text', 'longtext'),
+    'integer': ('integer', 'int'), 'tinyInteger': ('integer', 'tinyint'),
+    'smallInteger': ('integer', 'smallint'), 'mediumInteger': ('integer', 'mediumint'),
+    'bigInteger': ('bigint', 'bigint'), 'float': ('float', 'float'), 'double': ('float', 'double'),
+    'decimal': ('decimal', 'decimal'), 'boolean': ('boolean', 'boolean'), 'enum': ('enum', 'enum'),
+    'set': ('string', 'set'), 'json': ('json', 'json'), 'jsonb': ('jsonb', 'jsonb'), 'date': ('date', 'date'),
+    'dateTime': ('datetime', 'datetime'), 'dateTimeTz': ('datetime', 'datetime'), 'time': ('time', 'time'),
+    'timeTz': ('time', 'time'), 'timestamp': ('datetime', 'timestamp'), 'timestampTz': ('datetime', 'timestamp'),
+    'year': ('integer', 'year'), 'binary': ('binary', 'blob'), 'uuid': ('uuid', 'uuid'),
+    'ulid': ('string', 'char(26)'), 'ipAddress': ('inet', 'inet'), 'macAddress': ('string', 'macaddr'),
+    'geometry': ('geometry', 'geometry'), 'geography': ('geography', 'geography'), 'point': ('point', 'point'),
+    'polygon': ('polygon', 'polygon'), 'lineString': ('linestring', 'linestring'), 'vector': ('vector', 'vector'),
+    'tsvector': ('tsvector', 'tsvector'),
+}
+_LARAVEL_COLUMNS_CI = {k.lower(): v for k, v in _LARAVEL_COLUMNS.items()}
+_LARAVEL_INCREMENTS = {
+    'id': 'bigInteger', 'increments': 'integer', 'integerincrements': 'integer', 'bigincrements': 'bigInteger',
+    'mediumincrements': 'mediumInteger', 'smallincrements': 'smallInteger', 'tinyincrements': 'tinyInteger'}
+_LARAVEL_FOREIGN = {'foreignid': 'bigInteger', 'foreignuuid': 'uuid', 'foreignulid': 'ulid'}
+_LARAVEL_INDEXES = {'index': 'index', 'unique': 'unique', 'primary': 'primary', 'fulltext': 'fulltext',
+                    'spatialindex': 'spatialindex', 'rawindex': 'rawindex'}
+_LARAVEL_TIMESTAMPS = {'timestamps', 'nullabletimestamps', 'timestampstz', 'nullabletimestampstz', 'datetimes',
+                       'datetimestz'}
+_LARAVEL_MORPHS_RE = re.compile(r'(nullable)?(numeric|uuid|ulid)?morphs$')
+
+
+class _LaravelReader:
+    def __init__(self, app, tables, driver, models, warn):
+        self.app, self.tables, self.driver, self.models = app, tables, driver, models
+        self.warn_line, self.path, self.fks, self.configs, self.depth = warn, None, [], {}, 0
+
+    def warn(self, line, message):
+        self.warn_line(self.path, line, message)
+
+    # --- running a migration ------------------------------------------------------
+    def migration(self, path, cls):
+        self.path = path
+        if 'up' in cls['methods']:
+            self.method(cls, 'up', [])
+
+    def method(self, cls, name, args):
+        if self.depth > 20:
+            return _PHP_UNKNOWN
+        params, body = cls['methods'][name]
+        return self.run(params, body, args, {'$this': _LaravelThis(cls)})
+
+    def run(self, params, body, args, env):
+        env = dict(env)
+        for i, (name, default) in enumerate(params):
+            env[name] = args[i] if i < len(args) else self.value(default, env) if default else _PHP_UNKNOWN
+        self.depth += 1
+        try:
+            self.block(body, env)
+        except _PhpReturn as r:
+            return r.value
+        finally:
+            self.depth -= 1
+        return None
+
+    def block(self, body, env):
+        for node in body:
+            self.statement(node, env)
+
+    def statement(self, node, env):
+        kind, line = node[:2]
+        if kind == 'expr':
+            self.value(node[2], env)
+        elif kind == 'block':
+            self.block(node[2], env)
+        elif kind == 'return':
+            raise _PhpReturn(self.value(node[2], env) if node[2] else None)
+        elif kind == 'continue':
+            raise _PhpContinue()
+        elif kind == 'if':
+            test = self.value(node[2], env)
+            if test is _PHP_UNKNOWN:  # an unknown guard clause is not taken, other branches are
+                test = not all(n[0] in ('return', 'continue') for n in node[3])
+            self.block(node[3] if test else node[4], env)
+        elif kind == 'foreach':
+            over = self.value(node[2], env)
+            if isinstance(over, (list, dict)):
+                for key, value in list(over.items() if isinstance(over, dict) else enumerate(over))[:1000]:
+                    if node[3]:
+                        self.assign(node[3], key, env)
+                    self.assign(node[4], value, env)
+                    try:
+                        self.block(node[5], env)
+                    except _PhpContinue:
+                        pass
+            elif self.touches_schema(node[5]):
+                self.warn(line, 'loop over a value only known at run time — skipped')
+        elif kind == 'skipped' and node[2]:
+            self.warn(line, 'statement not understood — skipped')
+
+    def touches_schema(self, node):
+        if isinstance(node, tuple) and node[:1] == ('name',) and node[2].rsplit('\\', 1)[-1] == 'Schema':
+            return True
+        return isinstance(node, (list, tuple)) and any(self.touches_schema(n) for n in node)
+
+    def assign(self, target, value, env):
+        if target[0] == 'var':
+            env[target[2]] = value
+        elif target[0] == 'array':
+            for i, (key, item) in enumerate(target[2]):
+                self.assign(item, self.item(value, self.value(key, env) if key else i), env)
+        elif target[0] == 'index' and target[2][0] == 'var':
+            held = env.get(target[2][2])
+            if isinstance(held, list) and target[3] is None:
+                env[target[2][2]] = [*held, value]
+            elif isinstance(held, (list, dict)) and target[3] is not None:
+                key = self.value(target[3], env)
+                env[target[2][2]] = {**(held if isinstance(held, dict) else dict(enumerate(held))), key: value} \
+                    if isinstance(key, (str, int)) else _PHP_UNKNOWN
+
+    # --- expressions ----------------------------------------------------------------
+    def item(self, of, key):
+        if isinstance(of, dict) and isinstance(key, (str, int)):
+            return of.get(key)
+        if isinstance(of, list) and isinstance(key, int):
+            return of[key] if key < len(of) else None
+        return _PHP_UNKNOWN
+
+    def value(self, node, env):
+        kind = node[0]
+        if kind in ('str', 'number'):
+            return node[2]
+        if kind == 'var':
+            return env.get(node[2], _PHP_UNKNOWN)
+        if kind == 'template':
+            return self.template(node[2], env)
+        if kind == 'name':
+            return {'true': True, 'false': False, 'null': None}.get(node[2].lower(), _PHP_UNKNOWN)
+        if kind == 'array':
+            return self.array(node[2], env)
+        if kind == 'closure':
+            return ('closure', node[2], node[3], env)
+        if kind == 'assign':
+            value = self.value(node[3], env)
+            self.assign(node[2], value, env)
+            return value
+        if kind == 'not':
+            value = self.value(node[2], env)
+            return value if value is _PHP_UNKNOWN else not value
+        if kind == 'minus':
+            value = self.value(node[2], env)
+            return -value if isinstance(value, (int, float)) else _PHP_UNKNOWN
+        if kind == 'either':
+            value = self.value(node[2], env)
+            return value if value and value is not _PHP_UNKNOWN else self.value(node[3], env)
+        if kind == 'cond':
+            test = self.value(node[2], env)
+            return test if test is _PHP_UNKNOWN else self.value(node[3 if test else 4], env)
+        if kind == 'binary':
+            return self.binary(node, env)
+        if kind == 'index':
+            return self.item(self.value(node[2], env), self.value(node[3], env)) if node[3] else _PHP_UNKNOWN
+        if kind == 'static':
+            return self.static(node, env)
+        if kind == 'prop':
+            of = self.value(node[2], env)
+            return self.member(of, node[3], env) if isinstance(of, _LaravelThis) else _PHP_UNKNOWN
+        if kind == 'call':
+            return self.call(node, env)
+        if kind == 'new':
+            return self.class_named(node[2])
+        return _PHP_UNKNOWN
+
+    def template(self, text, env):
+        lost = []
+
+        def put(m):
+            value = env.get('$' + (m.group(1) or m.group(2)), _PHP_UNKNOWN)
+            if not isinstance(value, (str, int)):
+                lost.append(value)
+            return str(value)
+        text = re.sub(r'\{\$(\w+)\}|\$(\w+)(?!\w|->|\[)', put, text)
+        return _PHP_UNKNOWN if lost or '{$' in text or '$' in text else text
+
+    def array(self, items, env):
+        out, keyed = [], False
+        for key, node in items:
+            value = self.value(node, env)
+            if key == '...':
+                if not isinstance(value, (list, dict)):
+                    return _PHP_UNKNOWN
+                pairs = list(value.items()) if isinstance(value, dict) else [(None, v) for v in value]
+                keyed = keyed or isinstance(value, dict)
+                out += pairs
+                continue
+            key = self.value(key, env) if key else None
+            keyed = keyed or key is not None
+            out.append((key, value))
+        if not keyed:
+            return [v for _, v in out]
+        result = {}
+        for i, (key, value) in enumerate(out):
+            result[key if isinstance(key, (str, int)) else i] = value
+        return result
+
+    def binary(self, node, env):
+        op, left = node[2], self.value(node[3], env)
+        if op == '??':
+            return self.value(node[4], env) if left is None or left is _PHP_UNKNOWN else left
+        if op in ('&&', 'and', '||', 'or'):
+            stop = op in ('||', 'or')
+            if left is not _PHP_UNKNOWN and bool(left) == stop:
+                return stop
+            right = self.value(node[4], env)
+            if right is not _PHP_UNKNOWN and bool(right) == stop:
+                return stop
+            return _PHP_UNKNOWN if _PHP_UNKNOWN in (left, right) else not stop
+        right = self.value(node[4], env)
+        if left is _PHP_UNKNOWN or right is _PHP_UNKNOWN:
+            return _PHP_UNKNOWN
+        if op in ('==', '==='):
+            return left == right
+        if op in ('!=', '!=='):
+            return left != right
+        if op == '.':
+            return f'{left}{right}' if isinstance(left, (str, int)) and isinstance(right, (str, int)) else _PHP_UNKNOWN
+        if op in ('+', '-', '*', '**') and all(isinstance(v, int) and abs(v) < 1 << 16 for v in (left, right)):
+            return left + right if op == '+' else left - right if op == '-' else left * right if op == '*' \
+                else left ** right if 0 <= right < 32 else _PHP_UNKNOWN
+        return _PHP_UNKNOWN
+
+    def class_named(self, node):
+        return ('model', node[2].rsplit('\\', 1)[-1]) if node[0] == 'name' else _PHP_UNKNOWN
+
+    def static(self, node, env):
+        of, name = node[2], (node[3] or '').lstrip('$')
+        if of[0] == 'name' and name == 'class':
+            return self.class_named(of)
+        this = env.get('$this')
+        if of[0] == 'name' and of[2].lower() in ('self', 'static') and isinstance(this, _LaravelThis):
+            return self.member(this, name, env)
+        return _PHP_UNKNOWN
+
+    def member(self, this, name, env):
+        node = this.cls['values'].get(name)
+        return self.value(node, {'$this': this}) if node else _PHP_UNKNOWN
+
+    def model_table(self, value):
+        """Table of `User::class`, `new User` or a class-name string."""
+        if isinstance(value, str):
+            value = ('model', value.rsplit('\\', 1)[-1])
+        if not (isinstance(value, tuple) and value[0] == 'model'):
+            return None
+        table = self.models.get(value[1]) or class_to_table(value[1])
+        passport = f'oauth_{table}'  # Laravel Passport's models
+        return passport if table not in self.tables and passport in self.tables else table
+
+    # --- calls ------------------------------------------------------------------------
+    def call(self, node, env):
+        line, of, name = node[1], node[2], node[3]
+        if of is None:
+            return self.function(name, node[4], env)
+        args, named = [], {}
+        for key, arg in node[4]:
+            value = self.value(arg, env)
+            if key == '...':
+                args += value if isinstance(value, list) else [_PHP_UNKNOWN]
+            elif key:
+                named[key] = value
+            else:
+                args.append(value)
+        if of[0] == 'name':
+            owner = of[2].rsplit('\\', 1)[-1]
+            if owner == 'Schema':
+                return self.schema(name, args, named, line)
+            if owner == 'DB':
+                if name == 'getDriverName':
+                    return self.driver
+                if name == 'connection':
+                    return ('connection',)
+                if name in ('statement', 'unprepared') and args and isinstance(args[0], str):
+                    self.raw_sql(args[0], line)
+                if name == 'transaction' and args:
+                    self.invoke(args[0], [_PHP_UNKNOWN])
+                return ('raw', args[0]) if name == 'raw' and args else _PHP_UNKNOWN
+            if owner.lower() in ('self', 'static'):
+                this = env.get('$this')
+                return self.method(this.cls, name, args) \
+                    if isinstance(this, _LaravelThis) and name in this.cls['methods'] else _PHP_UNKNOWN
+            return _PHP_UNKNOWN
+        target = self.value(of, env)
+        if isinstance(target, _LaravelSchema):
+            return self.schema(name, args, named, line)
+        if isinstance(target, _LaravelBlueprint):
+            return self.blueprint(target, name, args, named, line)
+        if isinstance(target, _LaravelFluent):
+            target.said[name.lower()] = _laravel_arguments(name, args, named)
+            return target
+        if isinstance(target, _LaravelThis) and name in target.cls['methods']:
+            return self.method(target.cls, name, args)
+        if name == 'each' and isinstance(target, (list, dict)) and args:
+            for key, value in target.items() if isinstance(target, dict) else enumerate(target):
+                self.invoke(args[0], [value, key])
+            return target
+        if isinstance(target, tuple) and target:
+            if target[0] == 'connection' and name in ('getDriverName', 'getName'):
+                return self.driver
+            if target[0] == 'model' and name == 'getTable':
+                return self.model_table(target)
+        return _PHP_UNKNOWN
+
+    def is_schema_closure(self, value):
+        return isinstance(value, tuple) and value[:1] == ('closure',) and (
+            self.touches_schema(value[2]) or any(isinstance(v, _LaravelBlueprint) for v in value[3].values()))
+
+    def invoke(self, closure, args):
+        if isinstance(closure, tuple) and closure and closure[0] == 'closure':
+            return self.run(closure[1], closure[2], args, closure[3])
+        return _PHP_UNKNOWN
+
+    def function(self, name, arg_nodes, env):
+        args = [self.value(a, env) for _, a in arg_nodes]
+        name = name[2].lower().lstrip('\\') if name[0] == 'name' else None
+        if name == 'collect' and args:
+            return args[0]
+        if any(self.is_schema_closure(a) for a in args):  # rescue(fn), rescue_if($test, fn), tap(…)
+            for a in args if False not in args else ():
+                self.invoke(a, [_PHP_UNKNOWN])
+            return _PHP_UNKNOWN
+        if name is None or not args:
+            return _PHP_UNKNOWN
+        if name == 'config' and isinstance(args[0], str):
+            found = self.config(args[0])
+            return args[1] if len(args) > 1 and (found is None or found is _PHP_UNKNOWN) else found
+        if name == 'env':
+            return args[1] if len(args) > 1 else None
+        if name in ('is_null', 'empty', 'isset') and args[0] is not _PHP_UNKNOWN:
+            return args[0] is None if name == 'is_null' else not args[0] if name == 'empty' else args[0] is not None
+        if name == 'throw_if':
+            return None
+        if name == 'in_array' and len(args) > 1 and isinstance(args[1], list) and args[0] is not _PHP_UNKNOWN:
+            return True if args[0] in args[1] else _PHP_UNKNOWN if _PHP_UNKNOWN in args[1] else False
+        if name == 'array_keys' and isinstance(args[0], dict):
+            return list(args[0])
+        if name == 'array_values' and isinstance(args[0], dict):
+            return list(args[0].values())
+        if name == 'array_merge' and all(isinstance(a, list) for a in args):
+            return [v for a in args for v in a]
+        if name == 'is_array' and args[0] is not _PHP_UNKNOWN:
+            return isinstance(args[0], (list, dict))
+        if name == 'is_string' and args[0] is not _PHP_UNKNOWN:
+            return isinstance(args[0], str)
+        if name == 'count' and isinstance(args[0], (list, dict)):
+            return len(args[0])
+        return _PHP_UNKNOWN
+
+    def config(self, key):
+        """config('permission.table_names.roles') from config/permission.php."""
+        file, *path = key.split('.')
+        if file not in self.configs:
+            self.configs[file] = _PHP_UNKNOWN
+            source = self.app / 'config' / f'{file}.php' if self.app and re.fullmatch(r'[\w-]+', file) else None
+            if source and source.is_file():
+                try:
+                    returned = _PhpParser(_php_tokens(
+                        source.read_text(encoding='utf-8', errors='replace'))).file()[1]
+                except (_PhpError, OSError):
+                    returned = None
+                if returned:
+                    self.configs[file] = self.value(returned, {})
+        value = self.configs[file]
+        for part in path:
+            value = self.item(value, part)
+        return value
+
+    def raw_sql(self, sql, line):
+        if re.match(r'\s*(create\s+table|drop\s+table|alter\s+table\s+\S+\s+(add|drop|rename|change)\s+(?!constraint))',
+                    sql, re.I):
+            self.warn(line, 'raw SQL that changes a table is not read')
+
+    # --- Schema:: ---------------------------------------------------------------------
+    def has_columns(self, table, names):
+        if not isinstance(table, str) or not all(isinstance(n, str) for n in names):
+            return _PHP_UNKNOWN
+        have = {c['name'].lower() for c in self.tables.get(table, {}).get('columns', [])}
+        return all(n.lower() in have for n in names)
+
+    def schema(self, name, args, named, line):
+        args = args + list(named.values())
+        table = args[0] if args else None
+        op = name.lower()
+        if op in ('connection', 'setconnection'):
+            return _LaravelSchema()
+        if op == 'getconnection':
+            return ('connection',)
+        if op == 'withoutforeignkeyconstraints':
+            return self.invoke(table, [])
+        if op in ('hascolumn', 'hascolumns'):
+            return self.has_columns(table, _laravel_names(args[1:2]))
+        if op == 'hastable':
+            return table in self.tables if isinstance(table, str) else _PHP_UNKNOWN
+        if op == 'hasindex' and isinstance(table, str) and len(args) > 1:
+            return any(args[1] in (i['name'], i['columns']) for i in self.tables.get(table, {}).get('indexes', []))
+        if op in ('whentablehascolumn', 'whentabledoesnthavecolumn') and len(args) > 2:
+            if bool(self.has_columns(table, [args[1]])) == (op == 'whentablehascolumn'):
+                return self.schema('table', [table, args[2]], {}, line)
+            return None
+        if op not in ('create', 'table', 'drop', 'dropifexists', 'rename', 'dropcolumns'):
+            return _PHP_UNKNOWN
+        if not isinstance(table, str):
+            self.warn(line, f'Schema::{name}() on a table name only known at run time — skipped')
+        elif op in ('drop', 'dropifexists'):
+            self.tables.pop(table, None)
+            self.fks = [f for f in self.fks if f['table'] != table]
+        elif op == 'rename':
+            self.rename(table, args[1] if len(args) > 1 else None)
+        elif op == 'dropcolumns':
+            self.drop_columns(table, _laravel_names(args[1:]))
+        else:
+            if op == 'table' and table not in self.tables:
+                self.warn(line, f'Schema::table() on unknown table {table!r} — skipped')
+                return None
+            blueprint = _LaravelBlueprint(table, op == 'create')
+            if op == 'create':
+                self.tables[table] = {'columns': [], 'indexes': [], 'primary_key': None}
+            self.invoke(args[1] if len(args) > 1 else None, [blueprint])
+            self.apply(blueprint)
+        return None
+
+    def rename(self, old, new):
+        if isinstance(new, str) and old in self.tables:
+            self.tables[new] = self.tables.pop(old)
+            for fk in self.fks:
+                fk['table'] = new if fk['table'] == old else fk['table']
+                fk['target'] = new if fk['target'] == old else fk['target']
+
+    # --- Blueprint --------------------------------------------------------------------
+    def blueprint(self, bp, name, args, named, line):
+        """One `$table->…()` call: what it adds is applied when the closure ends,
+        since the calls chained on it still have to be heard."""
+        op, values = name.lower(), _laravel_arguments(name, args, named)
+        args = values
+        first = args[0] if args else None
+
+        def add(op_, **data):
+            fluent = _LaravelFluent(op_, line, **data)
+            bp.ops.append(fluent)
+            return fluent
+
+        def column(method, col, size=(), **more):
+            if not isinstance(col, str):
+                self.warn(line, f'{name}() on {bp.table!r}: column name only known at run time — skipped')
+                return _LaravelFluent('none', line)
+            return add('column', name=col, method=method, size=[s for s in size if isinstance(s, (int, float))], **more)
+
+        if op == 'after' and len(args) > 1:
+            return self.invoke(args[1], [bp])
+        if op in _LARAVEL_INCREMENTS:
+            return column(_LARAVEL_INCREMENTS[op], first if first is not None else 'id', auto=True)
+        if op in _LARAVEL_FOREIGN:
+            return column(_LARAVEL_FOREIGN[op], first)
+        if op in ('foreignidfor', 'dropforeignidfor', 'dropconstrainedforeignidfor'):
+            table = self.model_table(first)
+            col = args[1] if len(args) > 1 else None
+            if table and col is None:
+                model = first[1] if isinstance(first, tuple) else first.rsplit('\\', 1)[-1]
+                key = self.key_of(table)
+                col = f'{to_snake(model)}_{key["name"] if key else "id"}'
+            if op == 'foreignidfor':
+                return column('like', col, like=table)
+            if isinstance(col, str):
+                add('dropforeign', what=[col])
+                if op == 'dropconstrainedforeignidfor':
+                    add('dropcolumn', names=[col])
+            return None
+        if op in _LARAVEL_TIMESTAMPS:
+            for col in ('created_at', 'updated_at'):
+                column('timestamp', col).said['nullable'] = []
+            return None
+        if op in ('softdeletes', 'softdeletestz', 'softdeletesdatetime'):
+            made = column('timestamp', first if isinstance(first, str) else 'deleted_at')
+            made.said['nullable'] = []
+            return made
+        if op == 'remembertoken':
+            made = column('string', 'remember_token', [100])
+            made.said['nullable'] = []
+            return made
+        morphs = _LARAVEL_MORPHS_RE.match(op)
+        if morphs and isinstance(first, str):
+            made = [column('string', f'{first}_type'),
+                    column({'uuid': 'uuid', 'ulid': 'ulid'}.get(morphs.group(2), 'bigInteger'), f'{first}_id')]
+            for c in made:
+                if morphs.group(1):
+                    c.said['nullable'] = []
+            add('index', kind='index', columns=[f'{first}_type', f'{first}_id'],
+                name=args[1] if len(args) > 1 else None)
+            return None
+        if op in _LARAVEL_INDEXES:
+            return add('index', kind=_LARAVEL_INDEXES[op], columns=_laravel_names(args[:1]),
+                       name=values[1] if len(values) > 1 else None)
+        if op == 'foreign':
+            return add('foreign', columns=_laravel_names(args[:1]), name=values[1] if len(values) > 1 else None)
+        if op in ('dropcolumn', 'removecolumn'):
+            add('dropcolumn', names=_laravel_names(args))
+        elif op == 'dropconstrainedforeignid':
+            add('dropforeign', what=[first])
+            add('dropcolumn', names=[first])
+        elif op in ('droptimestamps', 'droptimestampstz'):
+            add('dropcolumn', names=['created_at', 'updated_at'])
+        elif op in ('dropsoftdeletes', 'dropsoftdeletestz'):
+            add('dropcolumn', names=[first if isinstance(first, str) else 'deleted_at'])
+        elif op == 'dropremembertoken':
+            add('dropcolumn', names=['remember_token'])
+        elif op == 'dropmorphs' and isinstance(first, str):
+            add('dropcolumn', names=[f'{first}_type', f'{first}_id'])
+        elif op in ('dropindex', 'dropunique', 'dropfulltext', 'dropspatialindex', 'dropprimary', 'dropforeign'):
+            add('dropforeign' if op == 'dropforeign' else 'dropindex', what=first, kind=op[4:])
+        elif op in ('renamecolumn', 'renameindex') and len(values) > 1:
+            add(op, old=values[0], new=values[1])
+        elif op == 'rename':
+            add('rename', new=first)
+        elif op in ('drop', 'dropifexists'):
+            add('drop')
+        elif op == 'comment' and isinstance(first, str):
+            add('comment', text=first)
+        elif op == 'enum' or op == 'set':
+            choices = values[1] if len(values) > 1 else None
+            return column(op, first, choices=choices)
+        elif op in _LARAVEL_COLUMNS_CI:
+            if first is None and op in ('uuid', 'ulid', 'ipaddress', 'macaddress'):
+                first = {'ipaddress': 'ip_address', 'macaddress': 'mac_address'}.get(op, op)
+            return column(op, first, values[1:])
+        elif op.startswith('unsigned') and op[8:] in _LARAVEL_COLUMNS_CI:
+            return column(op[8:], first, values[1:])
+        elif op in ('addcolumn', 'rawcolumn') and len(args) > 1:
+            kind, col = (args[1], args[0]) if op == 'rawcolumn' else (args[0], args[1])
+            return column('raw', col, sql=kind if isinstance(kind, str) else '')
+        elif op not in ('engine', 'charset', 'collation', 'temporary', 'innodb', 'charsets'):
+            # a macro of a package; guess nothing about the columns it adds
+            self.warn(line, f'$table->{name}() on {bp.table!r} is not known — skipped')
+            return _LaravelFluent('none', line)
+        return None
+
+    # --- applying a blueprint -----------------------------------------------------------
+    def key_of(self, table):
+        """The single primary-key column of a table, or None."""
+        t = self.tables.get(table)
+        pk = t and t['primary_key']
+        return next((c for c in t['columns'] if c['name'] == pk), None) if isinstance(pk, str) else None
+
+    def apply(self, bp):
+        # in a new table every column exists before the first index
+        for op in sorted(bp.ops, key=lambda o: bp.creating and o.op != 'column'):
+            if bp.table not in self.tables:
+                return
+            t = self.tables[bp.table]
+            getattr(self, f'do_{op.op}', lambda *a: None)(bp, t, op)
+
+    def do_column(self, bp, t, op):
+        data, said = op.data, op.said
+        method = data['method']
+        like = self.key_of(data['like']) if method == 'like' and data.get('like') else None
+        if method == 'raw':
+            sql = data['sql'].lower()
+            type_ = (_LARAVEL_COLUMNS_CI.get(sql) or (SQL_TYPES.get(sql.split('(')[0].strip(), sql or 'string'),))[0]
+        elif method == 'like':
+            type_, sql = (like['type'], like.get('sql_type', '')) if like else ('bigint', 'bigint')
+        else:
+            type_, sql = _LARAVEL_COLUMNS_CI[method.lower()]
+        size = data['size']
+        if method.lower() in ('string', 'char'):
+            sql += f'({size[0] if size else 255})'
+        elif method.lower() == 'decimal':
+            sql += '({}, {})'.format(*(size + [8, 2][len(size):])[:2])
+        auto = data.get('auto') or 'autoincrement' in said
+        column = {'name': data['name'], 'type': type_, 'nullable': _laravel_flag(said, 'nullable'), 'primary': False}
+        if sql:
+            column['sql_type'] = sql
+        default = (said.get('default') or [None])[0]
+        if isinstance(default, tuple) and default[0] == 'raw':
+            default = default[1]
+        if isinstance(default, bool):
+            default = str(default).lower()
+        if isinstance(default, (str, int, float)) and default != '':
+            column['default'] = str(default)
+        elif 'usecurrent' in said:
+            column['default'] = 'CURRENT_TIMESTAMP'
+        if auto:
+            column['extra'] = 'auto_increment'
+        if isinstance(data.get('choices'), list) and all(isinstance(v, (str, int)) for v in data['choices']):
+            if method == 'enum' and data['choices']:
+                column['values'] = [str(v) for v in data['choices']]
+        comment = (said.get('comment') or [None])[0]
+        if isinstance(comment, str) and comment:
+            column['comment'] = comment
+        at = next((i for i, c in enumerate(t['columns']) if c['name'] == column['name']), None)
+        if at is not None:
+            column['primary'] = t['columns'][at]['primary']
+            if 'comment' not in said and t['columns'][at].get('comment'):
+                column['comment'] = t['columns'][at]['comment']
+            t['columns'][at] = column
+        elif said.get('after') and any(c['name'] == said['after'][0] for c in t['columns']):
+            at = next(i for i, c in enumerate(t['columns']) if c['name'] == said['after'][0])
+            t['columns'].insert(at + 1, column)
+        elif 'first' in said:
+            t['columns'].insert(0, column)
+        else:
+            t['columns'].append(column)
+        name = data['name']
+        if auto or _laravel_flag(said, 'primary'):
+            self.set_key(t, [name])
+        for kind in ('unique', 'index', 'fulltext'):
+            if _laravel_flag(said, kind) and not (kind == 'unique' and t['primary_key'] == name):
+                given = (said[kind] or [None])[0]
+                self.add_index(bp.table, t, [name], kind, given if isinstance(given, str) else None)
+        if 'constrained' in said or 'references' in said or 'on' in said:
+            given = said.get('constrained') or []
+            target = (said.get('on') or given[:1] or [None])[0]
+            ref = (said.get('references') or given[1:2] or [None])[0]
+            if target is None and data.get('like'):
+                target = data['like']
+            if target is None:  # Str::plural(Str::beforeLast('user_id', '_id'))
+                target = pluralize(name.rpartition(f'_{ref or "id"}')[0] or name)
+            self.add_fk(bp.table, [name], target, [ref] if ref else None,
+                        given[2] if len(given) > 2 else None, op.line)
+
+    def do_foreign(self, bp, t, op):
+        target = (op.said.get('on') or op.said.get('constrained') or [None])[0]
+        refs = _laravel_names(op.said.get('references', [])) or None
+        if target is None and 'references' not in op.said:
+            return
+        target = self.model_table(target) if isinstance(target, tuple) else target
+        self.add_fk(bp.table, op.data['columns'], target, refs, op.data['name'], op.line)
+
+    def add_fk(self, table, columns, target, refs, name, line):
+        if not isinstance(target, str) or not columns or not all(isinstance(c, str) for c in columns):
+            self.warn(line, f'foreign key on {table!r}: its table or columns are only known at run time — skipped')
+            return
+        name = name if isinstance(name, str) else _laravel_index_name(table, columns, 'foreign')
+        self.fks = [f for f in self.fks if (f['table'], f['name']) != (table, name)]
+        self.fks.append({'table': table, 'columns': columns, 'target': target, 'refs': refs, 'name': name,
+                         'line': line, 'path': self.path})
+
+    def set_key(self, t, columns):
+        t['primary_key'] = columns[0] if len(columns) == 1 else list(columns) or None
+        for c in t['columns']:
+            c['primary'] = c['name'] in columns
+            if c['primary']:
+                c['nullable'] = False
+
+    def add_index(self, table, t, columns, kind, name):
+        name = name if isinstance(name, str) else _laravel_index_name(table, columns, kind)
+        t['indexes'] = [i for i in t['indexes'] if i['name'] != name]
+        t['indexes'].append({'name': name, 'columns': list(columns), 'unique': kind == 'unique',
+                             **({'_special': True} if kind in ('fulltext', 'spatialindex') else {})})
+
+    def do_index(self, bp, t, op):
+        columns, kind = op.data['columns'], op.data['kind']
+        have = {c['name'] for c in t['columns']}
+        if kind == 'rawindex' or not columns or not all(isinstance(c, str) for c in columns):
+            return
+        if not set(columns) <= have:
+            missing = ', '.join(c for c in columns if c not in have)
+            self.warn(op.line, f'{kind} on {bp.table!r} names unknown column {missing!r} — skipped')
+        elif kind == 'primary':
+            self.set_key(t, columns)
+        else:
+            self.add_index(bp.table, t, columns, kind, op.data['name'])
+
+    def do_dropindex(self, bp, t, op):
+        what, kind = op.data['what'], op.data['kind']
+        if kind == 'primary':
+            self.set_key(t, [])
+            return
+        if isinstance(what, list):
+            what = _laravel_index_name(bp.table, what, kind)
+        t['indexes'] = [i for i in t['indexes'] if i['name'] != what]
+
+    def do_dropforeign(self, bp, t, op):
+        what = op.data['what']
+        self.fks = [f for f in self.fks if f['table'] != bp.table or not (
+            f['name'] == what or isinstance(what, list) and (
+                f['columns'] == what or f['name'] == _laravel_index_name(bp.table, what, 'foreign')))]
+
+    def do_dropcolumn(self, bp, t, op):
+        self.drop_columns(bp.table, op.data['names'])
+
+    def drop_columns(self, table, names):
+        t = self.tables.get(table)
+        if not t:
+            return
+        gone = {n for n in names if isinstance(n, str)}
+        t['columns'] = [c for c in t['columns'] if c['name'] not in gone]
+        kept = []
+        for i in t['indexes']:  # an index loses the column, and goes with its last one
+            i['columns'] = [c for c in i['columns'] if c not in gone]
+            kept += [i] if i['columns'] else []
+        t['indexes'] = kept
+        self.fks = [f for f in self.fks if f['table'] != table or not gone & set(f['columns'])]
+        pk = [t['primary_key']] if isinstance(t['primary_key'], str) else t['primary_key'] or []
+        if gone & set(pk):
+            self.set_key(t, [c for c in pk if c not in gone])
+
+    def do_renamecolumn(self, bp, t, op):
+        old, new = op.data['old'], op.data['new']
+        if not isinstance(old, str) or not isinstance(new, str):
+            return
+
+        def swap(names):
+            return [new if n == old else n for n in names]
+        for c in t['columns']:
+            c['name'] = new if c['name'] == old else c['name']
+        for i in t['indexes']:
+            i['columns'] = swap(i['columns'])
+        pk = t['primary_key']
+        t['primary_key'] = swap([pk])[0] if isinstance(pk, str) else swap(pk) if pk else None
+        for f in self.fks:
+            if f['table'] == bp.table:
+                f['columns'] = swap(f['columns'])
+            if f['target'] == bp.table and f['refs']:
+                f['refs'] = swap(f['refs'])
+
+    def do_renameindex(self, bp, t, op):
+        for i in t['indexes']:
+            i['name'] = op.data['new'] if i['name'] == op.data['old'] else i['name']
+
+    def do_rename(self, bp, t, op):
+        self.rename(bp.table, op.data['new'])
+
+    def do_drop(self, bp, t, op):
+        self.schema('drop', [bp.table], {}, op.line)
+
+    def do_comment(self, bp, t, op):
+        t['comment'] = op.data['text']
+
+    # --- foreign keys -------------------------------------------------------------------
+    def finish(self):
+        """Foreign keys become relations once every table exists."""
+        for fk in self.fks:
+            t, self.path = self.tables.get(fk['table']), fk['path']
+            if t is None:
+                continue
+            have = {c['name'] for c in t['columns']}
+            if fk['target'] not in self.tables:
+                self.warn(fk['line'], f'foreign key on {fk["table"]!r} references unknown table '
+                                      f'{fk["target"]!r} — skipped')
+                continue
+            if not set(fk['columns']) <= have:
+                self.warn(fk['line'], f'foreign key on {fk["table"]!r} names a column that does not exist — skipped')
+                continue
+            refs = fk['refs'] or ['']
+            entry = {'columns': fk['columns'], 'target': fk['target'],
+                     'ref_columns': refs if len(refs) == len(fk['columns']) else [None] * len(fk['columns'])}
+            if entry in t.setdefault('_fks', []):
+                continue
+            t['_fks'].append(entry)
+            pk = [t['primary_key']] if isinstance(t['primary_key'], str) else t['primary_key'] or []
+            if self.driver == 'mysql' and not any(  # InnoDB indexes every foreign key
+                    set(i[:len(fk['columns'])]) == set(fk['columns'])
+                    for i in [pk, *(i['columns'] for i in t['indexes'])]):
+                t['indexes'].append({'name': fk['name'], 'columns': list(fk['columns']), 'unique': False})
+            for col in fk['columns']:
+                one = len(fk['columns']) == 1 and (_unique_single_col(t, col) or t['primary_key'] == col)
+                t.setdefault('associations', []).append({
+                    'type': 'has_one' if one else 'belongs_to', 'name': col[:-3] if col.endswith('_id') else col,
+                    'target': fk['target'], 'foreign_key': col, 'schema_fk': True})
+
+
+def _laravel_flag(said, name):
+    return name in said and (said[name] or [True])[0] is not False
+
+
+# parameters after the first of the calls that are written with named arguments
+_LARAVEL_PARAMS = {'constrained': ('table', 'column', 'indexname'), 'foreignidfor': ('model', 'column'),
+                   'decimal': ('column', 'total', 'places'), 'string': ('column', 'length'),
+                   'enum': ('column', 'allowed'), 'foreign': ('columns', 'name'), 'index': ('columns', 'name'),
+                   'unique': ('columns', 'name'), 'primary': ('columns', 'name'),
+                   'references': ('columns',), 'on': ('table',), 'nullable': ('value',), 'default': ('value',)}
+
+
+def _laravel_arguments(call, args, named):
+    """All arguments in positional order, None where a named one skips others."""
+    order = _LARAVEL_PARAMS.get(call.lower(), ())
+    out = list(args)
+    for name, value in named.items():
+        if name.lower() not in order:
+            out += [value] if not order and not out else []
+            continue
+        at = order.index(name.lower())
+        out += [None] * (at + 1 - len(out))
+        out[at] = value
+    return out
+
+
+def _laravel_names(args):
+    """Column names given as one name, several arguments or an array."""
+    out = []
+    for a in args:
+        out += a if isinstance(a, list) else [a]
+    return out
+
+
+def _laravel_index_name(table, columns, kind):
+    return re.sub(r'[-.]', '_', '_'.join([table, *map(str, columns), kind]).lower())
+
+
+# --- entry points -------------------------------------------------------------------
+def laravel_migrations_dir(path):
+    """database/migrations for a Laravel project root, its app/Models, or the
+    directory itself; None if there is none."""
+    path = Path(path)
+    tries = [path / 'database' / 'migrations']
+    if path.name == 'Models' and path.parent.name == 'app':
+        tries.append(path.parent.parent / 'database' / 'migrations')
+    if path.name == 'migrations':
+        tries.append(path)
+    return next((p for p in tries if p.is_dir() and any(p.glob('*.php'))), None)
+
+
+def _laravel_model_tables(app):
+    """{class name: its $table} for the models that set one."""
+    out = {}
+    for path in _iter_php_files(app / 'app') if app and (app / 'app').is_dir() else ():
+        try:
+            text = path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        table, cls = _LARAVEL_TABLE_OVERRIDE_RE.search(text), _LARAVEL_CLASS_DEF_RE.search(text)
+        if table and cls:
+            out[cls.group(2)] = table.group(1)
+    return out
+
+
+def laravel_migrations_provider(path, table_map=None, given=None):
+    """ProviderResult (kind='schema') for the migrations of a Laravel app, from
+    its root or its migrations directory. A squashed database/schema/*.sql dump
+    is the starting point, as it is for `php artisan migrate`."""
+    folder = laravel_migrations_dir(path) or Path(path)
+    app = folder.parent.parent if folder.parent.name == 'database' else None
+    warnings, tables = [], {}
+
+    def warn(file, line, message):
+        warnings.append(f'{file.name}:{line}: {message}')
+
+    driver, example = 'mysql', app / '.env.example' if app else None
+    if example and example.is_file():
+        m = re.search(r'^\s*DB_CONNECTION\s*=\s*(\w+)', example.read_text(encoding='utf-8', errors='replace'), re.M)
+        driver = 'pgsql' if m and m.group(1) == 'pgsql' else 'mysql'
+    done, dumps = '', sorted((app / 'database' / 'schema').glob('*.sql')) if app else []
+    dumps.sort(key=lambda p: not p.name.startswith(driver))
+    if dumps:
+        done = read_sql_text(dumps[0].read_bytes())
+        start, notes = parse_sql_ddl(done)[:2]
+        tables = {name: t for name, t in start.items() if name != 'migrations'}
+        warnings += [f'{dumps[0].name}:{line}: ' + _SQL_MESSAGES[code].format(*args) for line, code, args in notes]
+    reader = _LaravelReader(app, tables, driver, {**_laravel_model_tables(app), **(table_map or {})}, warn)
+    for name, t in tables.items():  # later migrations may still drop these
+        t.pop('associations', None)
+        for fk in t.pop('_fks', []):
+            reader.path = dumps[0]
+            refs = [c for c in fk['ref_columns'] if c]
+            reader.add_fk(name, fk['columns'], fk['target'], refs or None, None, 1)
+    for file in sorted(folder.glob('*.php'), key=lambda p: p.name):
+        if f"'{file.stem}'" in done or f'\t{file.stem}\t' in done:
+            continue  # already part of the dump
+        try:
+            classes, _ = _PhpParser(_php_tokens(file.read_text(encoding='utf-8', errors='replace'))).file()
+        except _PhpError as e:
+            warn(file, 1, f'not understood ({e}) — skipped')
+            continue
+        for cls in classes:
+            reader.migration(file, cls)
+    reader.finish()
+    return make_provider_result('schema', 'laravel.migrations', tables,
+                                location=given if given is not None else str(folder), warnings=warnings)
+# ---------------------------------------------------------------------------
 # Input sources — InputSpec normalization + source-type registry/dispatch.
 #
 # Every code-source input (legacy --models, config `models`, and the typed
@@ -4762,7 +8211,12 @@ def _sql_type_builder(spec, table_map):
     return sql_provider(spec['path'], given=spec['given'])
 
 
+def _laravel_migrations_type_builder(spec, table_map):
+    return laravel_migrations_provider(spec['path'], table_map, given=spec['given'])
+
+
 SOURCE_TYPES = {
+    'laravel.migrations': _laravel_migrations_type_builder,
     'rails.schema': _rails_schema_type_builder,
     'dbml': _dbml_type_builder,
     'mermaid.er': _mermaid_er_type_builder,
@@ -4893,19 +8347,38 @@ def normalize_input_specs(models_list, config_sources, sql_file=None):
     return specs
 
 
-def run_input_specs(specs, table_map):
+def run_input_specs(specs, table_map, migrations=True):
     """Dispatch every InputSpec (in order) to its ProviderResult, printing a
     per-source progress line and forwarding every warning the provider
     returns to stderr (D4 — the first real consumer of ProviderResult
-    warnings)."""
+    warnings). An auto-detected Laravel project also gives its migrations as a
+    layer below its models, unless a database or a typed source already
+    describes the tables (`migrations`, spec types)."""
+    migrations = migrations and all(s['type'] is None for s in specs)
     results = []
     for spec in specs:
         result = (_run_typed_spec(spec, table_map) if spec['type'] is not None
                   else _run_untyped_spec(spec, table_map))
+        folder = laravel_migrations_dir(spec['path']) \
+            if migrations and result['source']['provider'] == 'laravel' else None
+        if folder:
+            schema = laravel_migrations_provider(folder, table_map)
+            print(f'Merged laravel.migrations tables from {_shown_below(spec, folder)}', file=sys.stderr)
+            results.append(schema)
+            for w in schema['warnings']:
+                print(f'Warning: {w}', file=sys.stderr)
         for w in result['warnings']:
             print(f'Warning: {w}', file=sys.stderr)
         results.append(result)
     return results
+
+
+def _shown_below(spec, folder):
+    """`folder` as the user would write it next to the path they gave."""
+    try:
+        return _join_given(spec['given'], folder.relative_to(spec['path']).as_posix())
+    except ValueError:
+        return str(folder)
 
 
 def _run_typed_spec(spec, table_map):
@@ -4942,6 +8415,8 @@ def _source_type_expects(type_name):
     here; a '<overlay>.models' type quotes the overlay's own `expects`."""
     if type_name == 'rails.schema':
         return 'a db/schema.rb with create_table blocks'
+    if type_name == 'laravel.migrations':
+        return 'a database/migrations directory, or a Laravel project root'
     if type_name == 'dbml':
         return 'a .dbml file with Table blocks'
     if type_name == 'sql':
@@ -5019,7 +8494,7 @@ def _password_free_url(url):
     out = f'{u.scheme}://{netloc}{u.path}'
     return f'{out}?{u.query}' if u.query else out
 
-def db_provider(url):
+def db_provider(url, views=False):
     """DB ProviderResult (§5). Dispatches on the URL scheme to the registered
     DBAdapter (built-in MySQL/PostgreSQL, or a user adapter loaded via
     --adapter) and packages the IR with a password-free location. The built-in
@@ -5033,6 +8508,8 @@ def db_provider(url):
                  f'(known schemes: {known})')
     adapter = adapter_cls()
     tables = adapter.fetch(url)
+    if views:
+        tables.update((name, view) for name, view in adapter.fetch_views(url).items() if name not in tables)
     try:
         tables = validate_tables_ir(tables, f'database adapter {adapter.name!r}',
                                     require_complete=True)
@@ -5592,7 +9069,9 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
             rows.append([(i, s), (c['name'], s), (c.get('sql_type', c['type']), s),
                          ('YES' if c['nullable'] else 'NO', s),
                          (c.get('default', ''), s), (key, s), (c.get('extra', ''), s),
-                         (c.get('comment', ''), s)])
+                         ('\n'.join(filter(None, [
+                             c.get('comment', ''), 'Values: ' + ', '.join(values_not_in_type(c))
+                             if values_not_in_type(c) else ''])), s)])
         if t.get('indexes'):
             rows += [[], [('Indexes', S_SECTION)],
                      [('Name', S_HEADER), ('Columns', S_HEADER), ('Unique', S_HEADER)]]
@@ -6162,6 +9641,10 @@ body.dark .grp-label-text{fill:#f1f5f9}
    so the two dashed states never look identical side by side */
 .er-node.kept .n-hdr{fill:#52606d}
 .er-node.kept .n-bg{stroke-dasharray:2 2}
+/* views (--views); EXPORT_CSS has the same rules */
+.er-node.view .n-hdr{fill:#0f766e}
+.er-edge.view path{stroke-dasharray:2 4}
+.view-tag{background:#0f766e}
 /* ✓ badge on expansion roots (checked tables) */
 .er-node .n-root{fill:#4ade80;font-size:11px;font-weight:700}
 .er-node.sel .n-hdr,.er-node.center .n-hdr{fill:#1d4ed8}
@@ -6281,6 +9764,7 @@ body.dark .er-node.auto .n-hdr{fill:#334155}
 /* kept: distinct from both the plain dark header and 'auto' — same finer
    dash pattern carries over from the light-mode rule above */
 body.dark .er-node.kept .n-hdr{fill:#3f4b5c}
+body.dark .er-node.view .n-hdr{fill:#115e59}
 body.dark .er-node.ring-1 .n-hdr{fill:#2952cc}
 body.dark .er-node.ring-2 .n-hdr{fill:#4a5f8f}
 body.dark .er-node.ring-3 .n-hdr{fill:#525f78}
@@ -7452,6 +10936,15 @@ const LOCALES = {
 "{0} (references {1}) is not the first column of any index": "{0}（{1} を参照）が先頭のインデックスがありません",
 "({0}) (references {1}): no index starts with these columns": "({0})（{1} を参照）で始まるインデックスがありません",
 "{0} (polymorphic) is not in any index": "{0}（ポリモーフィック）を含むインデックスがありません",
+"{0} ({1}): the primary key covers it": "{0}（{1}）は主キーが兼ねています",
+"{0} ({1}): {2} is the same index": "{0}（{1}）は {2} と同じインデックスです",
+"{0} ({1}): {2} ({3}) covers it": "{0}（{1}）は {2}（{3}）が兼ねています",
+"{0} looks like a key to {1}, but nothing declares that relation": "{0} は {1} を参照しているようですが、関連が宣言されていません",
+"{0} is {1}, which rounds amounts; decimal is exact": "{0} は {1} なので金額に誤差が出ます。decimal なら正確です",
+"{0}: other columns use {1}": "{0}：ほかのカラムは {1} です",
+"Values": "値",
+"view": "ビュー",
+"Reads from": "参照するテーブル",
 "added": "追加",
 "removed": "削除",
 "changed": "変更",
@@ -7698,6 +11191,9 @@ const LINT_MESSAGES = [
   KEY`no primary key`, KEY`no relation to any other table`, KEY`{0} is {1}, but {2}.{3} is {4}`,
   KEY`{0} (references {1}) is not the first column of any index`,
   KEY`({0}) (references {1}): no index starts with these columns`, KEY`{0} (polymorphic) is not in any index`,
+  KEY`{0} ({1}): the primary key covers it`, KEY`{0} ({1}): {2} is the same index`, KEY`{0} ({1}): {2} ({3}) covers it`,
+  KEY`{0} looks like a key to {1}, but nothing declares that relation`,
+  KEY`{0} is {1}, which rounds amounts; decimal is exact`, KEY`{0}: other columns use {1}`,
 ].map(key => [key, new RegExp('^' + key.replace(/[().]/g, '\\$&').replace(/\{\d\}/g, '(.+?)') + '$')]);
 function KEY(parts){ return parts[0]; } // marks a key for translation without looking it up
 function lintMessage(message){
@@ -8016,18 +11512,18 @@ function allTables() { return Object.keys(DATA.tables).sort(); }
 // through/habtm are mutual and follow in every mode. Polymorphic is skipped.
 function stepNeighbors(name, dir) {
   const out = new Set();
-  (DATA.tables[name]?.associations || []).forEach(a => {
+  relationsOf(name).forEach(a => {
     if (a.polymorphic || !DATA.tables[a.target]) return;
     const mutual = !!a.through || a.type === 'has_and_belongs_to_many';
-    const dep = a.type === 'belongs_to'; // name depends on target
+    const dep = a.type === 'belongs_to' || a.type === 'reads'; // name depends on target
     if (mutual || dir === 'both' || (dir === 'out' && dep) || (dir === 'in' && !dep)) out.add(a.target);
   });
-  for (const [n, t] of Object.entries(DATA.tables)) {
+  for (const n of Object.keys(DATA.tables)) {
     if (n === name) continue;
-    for (const a of t.associations) {
+    for (const a of relationsOf(n)) {
       if (a.target !== name || a.polymorphic) continue;
       const mutual = !!a.through || a.type === 'has_and_belongs_to_many';
-      const nDep = a.type === 'belongs_to'; // n depends on name
+      const nDep = a.type === 'belongs_to' || a.type === 'reads'; // n depends on name
       if (mutual || dir === 'both' || (dir === 'out' && !nDep) || (dir === 'in' && nDep)) { out.add(n); break; }
     }
   }
@@ -8117,11 +11613,17 @@ function addTables(names, label){
   showToast(label ? T`Added ${add.length} table(s) related to ${label}` : T`Added ${add.length} table(s)`);
 }
 
+// A view reads tables; that is drawn like a relation, but has no cardinality.
+function relationsOf(name) {
+  const t = DATA.tables[name];
+  return [...(t?.associations || []), ...(t?.reads || []).map(target => ({type:'reads', name:'', target}))];
+}
+
 function getDisplayEdges(tables) {
   const tset = new Set(tables);
   const map  = new Map();
   tables.forEach(name => {
-    (DATA.tables[name]?.associations || []).forEach(a => {
+    relationsOf(name).forEach(a => {
       if (a.polymorphic || !tset.has(a.target)) return;
       // when the join table itself is on screen, the A–join–B chain
       // represents the relation — drop the direct many-to-many edge
@@ -8156,6 +11658,10 @@ function visibleCols(name) {
 }
 
 // ── Schema diff / lint helpers ─────────────────────────────────────────────
+// allowed values, unless the type spells them out (MySQL's enum('a','b'))
+function valuesText(c){
+  return c.values?.length && !/^(enum|set)\(/i.test(c.sql_type||'') ? c.values.join(' | ') : '';
+}
 function diffFieldsText(x){
   const show=v=>v===''||v==null ? '(none)' : String(v);
   return Object.entries(x.diff_fields||{}).map(([k,v])=>`${k}: ${show(v.old)} → ${show(v.new)}`).join('\n');
@@ -8635,9 +12141,9 @@ function gridLayout(tables, preferredHub, adaptive) {
   const orientMode = forceVertical ? 'vertical' : layoutOrientation; // auto|vertical|horizontal
 
   const adj=new Map(tables.map(t=>[t,new Set()]));
-  for(const [n,t] of Object.entries(DATA.tables)){
+  for(const n of Object.keys(DATA.tables)){
     if(!tset.has(n)) continue;
-    (t.associations||[]).forEach(a=>{
+    relationsOf(n).forEach(a=>{
       if(a.polymorphic||a.target===n||!tset.has(a.target)) return;
       adj.get(n).add(a.target); adj.get(a.target).add(n);
     });
@@ -9041,14 +12547,14 @@ function gridLayout(tables, preferredHub, adaptive) {
     // root depends on hub → root is a dependent (prefer right)
     function branchRole(root){
       let preferLeft=false, preferRight=false;
-      (DATA.tables[hub]?.associations||[]).forEach(a=>{
+      relationsOf(hub).forEach(a=>{
         if(a.polymorphic||a.target!==root) return;
-        if(a.type==='belongs_to') preferLeft=true;
+        if(a.type==='belongs_to'||a.type==='reads') preferLeft=true;
         if(a.type==='has_many'||a.type==='has_one') preferRight=true;
       });
-      (DATA.tables[root]?.associations||[]).forEach(a=>{
+      relationsOf(root).forEach(a=>{
         if(a.polymorphic||a.target!==hub) return;
-        if(a.type==='belongs_to') preferRight=true;
+        if(a.type==='belongs_to'||a.type==='reads') preferRight=true;
         if(a.type==='has_many'||a.type==='has_one') preferLeft=true;
       });
       if(preferLeft && !preferRight) return 'dep';
@@ -9899,7 +13405,7 @@ function drawNode(parent, name, displaySet) {
   const hasLogical = !!logicalName(name);
   const g = svgEl('g', {
     class: 'er-node' + (selectedTables.has(name)?' sel':'') + (name===focusedTable?' center':'')
-      + (isAuto?' auto':'') + (isKept?' kept':'') + ringCls
+      + (isAuto?' auto':'') + (isKept?' kept':'') + (t?.view?' view':'') + ringCls
       + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':'') + diffCls(t),
     transform: `translate(${lx},${ty})`,
     'data-name': name,
@@ -10066,7 +13572,7 @@ function drawNode(parent, name, displaySet) {
     }
     const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'+diffCls(col)});
     cn.textContent=col.name;
-    const tip=[diffFieldsText(col), col.comment].filter(Boolean).join('\n');
+    const tip=[diffFieldsText(col), col.comment, valuesText(col)].filter(Boolean).join('\n');
     if(tip){
       const ct2=svgEl('title',{}); ct2.textContent=tip; cn.appendChild(ct2);
     }
@@ -10169,7 +13675,8 @@ function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
   // on a diff page the current relations decide; removed ones only if all are
-  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  if(edge.assocs.every(x=>x.type==='reads')) return {kind:'view'};
+  const now=edge.assocs.filter(x=>x.diff!=='removed'&&x.type!=='reads');
   const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
@@ -10833,7 +14340,10 @@ function drawEdge(parent, edge, planned) {
     card.kind==='nn' ? 'm-many' :
     card.kind==='11' ? 'm-one'  :
     side===card.many ? 'm-many' : 'm-one';
-  const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':'')
+  // a view reads its tables: no cardinality to mark
+  const marks=card.kind==='view' ? {} :
+    {'marker-start':`url(#${mk(edge.source)})`, 'marker-end':`url(#${mk(edge.target)})`};
+  const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':card.kind==='view'?' view':'')
     +(edge.assocs.every(a=>a.inferred)?' inf':'')+(edgeDiff(edge)?' d-'+edgeDiff(edge):''),
     'data-source':edge.source, 'data-target':edge.target});
 
@@ -10843,8 +14353,7 @@ function drawEdge(parent, edge, planned) {
     const rx=sp.x+s.w/2, ty=sp.y-s.h/2, c=SELF_LOOP_W/.75; // a cubic reaches 3/4 of its control offset
     g.appendChild(svgEl('path',{
       d:`M ${rx} ${ty+34} C ${rx+c} ${ty+34}, ${rx+c} ${ty-20}, ${rx} ${ty+6}`,
-      'marker-start':`url(#${mk(edge.source)})`,
-      'marker-end':`url(#${mk(edge.target)})`,
+      ...marks,
     }));
     parent.appendChild(g);
     return;
@@ -10853,8 +14362,7 @@ function drawEdge(parent, edge, planned) {
   const route=planned||routeEdge(edge);
   g.appendChild(svgEl('path',{
     d:route.d,
-    'marker-start':`url(#${mk(edge.source)})`,
-    'marker-end':`url(#${mk(edge.target)})`,
+    ...marks,
   }));
   // label: intermediate (through) table names only, capped to avoid clutter
   const thrAll=[...new Set(edge.assocs.filter(x=>x.through).map(x=>`⇢${x.through}`))];
@@ -11213,6 +14721,11 @@ function renderTableList(){
         }[kind];
         lbl.appendChild(kt);
       }
+      if(t.view){
+        const vt=document.createElement('span');
+        vt.className='diff-tag view-tag'; vt.textContent=T`view`;
+        lbl.appendChild(vt);
+      }
       if(t.diff||t.lint){
         const dt=document.createElement('span');
         dt.className='diff-tag '+(t.diff ? 'd-'+t.diff : 'lint-'+lintLevel(t));
@@ -11234,7 +14747,7 @@ function renderTableList(){
       // row's right edge (margin-left:auto) so their position doesn't drift
       // with the table name's length or whether a logical name is present.
       const tail=document.createElement('span'); tail.className='tail';
-      const ac=(t?.associations||[]).length;
+      const ac=relationsOf(name).length;
       if(ac>0){const b=document.createElement('span');b.className='rel-badge';b.textContent=ac;tail.appendChild(b);}
       const hb=document.createElement('button');
       hb.className='hide-btn'; hb.type='button'; hb.textContent='🚫';
@@ -11371,7 +14884,7 @@ function showDetails(){
   // via the legend.
   const anchorVisible = getDisplayTables().includes(name);
   const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
-  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}</div>`+was(t);
+  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}${t.view?` <span class="diff-tag view-tag">${T`view`}</span>`:''}</div>`+was(t);
   if(t.lint) h+='<div class="sec-title">'+T`Lint`+'</div>'+t.lint.map(f=>
     `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${f.severity==='warning' ? T`warning` : T`info`}</span> ${esc(f.rule)}: ${esc(lintMessage(f.message))}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
@@ -11388,7 +14901,7 @@ function showDetails(){
       const bt=isPK?'PK':isFK?'FK':'';
       const nullEl=c.nullable?'<span class="col-null">NULL</span>':'';
       const cmtEl=c.comment?`<div class="col-comment">${esc(c.comment)}</div>`:'';
-      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}</div>`;
+      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}${valuesText(c)?`<div class="col-comment">${T`Values`}: ${esc(valuesText(c))}</div>`:''}</div>`;
     });
     h+='</div>';
   }
@@ -11401,6 +14914,13 @@ function showDetails(){
         +`<div class="idx-cols">${ix.columns.map(escMark).join(', ')}</div></div>`;
     });
     h+='</div>';
+  }
+  if(t.reads?.length){
+    const shown=new Set(getDisplayTables());
+    h+='<div class="sec-title">'+T`Reads from`+'</div><div class="assoc-list">'+t.reads.map(r=>
+      `<div class="assoc-entry"><div class="atarget">→ ${shown.has(r)
+        ? `<a data-goto="${esc(r)}">${escMark(r)}</a>` : hiddenTables.has(r) ? `<span class="not-in-view">${escMark(r)} 🚫</span>`
+        : `<a class="add-target" data-add="${esc(r)}">${escMark(r)} ＋</a>`}</div></div>`).join('')+'</div>';
   }
   if(assocs.length>0){
     const dispTables=new Set(getDisplayTables());
@@ -11804,6 +15324,8 @@ const EXPORT_CSS = `
 .er-node.auto .n-bg{stroke-dasharray:5 3}
 .er-node.kept .n-hdr{fill:#52606d}
 .er-node.kept .n-bg{stroke-dasharray:2 2}
+.er-node.view .n-hdr{fill:#0f766e}
+.er-edge.view path{stroke-dasharray:2 4}
 .er-node .n-root{fill:#4ade80;font-size:11px;font-weight:bold}
 .er-node .n-sctrack{fill:#e2e8f0}
 .er-node .n-scthumb{fill:#94a3b8}
@@ -11938,6 +15460,7 @@ function buildMermaidText(){
   const lines=['erDiagram'];
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
+    if(card.kind==='view') return; // no notation without a cardinality
     let a=e.source, b=e.target, rel;
     if(card.kind==='nn'){ rel='}o--o{'; }
     else if(card.kind==='11'){ rel='||--||'; }
@@ -12001,6 +15524,7 @@ function buildPlantUMLText(){
   });
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
+    if(card.kind==='view') return; // no notation without a cardinality
     let a=e.source, b=e.target, rel;
     if(card.kind==='nn'){ rel='}o--o{'; }
     else if(card.kind==='11'){ rel='||--||'; }
@@ -14950,7 +18474,7 @@ if(!DIFF) showDraftBanner();
 # equivalent — a list of individual FK declarations doesn't fit a flag).
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
-    'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
+    'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'views': False, 'table_map': {},
     'lint_ignore': None, 'lang': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
@@ -14978,9 +18502,9 @@ _CONFIG_MODE_KEYS = ('columns_mode', 'indexes_mode', 'associations_mode')
 # the Step-2 contract types — so the accepted surface is explicit and stable
 # regardless of how the internal IR shape evolves.
 _CONFIG_TABLE_KEYS = {'comment', 'primary_key', 'columns', 'indexes', 'associations',
-                      'drop', 'columns_mode', 'indexes_mode', 'associations_mode'}
+                      'drop', 'columns_mode', 'indexes_mode', 'associations_mode', 'view', 'reads'}
 _CONFIG_COLUMN_KEYS = {'name', 'type', 'sql_type', 'nullable', 'primary',
-                       'default', 'extra', 'comment', 'drop'}
+                       'default', 'extra', 'values', 'comment', 'drop'}
 _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
@@ -15021,7 +18545,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 # — multiple frameworks (§18 #3 / §10), e.g. a Rails app AND a schema.prisma.
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
-    'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
+    'only': list, 'exclude': list, 'infer_fk': bool, 'views': bool, 'table_map': dict,
     'relations': list, 'title': str, 'lint_ignore': list, 'lang': str,
 }
 
@@ -15376,6 +18900,10 @@ def _check_config_tables(tables, path):
         _reject_unknown_keys(tdef, _CONFIG_TABLE_KEYS, path, where)
         _check_bool(tdef.get('drop'), 'drop' in tdef, path, f'{where}.drop')
         # comment: str | null (null/"" = explicit delete, a valid Config op)
+        _check_bool(tdef.get('view'), 'view' in tdef, path, f'{where}.view')
+        if 'reads' in tdef and not (isinstance(tdef['reads'], list) and all(
+                isinstance(x, str) for x in tdef['reads'])):
+            sys.exit(f'Error: {path} `{where}.reads` must be a list of table names')
         if 'comment' in tdef and tdef['comment'] is not None and not isinstance(tdef['comment'], str):
             sys.exit(f'Error: {path} `{where}.comment` must be a string or null')
         # primary_key: str | list[str] | null (list = composite PK, §4.2/§6.9)
@@ -15424,6 +18952,9 @@ def _check_config_columns(columns, path, where):
         for k in ('type', 'sql_type', 'default', 'extra'):
             if k in col and not isinstance(col[k], str):
                 sys.exit(f'Error: {path} `{cw}.{k}` must be a string')
+        if 'values' in col and not (isinstance(col['values'], list) and all(
+                isinstance(v, str) for v in col['values'])):
+            sys.exit(f'Error: {path} `{cw}.values` must be a list of strings')
         for k in ('nullable', 'primary'):
             _check_bool(col.get(k), k in col, path, f'{cw}.{k}')
         if 'comment' in col and col['comment'] is not None and not isinstance(col['comment'], str):
@@ -15635,7 +19166,7 @@ def _framework_project_name(mroot):
             p = p.parent.parent
         else:
             p = p.parent
-    if p.name == 'models' and p.parent.name == 'app':  # Rails app/models
+    if p.name.lower() == 'models' and p.parent.name == 'app':  # Rails app/models, Laravel app/Models
         p = p.parent.parent
     elif p.name == 'prisma':                           # .../<proj>/prisma
         p = p.parent
@@ -15882,6 +19413,8 @@ def _canonical_column(c):
         val = c.get(key)
         if val:
             out[key] = val
+    if c.get('values'):
+        out['values'] = list(c['values'])
     if c.get('primary'):
         out['primary'] = True
     return out
@@ -15980,6 +19513,14 @@ def _canonical_associations(associations, survivors):
     return out
 
 
+def _canonical_view(t, survivors):
+    """`view: true` and the tables it reads; nothing for a table."""
+    if not t.get('view'):
+        return {}
+    reads = sorted(set(t.get('reads') or []) & set(survivors))
+    return {'view': True, **({'reads': reads} if reads else {})}
+
+
 def _canonical_table(t, survivors):
     """One merged-IR table -> its canonical projection: ONLY comment?/
     columns/indexes/associations survive (fk_columns, schema_missing, and any
@@ -15989,6 +19530,7 @@ def _canonical_table(t, survivors):
     comment = t.get('comment')
     if comment:
         out['comment'] = comment
+    out.update(_canonical_view(t, survivors))
     out['columns'] = [_canonical_column(c) for c in t.get('columns', [])]
     out['indexes'] = _canonical_indexes(t.get('indexes'))
     out['associations'] = _canonical_associations(t.get('associations'), survivors)
@@ -16122,6 +19664,7 @@ def _config_table(t, survivors):
     comment = t.get('comment')
     if comment:
         out['comment'] = comment
+    out.update(_canonical_view(t, survivors))
     columns = t.get('columns', [])
     # Composite-PK detection is column-primary-FLAG based, NOT primary_key-
     # FIELD based (P1/E-2) — see the module-level comment above.
@@ -16311,6 +19854,9 @@ def _diff_columns(left_cols, right_cols):
             lv, rv = _column_field(l, f), _column_field(r, f)
             if lv != rv:
                 fields[f] = {'old': rv, 'new': lv}
+        # snapshots from before 0.16 have no values, and MySQL's type already shows them
+        if l.get('values') and r.get('values') and l['values'] != r['values'] and 'sql_type' not in fields:
+            fields['values'] = {'old': ', '.join(r['values']), 'new': ', '.join(l['values'])}
         if fields:
             changed[name] = {'fields': fields}
     return {'added': added, 'removed': removed, 'changed': changed}
@@ -16627,7 +20173,7 @@ def render_text(diff) -> str:
 
 
 _VIEWER_ITEM_KEYS = {
-    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values', 'comment'),
     'indexes': ('name', 'columns', 'unique'),
     'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
                      'db_fk', 'schema_fk', 'manual', 'inferred'),
@@ -16639,8 +20185,9 @@ def _snapshot_table_for_viewer(t):
     knows get into the page, so it can't carry viewer-only ones such as `lint`."""
     out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
            for key, keys in _VIEWER_ITEM_KEYS.items()}
-    if t.get('comment'):
-        out['comment'] = t['comment']
+    for key in ('comment', 'view', 'reads'):
+        if t.get(key):
+            out[key] = t[key]
     return out
 
 
@@ -16730,21 +20277,28 @@ def diff_viewer_summary(diff, base):
 # A finding must be worth reading, so each rule only looks at tables whose
 # source can actually answer it: application code rarely states every index or
 # the exact column type, so the index and type rules need a table read from a
-# database, db/schema.rb or a .sql file (`LintScope.physical`). Pure: never mutates tables.
+# database or another complete source (`physical` below). Pure: never mutates tables.
 # ---------------------------------------------------------------------------
 
 LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
     'missing-primary-key': 'warning',
     'fk-without-index': 'warning',
     'fk-type-mismatch': 'warning',
+    'redundant-index': 'info',
+    'possible-foreign-key': 'info',
+    'float-for-money': 'info',
+    'inconsistent-naming': 'info',
     'isolated-table': 'info',
 }
+
+# providers besides databases that state every index and column type
+LINT_COMPLETE = ('rails.schema', 'laravel.migrations', 'sql', 'drizzle')
 
 
 def lint_scope(layers):
     """What the source layers can tell the rules:
     `physical` {table: provider} — read from a database (which wins, as its column
-    types do in the merge), db/schema.rb or a .sql file;
+    types do in the merge), or stated in full by a LINT_COMPLETE one;
     `keyed` {table} — its source states primary keys (everything except a table
     known only from application code);
     `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
@@ -16757,7 +20311,7 @@ def lint_scope(layers):
         kind, provider = layer['source']['kind'], layer['source']['provider']
         for tname, t in layer['tables'].items():
             kinds.setdefault(tname, set()).add(kind)
-            if kind == 'db' or (provider in ('rails.schema', 'sql') and tname not in physical):
+            if kind == 'db' or (provider in LINT_COMPLETE and tname not in physical):
                 physical[tname] = provider
             for fk in t.get('_fks', []):
                 if fk not in fks.setdefault(tname, []):
@@ -16766,7 +20320,8 @@ def lint_scope(layers):
                 vague_pk.add(tname)
             other_key.update((tname, c) for c in t.get('_other_key_fks', []))
     keyed = {t for t, ks in kinds.items()
-             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}}
+             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}
+             or physical.get(t) in LINT_COMPLETE}
     return {'physical': physical, 'keyed': keyed, 'fks': fks, 'other_key': other_key,
             'vague_pk': {t for t in vague_pk if 'db' not in kinds[t]}}
 
@@ -16818,8 +20373,63 @@ def _lint_covered(t, columns):
     return any(set(k[:len(columns)]) == set(columns) for k in keys if len(k) >= len(columns))
 
 
+_LINT_MONEY = {'price', 'amount', 'cost', 'fee', 'balance', 'salary', 'payment', 'tax', 'subtotal', 'refund'}
+
+
+def _lint_redundant(t):
+    """(index, what already serves its queries) for each index that another one,
+    or the primary key, starts with. Only plain indexes are compared: a partial,
+    full-text or expression index answers other queries."""
+    names = {c['name'] for c in t.get('columns', [])}
+    plain = [ix for ix in t.get('indexes', []) if ix.get('name') and not ix.get('_special')
+             and not ix.get('_partial') and set(ix['columns']) <= names]
+    pk = _lint_pk_columns(t)
+    for i, ix in enumerate(plain):
+        cols = ix['columns']
+        if ix.get('unique') or ix['name'].upper() == 'PRIMARY':
+            same = next((o for o in plain[:i] if o.get('unique') and o['columns'] == cols
+                         and o['name'].upper() != 'PRIMARY'), None)
+            if same and cols != pk:
+                yield ix, same
+            continue
+        # a composite key's column order isn't always known; its first column alone is not claimed
+        if cols == pk:
+            yield ix, None
+            continue
+        for j, other in enumerate(plain):
+            longer = len(other['columns']) > len(cols) and other['columns'][:len(cols)] == cols
+            if other is not ix and (longer or other['columns'] == cols and (other.get('unique') or j < i)):
+                yield ix, other
+                break
+
+
+def _lint_naming(tables):
+    """(table, columns, usual style) where a few names break the schema's style.
+    One-word lower-case names fit any style and don't count."""
+    def style(name):
+        if re.fullmatch(r'[a-z][a-z0-9]*(_[a-z0-9]+)+', name):
+            return 'snake_case'
+        if re.fullmatch(r'[a-z][a-z0-9]*([A-Z][a-z0-9]*)+', name):
+            return 'camelCase'
+        if re.fullmatch(r'([A-Z][a-z0-9]+){2,}', name):
+            return 'PascalCase'
+        return None
+    styles = {(tname, c['name']): style(c['name']) for tname, t in tables.items() for c in t.get('columns', [])}
+    counts = {}
+    for s in filter(None, styles.values()):
+        counts[s] = counts.get(s, 0) + 1
+    usual = max(sorted(counts), key=counts.get, default=None)
+    if usual is None or counts[usual] < 0.8 * sum(counts.values()) or len(counts) < 2:
+        return
+    for tname, t in tables.items():
+        odd = [c['name'] for c in t.get('columns', []) if styles[tname, c['name']] not in (None, usual)]
+        if odd:
+            yield tname, odd, usual
+
+
 def lint_tables(tables, scope):
     """Findings as [{rule, severity, table, column?, message}], sorted."""
+    tables = {n: t for n, t in tables.items() if not t.get('view')}
     physical, keyed = scope['physical'], scope['keyed']
     found = {}
 
@@ -16858,6 +20468,28 @@ def lint_tables(tables, scope):
             if a['type'] == 'has_and_belongs_to_many':
                 linked.add('_'.join(sorted((tname, a.get('target') or ''))))  # its join table
 
+    # what --infer-fk would draw: a column named like a key that nothing declares
+    guessed = {n: {**t, 'associations': [a for a in t.get('associations', [])
+                                         if _assoc_provenance(a) != 'inferred']} for n, t in tables.items()}
+    infer_fk_associations(guessed)
+    for tname, t in guessed.items():
+        types = {c['name']: c.get('type') for c in t.get('columns', [])}
+        declared = {c for fk in scope.get('fks', {}).get(tname, []) for c in fk['columns']} | {
+            a.get('foreign_key') for a in t['associations'] if a.get('provenance') != 'inferred'}
+        for a in t['associations']:
+            target, name = a.get('target'), a.get('foreign_key')
+            if a.get('provenance') != 'inferred' or tname not in physical or target not in physical \
+                    or name in declared:
+                continue
+            pk = _lint_pk_columns(tables[target])
+            ref = next((c.get('type') for c in tables[target]['columns'] if [c['name']] == pk), None)
+            if ref and types[name] and _lint_type_family(ref, 'sqlite') == _lint_type_family(types[name], 'sqlite'):
+                add('possible-foreign-key', tname, f'{name} looks like a key to {target}, but nothing '
+                    'declares that relation', name)
+    for tname, names, usual in _lint_naming(tables):
+        shown = ', '.join(names[:5]) + (f' and {len(names) - 5} more' if len(names) > 5 else '')
+        add('inconsistent-naming', tname, f'{shown}: other columns use {usual}')
+
     for tname, t in tables.items():
         if tname in keyed and t.get('columns') and not _lint_has_key(t):
             add('missing-primary-key', tname, 'no primary key')
@@ -16865,6 +20497,19 @@ def lint_tables(tables, scope):
             add('isolated-table', tname, 'no relation to any other table')
         if tname not in physical:
             continue
+        for ix, other in _lint_redundant(t):
+            cols = ', '.join(ix['columns'])
+            if other is None:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): the primary key covers it')
+            elif ix.get('unique'):
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} is the same index')
+            else:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} '
+                    f'({", ".join(other["columns"])}) covers it')
+        for c in t.get('columns', []):
+            if c.get('type') == 'float' and _LINT_MONEY & set(to_snake(c['name']).split('_')):
+                add('float-for-money', tname, f'{c["name"]} is {c["type"]}, which rounds amounts; '
+                    'decimal is exact', c['name'])
         names = {c['name'] for c in t.get('columns', [])}
         constrained = set()
         for fk in scope.get('fks', {}).get(tname, []):
@@ -16926,7 +20571,7 @@ def render_lint_text(findings, unchecked=0):
             lines += [f'  {f["table"]}: {f["message"]}' for f in items]
     if unchecked:
         lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
-                      'need a database, db/schema.rb or a .sql file as the source']
+                      'need a database, db/schema.rb, Laravel migrations, a .sql file or Drizzle as the source']
     return '\n'.join(lines) + '\n'
 
 
@@ -17011,7 +20656,9 @@ def _render_column(c, fk_targets, verbose):
     nullable/default/sql_type only show under --digest-verbose (G-1) —
     dropped by default to keep the per-column token cost to what's needed to
     reconstruct the shape of the table, not every DB-level nuance."""
-    bits = [c.get('type', '')]
+    values = values_not_in_type(c)
+    more = f'|+{len(values) - 20} more' if len(values) > 20 else ''
+    bits = [c.get('type', '') + (f' ({"|".join(map(_oneline, values[:20]))}{more})' if values else '')]
     if c.get('primary'):
         bits.append('pk')
     target = fk_targets.get(c['name'])
@@ -18137,6 +21784,7 @@ def dbml_provider(path, given=None):
         warnings.append(f'{display}:{line_no}: {msg}')
 
     tables = {}
+    enums = {}  # lower-case name -> values
     pending_refs = []
     i = 0
     while i < n:
@@ -18173,8 +21821,12 @@ def dbml_provider(path, given=None):
                     pending_refs.append(parsed)
                 i = end + 1
                 continue
-            if re.match(r'^[Ee]num\s+\S+$', head, re.I):
-                i = _dbml_find_block_end(lines, i) + 1
+            m = re.match(r'^enum\s+(\S+)$', head, re.I)
+            if m:
+                end = _dbml_find_block_end(lines, i)
+                rows = [_dbml_split_settings(_dbml_strip_line_comment(x).strip())[0].strip() for x in lines[i + 1:end]]
+                enums[_dbml_table_name(m.group(1)).lower()] = [r.strip('"') for r in rows if r]
+                i = end + 1
                 continue
             if re.match(r'^[Pp]roject\s+\S+$', head, re.I):
                 i = _dbml_find_block_end(lines, i) + 1
@@ -18207,6 +21859,11 @@ def dbml_provider(path, given=None):
         warn(i + 1, f'unknown statement {stripped!r} — skipped')
         i += 1
 
+    for t in tables.values():
+        for c in t['columns']:
+            values = enums.get(c['sql_type'].replace('"', '').lower())
+            if values:
+                c['values'] = values
     for pr in pending_refs:
         _dbml_resolve_pending_ref(pr, tables, warn)
 
@@ -19020,7 +22677,7 @@ def _column_changes(fields, show):
         out.append('now nullable' if fields['nullable']['new'] else 'now NOT NULL')
     if 'primary' in fields:
         out.append('now a primary key' if fields['primary']['new'] else 'no longer a primary key')
-    for key in ('default', 'extra', 'comment'):
+    for key in ('default', 'extra', 'values', 'comment'):
         if key in fields:
             out.append(f'{key} {value(fields[key]["old"])} → {value(fields[key]["new"])}')
     return out
@@ -19186,6 +22843,16 @@ def render_diff_markdown(diff, tables):
     return '\n'.join(out).rstrip('\n') + '\n'
 
 
+def _is_sqlite_file(arg):
+    """`erdscope app.db`: a plain path, told apart by the file's own header."""
+    if '://' in arg or '?' in arg or '#' in arg:
+        return False
+    try:
+        with open(arg, 'rb') as f:
+            return f.read(16) == b'SQLite format 3\x00'
+    except OSError:
+        return False
+
 def main():
     p = argparse.ArgumentParser(
         usage='%(prog)s [SOURCE] [options]',
@@ -19206,7 +22873,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                    help='A .sql file with CREATE TABLE statements (pg_dump -s, mysqldump '
                         '--no-data, ...), a database URL, or the word "demo". URLs: '
                         'mysql://user@host/db, postgres://user@host/db (optional '
-                        '?schema=name, default public), sqlite:///path/to/app.db. A '
+                        '?schema=name, default public; a,b for several, * for all), '
+                        'sqlite:///path/to/app.db, or just app.db. A '
                         'read-only account is enough. Leave the password out of the URL: '
                         'it is read from MYSQL_PWD/PGPASSWORD, ~/.my.cnf/~/.pgpass, or a '
                         'prompt. Optional when --models or --config provides the schema')
@@ -19217,8 +22885,9 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g = p.add_argument_group('Input', 'where the schema comes from; combine as many as you like')
     g.add_argument('--models', metavar='PATH', action='append', default=argparse.SUPPRESS,
                    help='Merge association semantics parsed from application code '
-                        '(Rails project/app/models dir, schema.prisma, a Django project, '
-                        'a SQLAlchemy models dir, or a Laravel app/Models dir). '
+                        '(Rails project/app/models dir, schema.prisma, a Drizzle or TypeORM '
+                        'project, a Django project, '
+                        'a SQLAlchemy models dir, or a Laravel project). '
                         'Repeatable to merge several frameworks; later ones win on ties')
     g.add_argument('--config', metavar='PATH',
                    help='Config file (JSON, or YAML if PyYAML is installed) providing '
@@ -19235,6 +22904,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                         'association/FK backs them (off by default: unbacked guesses '
                         'can be wrong, and both the FK badge and the "PK/FK" column '
                         'view only ever show columns from real associations)')
+    g.add_argument('--views', action='store_true', default=argparse.SUPPRESS,
+                   help='Also draw the views of the database, linked to the tables they read')
     g.add_argument('--table-map', action='append', metavar='Class=table', default=argparse.SUPPRESS,
                    help="Rails / Laravel only: override a model's table when static analysis "
                         "can't determine it (e.g. table_name set inside a concern "
@@ -19341,9 +23012,10 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g.add_argument('--lint', action='store_true',
                    help='Also review the schema and print the findings to stdout: tables '
                         'without a primary key, foreign keys without an index, foreign '
-                        'keys whose type differs from the referenced key, isolated tables. '
+                        'keys whose type differs from the referenced key, redundant indexes, '
+                        'undeclared relations, isolated tables and more. '
                         'Affected tables are marked in the HTML. Index and type checks '
-                        'need a database, db/schema.rb or a .sql file as the source')
+                        'need a source that states them, such as a database or a .sql file')
     g.add_argument('--lint-fail', action='store_true',
                    help='With --lint, exit 1 when there is at least one warning (after '
                         'writing all outputs)')
@@ -19449,6 +23121,8 @@ def _run_pipeline(args):
         load_adapter_plugins(adapter_paths)
     sql_file = args.database if (args.database or '').lower().endswith('.sql') \
         and '://' not in args.database else None
+    if args.database and _is_sqlite_file(args.database):
+        args.database = 'sqlite:///' + args.database
     url = None if sql_file else args.database or assemble_config_url(config)
     # DB is optional now (§10): a schema can also come from --models and/or
     # config.tables. Only a NON-EMPTY url with an unrecognized scheme is an
@@ -19507,7 +23181,7 @@ def _run_pipeline(args):
     if not (url or sql_file or models_list or config_tables or config_sources):
         sys.exit('Error: no schema input. Provide at least one of: a database URL '
                  '(mysql:// or postgres://) as the argument or config `database`; a .sql file; '
-                 '--models pointing at a Rails/Prisma/Django project; a config `sources` '
+                 '--models pointing at application code (Rails, Prisma, Drizzle, Django, ...); a config `sources` '
                  'entry; or a config file with a `tables:` section.')
 
     # ── collect provider layers, low→high spec priority, then merge (§3) ──
@@ -19515,7 +23189,7 @@ def _run_pipeline(args):
     db_result = None
     if url:  # only build/connect the DB layer when a url is present (no
              # connection and no password prompt otherwise — §10)
-        db_result = db_provider(url)
+        db_result = db_provider(url, views=getattr(args, 'views', False))
         print(f'Fetched {len(db_result["tables"])} tables from {engine_name}', file=sys.stderr)
         layers.append(db_result)
 
@@ -19527,7 +23201,7 @@ def _run_pipeline(args):
     # comes from _PHYSICAL_RANK/_LOGICAL_RANK, not list order, so a schema
     # layer listed before a framework layer still resolves ties correctly.
     specs = normalize_input_specs(models_list, config_sources, sql_file)
-    layers += run_input_specs(specs, args.table_map)
+    layers += run_input_specs(specs, args.table_map, migrations=not url)
     fw_root = specs[0]['path'] if specs else None  # first spec drives the title fallback (§10)
 
     # config.tables join as a top-priority config layer (add/override/drop/
@@ -19597,8 +23271,11 @@ def serialize_for_viewer(tables):
     out = copy.deepcopy(tables)
     for t in out.values():
         t.pop('_fks', None)  # constraint details for --lint, never output
+        if 'reads' in t:  # only what is in the diagram can be linked
+            t['reads'] = [name for name in t['reads'] if name in out]
         for ix in t.get('indexes', []):
-            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
+            ix.pop('_partial', None)  # internal markers, never output
+            ix.pop('_special', None)
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')

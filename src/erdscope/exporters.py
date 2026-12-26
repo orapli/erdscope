@@ -277,7 +277,9 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
             rows.append([(i, s), (c['name'], s), (c.get('sql_type', c['type']), s),
                          ('YES' if c['nullable'] else 'NO', s),
                          (c.get('default', ''), s), (key, s), (c.get('extra', ''), s),
-                         (c.get('comment', ''), s)])
+                         ('\n'.join(filter(None, [
+                             c.get('comment', ''), 'Values: ' + ', '.join(values_not_in_type(c))
+                             if values_not_in_type(c) else ''])), s)])
         if t.get('indexes'):
             rows += [[], [('Indexes', S_SECTION)],
                      [('Name', S_HEADER), ('Columns', S_HEADER), ('Unique', S_HEADER)]]

@@ -17,11 +17,12 @@ _LARAVEL_CLASS_DEF_RE = re.compile(r'(\babstract\s+)?(?:final\s+)?\bclass\s+(\w+
 _LARAVEL_TABLE_OVERRIDE_RE = re.compile(r"protected\s+\$table\s*=\s*['\"]([^'\"]+)['\"]")
 _LARAVEL_METHOD_DEF_RE = re.compile(r'function\s+(\w+)\s*\([^)]*\)')
 _LARAVEL_ASSOC_CALL_RE = re.compile(
-    r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|morphTo|morphMany|morphOne|morphToMany)'
+    r'\$this->(hasMany|hasOne|belongsTo|belongsToMany|'
+    r'morphTo|morphMany|morphOne|morphToMany|morphedByMany|hasManyThrough|hasOneThrough)'
     r'\s*\(([^)]*)\)'
 )
 _LARAVEL_UNSUPPORTED_CALL_RE = re.compile(
-    r'\$this->(hasManyThrough|hasOneThrough|morphedByMany)\s*\(')
+    r'\$this->(through)\s*\(')
 _LARAVEL_CLASS_CONST_RE = re.compile(r'^\\?([\w\\]+)::class$')
 
 # Eloquent method -> IR association type. morphMany/morphOne/morphToMany share
@@ -32,6 +33,8 @@ _LARAVEL_RELATION_TYPE = {
     'hasMany': 'has_many', 'hasOne': 'has_one', 'belongsTo': 'belongs_to',
     'belongsToMany': 'has_and_belongs_to_many',
     'morphMany': 'has_many', 'morphOne': 'has_one', 'morphToMany': 'has_and_belongs_to_many',
+    'morphedByMany': 'has_and_belongs_to_many',
+    'hasManyThrough': 'has_many', 'hasOneThrough': 'has_one',
 }
 
 
@@ -56,7 +59,8 @@ def _looks_like_laravel_models(root):
     this file). A Laravel PROJECT ROOT (the directory you'd `--models ./my-app`)
     has no .php files at the top, so the conventional `app/Models` marker
     directory is checked the same shallow way — mirroring how Rails detection
-    accepts an app root via its own marker layout. build()'s actual parse
+    accepts an app root via its own marker layout. Migrations count as well, for
+    apps that keep their models elsewhere. build()'s actual parse
     still descends recursively (see _iter_php_files) once a project is
     already known to be Laravel."""
     candidates = sorted(root.glob('*.php')) + sorted((root / 'app' / 'Models').glob('*.php'))
@@ -68,7 +72,9 @@ def _looks_like_laravel_models(root):
         if (_LARAVEL_DETECT_CLASS_RE.search(content)
                 or _LARAVEL_DETECT_ELOQUENT_USE in content):
             return True
-    return False
+    return laravel_migrations_dir(root) is not None and any(
+        'Illuminate\\Database\\Migrations' in _ts_read(p)
+        for p in list(laravel_migrations_dir(root).glob('*.php'))[:5])
 
 
 def _strip_php_comments(content):
@@ -183,7 +189,14 @@ def _build_association(method, name, args_str, target_override, path, line_no, w
                 assoc['through'] = pivot
         return assoc
 
-    if method in ('morphMany', 'morphOne', 'morphToMany'):
+    if method in ('hasManyThrough', 'hasOneThrough'):
+        assoc = {'type': _LARAVEL_RELATION_TYPE[method], 'name': name, 'target': target}
+        middle = _target_class_name(args[1]) if len(args) > 1 else None
+        if middle:
+            assoc['through'] = target_override.get(class_to_table(middle), class_to_table(middle))
+        return assoc
+
+    if method in ('morphMany', 'morphOne', 'morphToMany', 'morphedByMany'):
         return {'type': _LARAVEL_RELATION_TYPE[method], 'name': name,
                 'target': target, 'polymorphic': True}
 
@@ -300,18 +313,19 @@ def laravel_provider(models_dir, table_map=None):
     nothing about column types, so each table Fragment carries just
     `associations` and OMITS the `columns` key entirely (§4: an absent key
     keeps the lower/DB layer's columns, so a framework-only merge never erases
-    real schema). `database/migrations/*.php` and mass-assignment
-    ($fillable/$casts) are deliberately NOT read to synthesize columns for
-    this pass — $fillable is a whitelist, not the full column set, and
-    inferring columns from it would misrepresent the schema; a typed
-    `laravel.migrations` source is a plausible future addition, not this one.
+    real schema). Columns come from laravel_migrations.py, a layer of its own.
+    Mass-assignment ($fillable/$casts) is deliberately NOT read: $fillable is a
+    whitelist, not the full column set.
     """
     models_dir = Path(models_dir)
     # accept a Laravel project root: when the conventional app/Models exists,
     # parse that subtree instead of the whole app (routes/tests/database PHP
-    # is never model code) — the same root the detect() marker check accepts
-    if (models_dir / 'app' / 'Models').is_dir():
-        models_dir = models_dir / 'app' / 'Models'
+    # is never model code) — the same root the detect() marker check accepts.
+    # An app that keeps its models elsewhere has them somewhere under app/.
+    for below in ('app/Models', 'app'):
+        if (models_dir / below).is_dir():
+            models_dir = models_dir / below
+            break
     fragment = {}
     warnings = []
 

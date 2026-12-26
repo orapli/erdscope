@@ -158,6 +158,7 @@ def parse_sqlalchemy(root):
     warnings = []
     classes = {}       # class name -> {bases, tablename, abstract, fields, file, lineno}
     table_vars = {}    # variable name -> table name, from `x = Table('name', ...)`
+    enums = {}         # Python enum class -> (member names, their values)
     root_bases = {'DeclarativeBase'}  # + every declarative_base() variable found below
 
     def const(v):
@@ -198,6 +199,11 @@ def parse_sqlalchemy(root):
                 continue
             bases = [b.attr if isinstance(b, ast.Attribute) else
                      b.id if isinstance(b, ast.Name) else '' for b in node.bases]
+            if {'Enum', 'StrEnum', 'IntEnum'} & set(bases):
+                members = [(s.targets[0].id, const(s.value)) for s in node.body
+                           if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name)]
+                enums.setdefault(node.name, ([n for n, _ in members], [str(n if v is None else v) for n, v in members]))
+                continue
             tablename, abstract, fields, table_args_fks = None, False, [], []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
@@ -331,6 +337,16 @@ def parse_sqlalchemy(root):
         name = call_type_name(node)
         return None if name is None else SQLALCHEMY_TYPES.get(name, name.lower())
 
+    def enum_of(type_node, annotation):
+        # Enum('a', 'b') or Enum(Status), which stores the member names
+        if isinstance(type_node, ast.Call) and _sqlalchemy_call_name(type_node) in ('Enum', 'ENUM'):
+            texts = [a.value for a in type_node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            if texts:
+                return texts
+            by_value = any(k.arg == 'values_callable' for k in type_node.keywords)
+            return next((enums[n][by_value] for n in map(call_type_name, type_node.args) if n in enums), None)
+        return enums[annotation][0] if type_node is None and annotation in enums else None
+
     def parse_col_call(call):
         # Column/mapped_column's positional args: an optional leading string
         # (physical column name override), an optional type (Name/Call/
@@ -428,6 +444,9 @@ def parse_sqlalchemy(root):
                 # other) and gets '' rather than a guess
                 ctype = 'bigint' if fk_call is not None else ''
             cols.append({'name': col_name, 'type': ctype, 'nullable': nullable, 'primary': primary})
+            values = enum_of(type_node, ann_name)
+            if values:
+                cols[-1]['values'] = values
             if fk_call is not None:
                 target = fk_target_table(fk_call)
                 if target:

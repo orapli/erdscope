@@ -281,6 +281,7 @@ class _SqlReader:
         self.tables = []      # in file order
         self.by_name = {}     # lower-case name -> tables, across schemas
         self.ignored = set()  # names known not to be diagram tables (partitions, temp tables)
+        self.enums = {}       # CREATE TYPE ... AS ENUM: lower-case name -> values
         self.warnings = []    # (line, message id, args)
 
     def warn(self, tok, code, *args):
@@ -326,10 +327,15 @@ class _SqlReader:
     def create(self, toks):
         i, seen = 1, set()
         while i < len(toks) and i < 8 and toks[i]['up'] not in (
-                'TABLE', 'INDEX', 'VIEW', '(', 'ON', 'AS'):
+                'TABLE', 'INDEX', 'VIEW', 'TYPE', '(', 'ON', 'AS'):
             seen.add(toks[i]['up'])
             i += 1
-        if _sql_up(toks, i) == 'INDEX':
+        if _sql_up(toks, i) == 'TYPE':
+            name, i = _sql_name(toks, i + 1)
+            if name and [_sql_up(toks, i + k) for k in range(3)] == ['AS', 'ENUM', '(']:
+                self.enums[name[1].lower()] = [t['value'] for t in toks[i + 3:_sql_close(toks, i + 2)]
+                                               if t['kind'] == 'str']
+        elif _sql_up(toks, i) == 'INDEX':
             self.create_index(toks, i + 1, 'UNIQUE' in seen)
         elif _sql_up(toks, i) == 'TABLE' and not seen - {
                 'OR', 'REPLACE', 'GLOBAL', 'LOCAL', 'TEMPORARY', 'TEMP', 'UNLOGGED', 'FOREIGN',
@@ -400,9 +406,11 @@ class _SqlReader:
             name, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != 'ON':
             i += 1  # MySQL: CREATE INDEX i USING BTREE ON t (...)
+        special = _sql_up(toks, 1) in ('FULLTEXT', 'SPATIAL')
         i = _sql_skip_if(toks, i + 1, 'ONLY')
         target, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != '(':
+            special = special or toks[i]['up'] not in ('USING', 'BTREE')
             i += 1
         table = target and self.find(target)
         if not table or i >= len(toks):
@@ -411,13 +419,14 @@ class _SqlReader:
             return
         end = _sql_close(toks, i)
         partial = any(t['up'] == 'WHERE' for t in toks[end:])
-        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial)
+        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial, special)
 
-    def add_index(self, table, name, toks, unique, at, partial=False):
+    def add_index(self, table, name, toks, unique, at, partial=False, special=False):
         cols, whole = _sql_index_columns(toks)
         if cols:
             table['indexes'].append({'name': name, 'columns': cols, 'unique': unique and whole,
-                                     'partial': partial, 'at': at})
+                                     'partial': partial, 'at': at,
+                                     'special': partial or special or not whole})
 
     # ── the parts of a table: a column, or a key/constraint ──
     def item(self, table, toks):
@@ -454,7 +463,7 @@ class _SqlReader:
             while _sql_up(toks, i) in ('KEY', 'INDEX', 'FULLTEXT', 'SPATIAL'):
                 i += 1
             name = toks[i]['value'] if i < paren and toks[i]['up'] != 'USING' else name
-            self.add_index(table, name, inside, False, toks[0])
+            self.add_index(table, name, inside, False, toks[0], special=up in ('FULLTEXT', 'SPATIAL'))
         elif up == 'DEFAULT':  # SQL Server: ADD CONSTRAINT df DEFAULT (0) FOR [col]
             value, i = _sql_default(toks, i + 1, self.text)
             col = self.column(table, toks[i + 1]['value']) if i + 1 < len(toks) else None
@@ -709,6 +718,10 @@ class _SqlReader:
                 for key in ('default', 'extra', 'comment'):
                     if c[key]:
                         col[key] = c[key]
+                values = enum_values(c['sql_type']) or self.enums.get(
+                    c['sql_type'].lower().split('[')[0])
+                if values:
+                    col['values'] = values
                 columns.append(col)
             indexes, seen = [], set()
             for ix in t['indexes']:
@@ -722,6 +735,8 @@ class _SqlReader:
                     entry['name'] = ix['name']
                 if ix['partial']:
                     entry['_partial'] = True  # unique only within its WHERE; see mysql_ir
+                if ix.get('special'):
+                    entry['_special'] = True  # for --lint, ditto
                 indexes.append(entry)
             table = {'columns': columns, 'indexes': indexes, 'associations': [],
                      'primary_key': None if not pk else pk[0] if len(pk) == 1 else pk}

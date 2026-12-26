@@ -18,6 +18,39 @@ DJANGO_REL_FIELDS = {'ForeignKey', 'OneToOneField', 'ManyToManyField'}
 _DJANGO_SKIP_DIRS = {'venv', '.venv', 'env', 'site-packages', 'node_modules',
                      'migrations', '.git', 'tests', 'staticfiles'}
 
+def _django_pairs(node):
+    """Values of a literal choices list; a number reads `1 = Draft`."""
+    out = []
+    for item in node.elts:
+        pair = item.elts if isinstance(item, (ast.List, ast.Tuple)) else []
+        if len(pair) != 2 or not isinstance(pair[0], ast.Constant):
+            return None
+        value = pair[0].value
+        label = pair[1].args[0] if isinstance(pair[1], ast.Call) and pair[1].args else pair[1]
+        label = label.value if isinstance(label, ast.Constant) else ''
+        out.append(str(value) if isinstance(value, str) or not label else f'{value} = {label}')
+    return out
+
+
+def _django_choices(stmt):
+    """(name, values) for a choices list or a TextChoices/IntegerChoices class."""
+    if isinstance(stmt, ast.ClassDef):
+        bases = {b.attr if isinstance(b, ast.Attribute) else getattr(b, 'id', '') for b in stmt.bases}
+        if not bases & {'TextChoices', 'IntegerChoices', 'Choices'}:
+            return None, None
+        out = []
+        for s in stmt.body:
+            if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name):
+                v = s.value.elts[0] if isinstance(s.value, ast.Tuple) and s.value.elts else s.value
+                if isinstance(v, ast.Constant):
+                    out.append(v.value if isinstance(v.value, str) else f'{v.value} = {s.targets[0].id}')
+        return stmt.name, out
+    if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name) \
+            and isinstance(stmt.value, (ast.List, ast.Tuple)) and stmt.value.elts:
+        return stmt.targets[0].id, _django_pairs(stmt.value)
+    return None, None
+
+
 def parse_django(root):
     # collect model files: <app>/models.py and <app>/models/*.py
     files = []
@@ -35,11 +68,18 @@ def parse_django(root):
     # the last one parsed. by_name indexes the keys for base/reference
     # resolution, which still happens by bare class name.
     classes = {}  # (app, class name) -> {bases, fields, meta}
+    consts = {}   # (app, name) or (app, class, name) -> choices, from any class or list
     for app, path in files:
         try:
             tree = ast.parse(path.read_text(encoding='utf-8', errors='replace'))
         except SyntaxError:
             continue
+        for scope, body in [((app,), tree.body)] + [
+                ((app, n.name), n.body) for n in tree.body if isinstance(n, ast.ClassDef)]:
+            for stmt in body:
+                name, values = _django_choices(stmt)
+                if values:
+                    consts.setdefault((*scope, name), values)
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -62,7 +102,7 @@ def parse_django(root):
                     if ftype and (ftype in DJANGO_TYPES or ftype in DJANGO_REL_FIELDS
                                   or ftype == 'GenericForeignKey'):
                         fields.append({
-                            'name': stmt.targets[0].id, 'ftype': ftype,
+                            'name': stmt.targets[0].id, 'ftype': ftype, 'owner': (app, node.name),
                             'args': stmt.value.args,
                             'kw': {k.arg: k.value for k in stmt.value.keywords if k.arg},
                         })
@@ -95,17 +135,35 @@ def parse_django(root):
     def const(v):
         return v.value if isinstance(v, ast.Constant) else None
 
-    def merged_fields(key, seen=None):
-        # inherit fields from abstract base classes
-        seen = seen or set()
+    def choices_of(node, owner):
+        # choices=[(...)], choices=STATUS, choices=Status / Status.choices
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return _django_pairs(node)
+        if isinstance(node, ast.Attribute):
+            node = node.value if node.attr == 'choices' else ast.Name(id=node.attr)
+        if isinstance(node, ast.Attribute):
+            node = ast.Name(id=node.attr)
+        if not isinstance(node, ast.Name):
+            return None
+        near = [(*owner, node.id), (owner[0], node.id)]
+        return next((consts[k] for k in near if k in consts), None) \
+            or next((v for k, v in consts.items() if k[-1] == node.id), None)
+
+    def merged_fields(key, seen, parents):
+        # Fields of the class and its abstract bases. A base with a table of its
+        # own keeps its columns there (multi-table inheritance): it is added to
+        # `parents` instead.
         if key not in classes or key in seen:
             return []
         seen.add(key)
         out = []
         for b in classes[key]['bases']:
             bk = base_key(key, b)
-            if bk in model_keys:
-                out.extend(merged_fields(bk, seen))
+            if bk in table_of and bk not in seen:
+                seen.add(bk)
+                parents.append(bk)
+            elif bk in model_keys:
+                out.extend(merged_fields(bk, seen, parents))
         out.extend(classes[key]['fields'])
         return out
 
@@ -146,8 +204,8 @@ def parse_django(root):
     tables = {}
     for n in concrete:
         tname = table_of[n]
-        cols, assocs, pk = [], [], None
-        for f in merged_fields(n):
+        cols, assocs, pk, parents = [], [], None, []
+        for f in merged_fields(n, set(), parents):
             fname, ftype, kw = f['name'], f['ftype'], f['kw']
             if ftype == 'GenericForeignKey':
                 # the Django spelling of a polymorphic belongs_to; like the
@@ -176,8 +234,11 @@ def parse_django(root):
                     # contenttypes' ContentType, ...) — keep the column,
                     # skip only the edge
                     col = const(kw.get('db_column')) or f'{fname}_id'
+                    primary = bool(const(kw.get('primary_key')) or const(kw.get('parent_link')))
+                    if primary:
+                        pk = col
                     cols.append({'name': col, 'type': 'bigint',
-                                 'nullable': bool(const(kw.get('null'))), 'primary': False})
+                                 'nullable': bool(const(kw.get('null'))) and not primary, 'primary': primary})
                     if target:
                         # OneToOneField: the declaring side holds the FK, but
                         # we emit has_one so the edge renders as 1:1
@@ -191,6 +252,20 @@ def parse_django(root):
             cols.append({'name': col, 'type': DJANGO_TYPES[ftype],
                          'nullable': bool(const(kw.get('null'))) and not primary,
                          'primary': primary})
+            values = choices_of(kw.get('choices'), f['owner'])
+            if values:
+                cols[-1]['values'] = values
+        # Django links a child table to each parent's with a one-to-one key; the
+        # first is the primary key unless the model declares another
+        linked = {a['target'] for a in assocs if a['type'] == 'has_one'
+                  and a.get('foreign_key') == pk}
+        for i, parent in enumerate(p for p in parents if table_of[p] not in linked):
+            name = f'{parent[1].lower()}_ptr'
+            cols.insert(i, {'name': f'{name}_id', 'type': 'bigint',
+                            'nullable': False, 'primary': pk is None})
+            assocs.insert(i, {'type': 'has_one', 'name': name, 'target': table_of[parent],
+                              'foreign_key': f'{name}_id'})
+            pk = pk or f'{name}_id'
         if pk is None:  # Django creates an implicit id (BigAutoField)
             pk = 'id'
             cols.insert(0, {'name': 'id', 'type': 'bigint',

@@ -68,7 +68,10 @@ def parse_prisma(schema_path):
     text = _prisma_strip_comments(text)
 
     blocks = _prisma_model_blocks(text)
-    enums = set(re.findall(r'enum\s+(\w+)\s*\{', text))
+    enums = {}  # name -> the values as the database has them (@map)
+    for name, body in re.findall(r'\benum\s+(\w+)\s*\{([^}]*)\}', text):
+        enums[name] = [m.group(2) or m.group(1) for m in re.finditer(
+            r'^\s*(\w+)(?:[ \t]*@map\("([^"]+)"\))?', body, re.M)]
 
     def table_of(model):
         mm = re.search(r'@@map\("([^"]+)"\)', blocks[model])
@@ -138,6 +141,8 @@ def parse_prisma(schema_path):
                 'nullable': bool(optional) and not primary,
                 'primary': primary,
             })
+            if enums.get(ftype):
+                cols[-1]['values'] = enums[ftype]
 
         # block-level attributes (the @@ lines pass 1 skips), read from the
         # raw block: @@id([a, b]) is a composite PK (primary_key becomes the

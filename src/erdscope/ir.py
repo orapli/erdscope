@@ -48,6 +48,11 @@ def validate_tables_ir(tables, provider='provider', require_complete=False):
             raise ValueError(f'{where}.comment must be a string or null')
         if 'schema_missing' in table and not isinstance(table['schema_missing'], bool):
             raise ValueError(f'{where}.schema_missing must be a boolean')
+        if 'view' in table and not isinstance(table['view'], bool):
+            raise ValueError(f'{where}.view must be a boolean')
+        if 'reads' in table and not (isinstance(table['reads'], list) and all(
+                isinstance(x, str) for x in table['reads'])):
+            raise ValueError(f'{where}.reads must be a list of strings')
         pk = table.get('primary_key')
         if 'primary_key' in table and not (
                 pk is None or isinstance(pk, str)
@@ -65,6 +70,9 @@ def validate_tables_ir(tables, provider='provider', require_complete=False):
             if 'comment' in col and col['comment'] is not None \
                     and not isinstance(col['comment'], str):
                 raise ValueError(f'{cwhere}.comment must be a string or null')
+            if 'values' in col and not (isinstance(col['values'], list) and all(
+                    isinstance(v, str) for v in col['values'])):
+                raise ValueError(f'{cwhere}.values must be a list of strings')
             for field in ('nullable', 'primary'):
                 if field in col and not isinstance(col[field], bool):
                     raise ValueError(f'{cwhere}.{field} must be a boolean')
@@ -158,6 +166,16 @@ def _assoc_provenance(assoc):
     flags. Prefer the explicit provenance, else derive it from the flags. Lets
     the internals (reconcile_db_fks) treat both shapes uniformly."""
     return assoc.get('provenance') or provenance_of(assoc)
+
+def enum_values(sql_type):
+    """The values of an inline MySQL enum('a','b') or set(...), else []."""
+    m = re.match(r'(?:enum|set)\s*\((.*)\)', sql_type or '', re.I | re.S)
+    return [v.replace("''", "'") for v in re.findall(r"'((?:[^']|'')*)'", m.group(1))] if m else []
+
+
+def values_not_in_type(column):
+    """A column's allowed values, unless its SQL type spells them out already."""
+    return [] if enum_values(column.get('sql_type')) else column.get('values') or []
 
 # ---------------------------------------------------------------------------
 # SQL type shorthand (information_schema DATA_TYPE -> display type)

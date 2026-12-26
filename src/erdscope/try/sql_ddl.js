@@ -191,6 +191,7 @@ function createSqlReader(SQL_RULES) {
       this.tables = [];
       this.byName = new Map();
       this.ignored = new Set();
+      this.enums = new Map();
       this.warnings = [];
     }
 
@@ -241,12 +242,18 @@ function createSqlReader(SQL_RULES) {
     create(toks) {
       let i = 1;
       const seen = new Set();
-      while (i < toks.length && i < 8 && !['TABLE', 'INDEX', 'VIEW', '(', 'ON', 'AS'].includes(toks[i].up)) {
+      while (i < toks.length && i < 8 && !['TABLE', 'INDEX', 'VIEW', 'TYPE', '(', 'ON', 'AS'].includes(toks[i].up)) {
         seen.add(toks[i].up);
         i++;
       }
       const what = up(toks, i);
-      if (what === 'INDEX') this.createIndex(toks, i + 1, seen.has('UNIQUE'));
+      if (what === 'TYPE') {
+        const [name, j] = readName(toks, i + 1);
+        if (name && up(toks, j) === 'AS' && up(toks, j + 1) === 'ENUM' && up(toks, j + 2) === '(') {
+          this.enums.set(name.name.toLowerCase(),
+            toks.slice(j + 3, close(toks, j + 2)).filter(t => t.kind === 'str').map(t => t.value));
+        }
+      } else if (what === 'INDEX') this.createIndex(toks, i + 1, seen.has('UNIQUE'));
       else if (what === 'TABLE' && [...seen].every(w => ['OR', 'REPLACE', 'GLOBAL', 'LOCAL', 'TEMPORARY',
         'TEMP', 'UNLOGGED', 'FOREIGN', 'EXTERNAL', 'COLUMN', 'ROW'].includes(w))) {
         this.createTable(toks, i + 1, seen.has('TEMPORARY') || seen.has('TEMP'));
@@ -585,6 +592,9 @@ function createSqlReader(SQL_RULES) {
           const primary = pk.includes(c.name);
           const col = {name: c.name, type: c.type, sql_type: c.sql_type, nullable: c.nullable && !primary, primary};
           for (const key of ['default', 'extra', 'comment']) if (c[key]) col[key] = c[key];
+          const inline = enumValues(c.sql_type);
+          const values = inline.length ? inline : this.enums.get(c.sql_type.toLowerCase().split('[')[0]);
+          if (values?.length) col.values = values;
           return col;
         });
         const indexes = [], seen = new Set();
@@ -623,6 +633,12 @@ function createSqlReader(SQL_RULES) {
       }
       return out;
     }
+  }
+
+  // enum_values in ir.py
+  function enumValues(sqlType) {
+    const inside = /^(?:enum|set)\s*\(([^]*)\)/i.exec(sqlType);
+    return inside ? [...inside[1].matchAll(/'((?:[^']|'')*)'/g)].map(m => m[1].replace(/''/g, "'")) : [];
   }
 
   function uniqueAlone(table, col) {

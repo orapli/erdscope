@@ -66,7 +66,7 @@ def _column_changes(fields, show):
         out.append('now nullable' if fields['nullable']['new'] else 'now NOT NULL')
     if 'primary' in fields:
         out.append('now a primary key' if fields['primary']['new'] else 'no longer a primary key')
-    for key in ('default', 'extra', 'comment'):
+    for key in ('default', 'extra', 'values', 'comment'):
         if key in fields:
             out.append(f'{key} {value(fields[key]["old"])} → {value(fields[key]["new"])}')
     return out

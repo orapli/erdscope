@@ -5,14 +5,14 @@ Reads MySQL / PostgreSQL / SQLite, .sql files, application code, or a config
 schema; can also write Excel table definitions.
 Usage:
     python3 erd.py mysql://readonly@host:3306/dbname [-o erd.html]
-    python3 erd.py postgres://readonly@host:5432/dbname[?schema=name]
+    python3 erd.py postgres://readonly@host:5432/dbname[?schema=name|a,b|*]
     python3 erd.py sqlite:///path/to/app.db [--excel defs.xlsx]
     python3 erd.py schema.sql                # CREATE TABLE statements, any dialect
     python3 erd.py --models /path/to/app     # code only — no database needed
     python3 erd.py demo                      # bundled sample, no DB of your own
 
 Any one of three sources is enough: a database, application code
-(--models: Rails / Prisma / Django, auto-detected), or a config `tables:`
+(--models: Rails, Prisma, Drizzle, Django, ..., auto-detected), or a config `tables:`
 schema. They merge as layered providers — database -> code -> config.
 
 Intermediate representation (IR) — everything downstream (HTML/JS, exports)
@@ -22,8 +22,9 @@ consumes this shape:
         "primary_key": "id" | ["order_id","item_id"] | None,   # list = composite PK
         "comment"?: str,
         "schema_missing"?: bool,        # model exists but no DB table
+        "view"?: bool, "reads"?: [str], # a view, and the tables it reads
         "columns": [{"name","type","nullable","primary",
-                     "sql_type"?, "default"?, "extra"?, "comment"?}],
+                     "sql_type"?, "default"?, "extra"?, "values"?, "comment"?}],
         "indexes": [{"name","columns":[...],"unique":bool}],
         "associations": [{"type": has_many|belongs_to|has_one|has_and_belongs_to_many,
                           "name", "target",
@@ -45,7 +46,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     ColumnIR = {"name": str,                        # required — identity key
                 "type"?: str, "sql_type"?: str, "nullable"?: bool,
                 "primary"?: bool,                   # composite PKs: several cols true
-                "default"?: str, "extra"?: str, "comment"?: str|None}
+                "default"?: str, "extra"?: str, "values"?: [str], "comment"?: str|None}
     IndexIR  = {"name"?: str, "columns": list[str], "unique"?: bool}
     AssociationFragment = {"type": ..., "name": str, "target": str,
                            "foreign_key"?: str,     # single-column FK only (§4.2)
@@ -59,7 +60,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     # Each parser is (moving toward) "parse only, no merging" and returns:
     Source         = {"kind": "db"|"framework"|"config"|"schema",
                       "provider": "mysql"|"postgres"|"rails"|"prisma"|"django"|"config"
-                                 |"rails.schema"|"sql",
+                                 |"rails.schema"|"laravel.migrations"|"sql",
                       "location"?: str}            # url (no password) / dir / config path
     Warning        = str   # human-readable; caller adds the "Warning:" prefix
     ProviderResult = {"source": Source, "tables": IR, "warnings": list[Warning]}

@@ -75,13 +75,45 @@ def parse_sqlite(url):
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
-                    if colname is None:
-                        continue  # expression index component — no column name
+                    # colname is None for an expression: mysql_ir skips that part
                     index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
                                        1 if partial else 0))
     finally:
         conn.close()
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
+
+def parse_sqlite_views(url):
+    """Views for --views. SQLite keeps only their SQL, so the tables they read are
+    the known names after FROM, JOIN and commas."""
+    import sqlite3
+    conn = sqlite3.connect(f'{Path(sqlite_path_from_url(url)).resolve().as_uri()}?mode=ro', uri=True)
+    try:
+        cur = conn.cursor()
+        known = {row[0].lower(): row[0] for row in cur.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+        col_rows, reads, names = [], [], []
+        for name, sql in cur.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name").fetchall():
+            quoted = name.replace('"', '""')
+            try:
+                columns = cur.execute(f'PRAGMA table_info("{quoted}")').fetchall()
+            except sqlite3.Error as e:
+                print(f'Warning: view {name!r} is broken ({e}) — skipped', file=sys.stderr)
+                continue
+            names.append((name, ''))
+            for _, column, ctype, *_ in columns:
+                col_rows.append((name, column, (ctype or '').split('(')[0].strip().lower(), ctype or '',
+                                 'YES', '', '', '', ''))
+            sql = re.sub(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'", ' ', sql or '', flags=re.S)
+            for m in re.finditer(r'(?:\b(?:from|join)\b|,)\s*\(*\s*(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))',
+                                 sql, re.I):
+                table = known.get(next(filter(None, m.groups())).lower())
+                if table:
+                    reads.append((name, table))
+    finally:
+        conn.close()
+    return views_ir(names, col_rows, reads)
+
 
 @register_adapter
 class SQLiteAdapter(DBAdapter):
@@ -93,3 +125,6 @@ class SQLiteAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_sqlite(url)
+
+    def fetch_views(self, url):
+        return parse_sqlite_views(url)

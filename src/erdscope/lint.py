@@ -4,21 +4,28 @@
 # A finding must be worth reading, so each rule only looks at tables whose
 # source can actually answer it: application code rarely states every index or
 # the exact column type, so the index and type rules need a table read from a
-# database, db/schema.rb or a .sql file (`LintScope.physical`). Pure: never mutates tables.
+# database or another complete source (`physical` below). Pure: never mutates tables.
 # ---------------------------------------------------------------------------
 
 LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
     'missing-primary-key': 'warning',
     'fk-without-index': 'warning',
     'fk-type-mismatch': 'warning',
+    'redundant-index': 'info',
+    'possible-foreign-key': 'info',
+    'float-for-money': 'info',
+    'inconsistent-naming': 'info',
     'isolated-table': 'info',
 }
+
+# providers besides databases that state every index and column type
+LINT_COMPLETE = ('rails.schema', 'laravel.migrations', 'sql', 'drizzle')
 
 
 def lint_scope(layers):
     """What the source layers can tell the rules:
     `physical` {table: provider} — read from a database (which wins, as its column
-    types do in the merge), db/schema.rb or a .sql file;
+    types do in the merge), or stated in full by a LINT_COMPLETE one;
     `keyed` {table} — its source states primary keys (everything except a table
     known only from application code);
     `fks` {table: [{columns, target, ref_columns}]} — foreign-key constraints as
@@ -31,7 +38,7 @@ def lint_scope(layers):
         kind, provider = layer['source']['kind'], layer['source']['provider']
         for tname, t in layer['tables'].items():
             kinds.setdefault(tname, set()).add(kind)
-            if kind == 'db' or (provider in ('rails.schema', 'sql') and tname not in physical):
+            if kind == 'db' or (provider in LINT_COMPLETE and tname not in physical):
                 physical[tname] = provider
             for fk in t.get('_fks', []):
                 if fk not in fks.setdefault(tname, []):
@@ -40,7 +47,8 @@ def lint_scope(layers):
                 vague_pk.add(tname)
             other_key.update((tname, c) for c in t.get('_other_key_fks', []))
     keyed = {t for t, ks in kinds.items()
-             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}}
+             if ks & {'db', 'schema', 'sketch'} or ks == {'config'}
+             or physical.get(t) in LINT_COMPLETE}
     return {'physical': physical, 'keyed': keyed, 'fks': fks, 'other_key': other_key,
             'vague_pk': {t for t in vague_pk if 'db' not in kinds[t]}}
 
@@ -92,8 +100,63 @@ def _lint_covered(t, columns):
     return any(set(k[:len(columns)]) == set(columns) for k in keys if len(k) >= len(columns))
 
 
+_LINT_MONEY = {'price', 'amount', 'cost', 'fee', 'balance', 'salary', 'payment', 'tax', 'subtotal', 'refund'}
+
+
+def _lint_redundant(t):
+    """(index, what already serves its queries) for each index that another one,
+    or the primary key, starts with. Only plain indexes are compared: a partial,
+    full-text or expression index answers other queries."""
+    names = {c['name'] for c in t.get('columns', [])}
+    plain = [ix for ix in t.get('indexes', []) if ix.get('name') and not ix.get('_special')
+             and not ix.get('_partial') and set(ix['columns']) <= names]
+    pk = _lint_pk_columns(t)
+    for i, ix in enumerate(plain):
+        cols = ix['columns']
+        if ix.get('unique') or ix['name'].upper() == 'PRIMARY':
+            same = next((o for o in plain[:i] if o.get('unique') and o['columns'] == cols
+                         and o['name'].upper() != 'PRIMARY'), None)
+            if same and cols != pk:
+                yield ix, same
+            continue
+        # a composite key's column order isn't always known; its first column alone is not claimed
+        if cols == pk:
+            yield ix, None
+            continue
+        for j, other in enumerate(plain):
+            longer = len(other['columns']) > len(cols) and other['columns'][:len(cols)] == cols
+            if other is not ix and (longer or other['columns'] == cols and (other.get('unique') or j < i)):
+                yield ix, other
+                break
+
+
+def _lint_naming(tables):
+    """(table, columns, usual style) where a few names break the schema's style.
+    One-word lower-case names fit any style and don't count."""
+    def style(name):
+        if re.fullmatch(r'[a-z][a-z0-9]*(_[a-z0-9]+)+', name):
+            return 'snake_case'
+        if re.fullmatch(r'[a-z][a-z0-9]*([A-Z][a-z0-9]*)+', name):
+            return 'camelCase'
+        if re.fullmatch(r'([A-Z][a-z0-9]+){2,}', name):
+            return 'PascalCase'
+        return None
+    styles = {(tname, c['name']): style(c['name']) for tname, t in tables.items() for c in t.get('columns', [])}
+    counts = {}
+    for s in filter(None, styles.values()):
+        counts[s] = counts.get(s, 0) + 1
+    usual = max(sorted(counts), key=counts.get, default=None)
+    if usual is None or counts[usual] < 0.8 * sum(counts.values()) or len(counts) < 2:
+        return
+    for tname, t in tables.items():
+        odd = [c['name'] for c in t.get('columns', []) if styles[tname, c['name']] not in (None, usual)]
+        if odd:
+            yield tname, odd, usual
+
+
 def lint_tables(tables, scope):
     """Findings as [{rule, severity, table, column?, message}], sorted."""
+    tables = {n: t for n, t in tables.items() if not t.get('view')}
     physical, keyed = scope['physical'], scope['keyed']
     found = {}
 
@@ -132,6 +195,28 @@ def lint_tables(tables, scope):
             if a['type'] == 'has_and_belongs_to_many':
                 linked.add('_'.join(sorted((tname, a.get('target') or ''))))  # its join table
 
+    # what --infer-fk would draw: a column named like a key that nothing declares
+    guessed = {n: {**t, 'associations': [a for a in t.get('associations', [])
+                                         if _assoc_provenance(a) != 'inferred']} for n, t in tables.items()}
+    infer_fk_associations(guessed)
+    for tname, t in guessed.items():
+        types = {c['name']: c.get('type') for c in t.get('columns', [])}
+        declared = {c for fk in scope.get('fks', {}).get(tname, []) for c in fk['columns']} | {
+            a.get('foreign_key') for a in t['associations'] if a.get('provenance') != 'inferred'}
+        for a in t['associations']:
+            target, name = a.get('target'), a.get('foreign_key')
+            if a.get('provenance') != 'inferred' or tname not in physical or target not in physical \
+                    or name in declared:
+                continue
+            pk = _lint_pk_columns(tables[target])
+            ref = next((c.get('type') for c in tables[target]['columns'] if [c['name']] == pk), None)
+            if ref and types[name] and _lint_type_family(ref, 'sqlite') == _lint_type_family(types[name], 'sqlite'):
+                add('possible-foreign-key', tname, f'{name} looks like a key to {target}, but nothing '
+                    'declares that relation', name)
+    for tname, names, usual in _lint_naming(tables):
+        shown = ', '.join(names[:5]) + (f' and {len(names) - 5} more' if len(names) > 5 else '')
+        add('inconsistent-naming', tname, f'{shown}: other columns use {usual}')
+
     for tname, t in tables.items():
         if tname in keyed and t.get('columns') and not _lint_has_key(t):
             add('missing-primary-key', tname, 'no primary key')
@@ -139,6 +224,19 @@ def lint_tables(tables, scope):
             add('isolated-table', tname, 'no relation to any other table')
         if tname not in physical:
             continue
+        for ix, other in _lint_redundant(t):
+            cols = ', '.join(ix['columns'])
+            if other is None:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): the primary key covers it')
+            elif ix.get('unique'):
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} is the same index')
+            else:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} '
+                    f'({", ".join(other["columns"])}) covers it')
+        for c in t.get('columns', []):
+            if c.get('type') == 'float' and _LINT_MONEY & set(to_snake(c['name']).split('_')):
+                add('float-for-money', tname, f'{c["name"]} is {c["type"]}, which rounds amounts; '
+                    'decimal is exact', c['name'])
         names = {c['name'] for c in t.get('columns', [])}
         constrained = set()
         for fk in scope.get('fks', {}).get(tname, []):
@@ -200,7 +298,7 @@ def render_lint_text(findings, unchecked=0):
             lines += [f'  {f["table"]}: {f["message"]}' for f in items]
     if unchecked:
         lines += ['', f'{unchecked} table(s) not checked for indexes and column types: these '
-                      'need a database, db/schema.rb or a .sql file as the source']
+                      'need a database, db/schema.rb, Laravel migrations, a .sql file or Drizzle as the source']
     return '\n'.join(lines) + '\n'
 
 

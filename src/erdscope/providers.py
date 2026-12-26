@@ -19,7 +19,7 @@ def _password_free_url(url):
     out = f'{u.scheme}://{netloc}{u.path}'
     return f'{out}?{u.query}' if u.query else out
 
-def db_provider(url):
+def db_provider(url, views=False):
     """DB ProviderResult (§5). Dispatches on the URL scheme to the registered
     DBAdapter (built-in MySQL/PostgreSQL, or a user adapter loaded via
     --adapter) and packages the IR with a password-free location. The built-in
@@ -33,6 +33,8 @@ def db_provider(url):
                  f'(known schemes: {known})')
     adapter = adapter_cls()
     tables = adapter.fetch(url)
+    if views:
+        tables.update((name, view) for name, view in adapter.fetch_views(url).items() if name not in tables)
     try:
         tables = validate_tables_ir(tables, f'database adapter {adapter.name!r}',
                                     require_complete=True)

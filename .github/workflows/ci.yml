@@ -176,4 +176,4 @@ jobs:
         env:
           ERDSCOPE_IT_MYSQL_URL: mysql://root:root@127.0.0.1:3306/erdscope_it
           ERDSCOPE_IT_POSTGRES_URL: postgres://postgres:pg@127.0.0.1:5432/erdscope_it
-        run: python3 -m unittest tests.test_db_integration -v
+        run: python3 -m unittest tests.test_db_integration tests.test_db_scope tests.test_views -v

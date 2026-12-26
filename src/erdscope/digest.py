@@ -76,7 +76,9 @@ def _render_column(c, fk_targets, verbose):
     nullable/default/sql_type only show under --digest-verbose (G-1) —
     dropped by default to keep the per-column token cost to what's needed to
     reconstruct the shape of the table, not every DB-level nuance."""
-    bits = [c.get('type', '')]
+    values = values_not_in_type(c)
+    more = f'|+{len(values) - 20} more' if len(values) > 20 else ''
+    bits = [c.get('type', '') + (f' ({"|".join(map(_oneline, values[:20]))}{more})' if values else '')]
     if c.get('primary'):
         bits.append('pk')
     target = fk_targets.get(c['name'])

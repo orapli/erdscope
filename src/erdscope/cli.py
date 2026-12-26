@@ -1,3 +1,13 @@
+def _is_sqlite_file(arg):
+    """`erdscope app.db`: a plain path, told apart by the file's own header."""
+    if '://' in arg or '?' in arg or '#' in arg:
+        return False
+    try:
+        with open(arg, 'rb') as f:
+            return f.read(16) == b'SQLite format 3\x00'
+    except OSError:
+        return False
+
 def main():
     p = argparse.ArgumentParser(
         usage='%(prog)s [SOURCE] [options]',
@@ -18,7 +28,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                    help='A .sql file with CREATE TABLE statements (pg_dump -s, mysqldump '
                         '--no-data, ...), a database URL, or the word "demo". URLs: '
                         'mysql://user@host/db, postgres://user@host/db (optional '
-                        '?schema=name, default public), sqlite:///path/to/app.db. A '
+                        '?schema=name, default public; a,b for several, * for all), '
+                        'sqlite:///path/to/app.db, or just app.db. A '
                         'read-only account is enough. Leave the password out of the URL: '
                         'it is read from MYSQL_PWD/PGPASSWORD, ~/.my.cnf/~/.pgpass, or a '
                         'prompt. Optional when --models or --config provides the schema')
@@ -29,8 +40,9 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g = p.add_argument_group('Input', 'where the schema comes from; combine as many as you like')
     g.add_argument('--models', metavar='PATH', action='append', default=argparse.SUPPRESS,
                    help='Merge association semantics parsed from application code '
-                        '(Rails project/app/models dir, schema.prisma, a Django project, '
-                        'a SQLAlchemy models dir, or a Laravel app/Models dir). '
+                        '(Rails project/app/models dir, schema.prisma, a Drizzle or TypeORM '
+                        'project, a Django project, '
+                        'a SQLAlchemy models dir, or a Laravel project). '
                         'Repeatable to merge several frameworks; later ones win on ties')
     g.add_argument('--config', metavar='PATH',
                    help='Config file (JSON, or YAML if PyYAML is installed) providing '
@@ -47,6 +59,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                         'association/FK backs them (off by default: unbacked guesses '
                         'can be wrong, and both the FK badge and the "PK/FK" column '
                         'view only ever show columns from real associations)')
+    g.add_argument('--views', action='store_true', default=argparse.SUPPRESS,
+                   help='Also draw the views of the database, linked to the tables they read')
     g.add_argument('--table-map', action='append', metavar='Class=table', default=argparse.SUPPRESS,
                    help="Rails / Laravel only: override a model's table when static analysis "
                         "can't determine it (e.g. table_name set inside a concern "
@@ -153,9 +167,10 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g.add_argument('--lint', action='store_true',
                    help='Also review the schema and print the findings to stdout: tables '
                         'without a primary key, foreign keys without an index, foreign '
-                        'keys whose type differs from the referenced key, isolated tables. '
+                        'keys whose type differs from the referenced key, redundant indexes, '
+                        'undeclared relations, isolated tables and more. '
                         'Affected tables are marked in the HTML. Index and type checks '
-                        'need a database, db/schema.rb or a .sql file as the source')
+                        'need a source that states them, such as a database or a .sql file')
     g.add_argument('--lint-fail', action='store_true',
                    help='With --lint, exit 1 when there is at least one warning (after '
                         'writing all outputs)')
@@ -261,6 +276,8 @@ def _run_pipeline(args):
         load_adapter_plugins(adapter_paths)
     sql_file = args.database if (args.database or '').lower().endswith('.sql') \
         and '://' not in args.database else None
+    if args.database and _is_sqlite_file(args.database):
+        args.database = 'sqlite:///' + args.database
     url = None if sql_file else args.database or assemble_config_url(config)
     # DB is optional now (§10): a schema can also come from --models and/or
     # config.tables. Only a NON-EMPTY url with an unrecognized scheme is an
@@ -319,7 +336,7 @@ def _run_pipeline(args):
     if not (url or sql_file or models_list or config_tables or config_sources):
         sys.exit('Error: no schema input. Provide at least one of: a database URL '
                  '(mysql:// or postgres://) as the argument or config `database`; a .sql file; '
-                 '--models pointing at a Rails/Prisma/Django project; a config `sources` '
+                 '--models pointing at application code (Rails, Prisma, Drizzle, Django, ...); a config `sources` '
                  'entry; or a config file with a `tables:` section.')
 
     # ── collect provider layers, low→high spec priority, then merge (§3) ──
@@ -327,7 +344,7 @@ def _run_pipeline(args):
     db_result = None
     if url:  # only build/connect the DB layer when a url is present (no
              # connection and no password prompt otherwise — §10)
-        db_result = db_provider(url)
+        db_result = db_provider(url, views=getattr(args, 'views', False))
         print(f'Fetched {len(db_result["tables"])} tables from {engine_name}', file=sys.stderr)
         layers.append(db_result)
 
@@ -339,7 +356,7 @@ def _run_pipeline(args):
     # comes from _PHYSICAL_RANK/_LOGICAL_RANK, not list order, so a schema
     # layer listed before a framework layer still resolves ties correctly.
     specs = normalize_input_specs(models_list, config_sources, sql_file)
-    layers += run_input_specs(specs, args.table_map)
+    layers += run_input_specs(specs, args.table_map, migrations=not url)
     fw_root = specs[0]['path'] if specs else None  # first spec drives the title fallback (§10)
 
     # config.tables join as a top-priority config layer (add/override/drop/
@@ -409,8 +426,11 @@ def serialize_for_viewer(tables):
     out = copy.deepcopy(tables)
     for t in out.values():
         t.pop('_fks', None)  # constraint details for --lint, never output
+        if 'reads' in t:  # only what is in the diagram can be linked
+            t['reads'] = [name for name in t['reads'] if name in out]
         for ix in t.get('indexes', []):
-            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
+            ix.pop('_partial', None)  # internal markers, never output
+            ix.pop('_special', None)
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')

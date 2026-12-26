@@ -68,6 +68,9 @@ def _diff_columns(left_cols, right_cols):
             lv, rv = _column_field(l, f), _column_field(r, f)
             if lv != rv:
                 fields[f] = {'old': rv, 'new': lv}
+        # snapshots from before 0.16 have no values, and MySQL's type already shows them
+        if l.get('values') and r.get('values') and l['values'] != r['values'] and 'sql_type' not in fields:
+            fields['values'] = {'old': ', '.join(r['values']), 'new': ', '.join(l['values'])}
         if fields:
             changed[name] = {'fields': fields}
     return {'added': added, 'removed': removed, 'changed': changed}
@@ -384,7 +387,7 @@ def render_text(diff) -> str:
 
 
 _VIEWER_ITEM_KEYS = {
-    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values', 'comment'),
     'indexes': ('name', 'columns', 'unique'),
     'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
                      'db_fk', 'schema_fk', 'manual', 'inferred'),
@@ -396,8 +399,9 @@ def _snapshot_table_for_viewer(t):
     knows get into the page, so it can't carry viewer-only ones such as `lint`."""
     out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
            for key, keys in _VIEWER_ITEM_KEYS.items()}
-    if t.get('comment'):
-        out['comment'] = t['comment']
+    for key in ('comment', 'view', 'reads'):
+        if t.get(key):
+            out[key] = t[key]
     return out
 
 

@@ -31,10 +31,10 @@ _PHYSICAL_RANK = {'config': 4, 'db': 3, 'schema': 2, 'framework': 1, 'sketch': 0
 _LOGICAL_RANK = {'config': 4, 'framework': 3, 'schema': 2, 'db': 1, 'sketch': 0}
 # Column attributes split by authority kind (§7.2). Everything not physical
 # (i.e. `comment`) is logical.
-_PHYSICAL_COL_ATTRS = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra')
+_PHYSICAL_COL_ATTRS = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values')
 # Deterministic column-attribute emit order (str-set iteration is hash-seed
 # dependent, so never iterate a set for output order).
-_COL_ATTR_ORDER = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment')
+_COL_ATTR_ORDER = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values', 'comment')
 # Representative-provenance precedence (§9.1): manual > declared > db_fk >
 # schema_fk > inferred — a live DB FK is more authoritative than the same edge
 # parsed statically out of schema.rb.
@@ -266,6 +266,19 @@ def _merge_table(tname, contribs, layer_sources):
             col_contribs.setdefault(nm, []).append((kind, order, c))
     merged['columns'] = [_merge_column(tname, nm, col_contribs[nm])
                          for nm in col_order if nm not in col_drops]
+    # what model code says about a column it doesn't declare itself (Rails enums):
+    # private, and only for a column some other layer has
+    known = {}
+    for _, _, frag in contribs:
+        known.update(frag.get('_values', {}))
+    for c in merged['columns']:
+        if c['name'] in known:
+            c.setdefault('values', known[c['name']])
+    # ── views: present-only, from a database or the config ──
+    for key in ('view', 'reads'):
+        said = [(_PHYSICAL_RANK[kind], order, frag[key]) for kind, order, frag in contribs if key in frag]
+        if said:
+            merged[key] = _pick_by_authority_warned(said, f'{tname}.{key}')
     # ── primary_key: physical authority, present-only (§7.3) ──
     pk = [(_PHYSICAL_RANK[kind], order, frag['primary_key'])
           for kind, order, frag in contribs if 'primary_key' in frag]
