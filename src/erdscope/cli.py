@@ -1,3 +1,13 @@
+def _is_sqlite_file(arg):
+    """`erdscope app.db`: a plain path, told apart by the file's own header."""
+    if '://' in arg or '?' in arg or '#' in arg:
+        return False
+    try:
+        with open(arg, 'rb') as f:
+            return f.read(16) == b'SQLite format 3\x00'
+    except OSError:
+        return False
+
 def main():
     p = argparse.ArgumentParser(
         usage='%(prog)s [SOURCE] [options]',
@@ -18,7 +28,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                    help='A .sql file with CREATE TABLE statements (pg_dump -s, mysqldump '
                         '--no-data, ...), a database URL, or the word "demo". URLs: '
                         'mysql://user@host/db, postgres://user@host/db (optional '
-                        '?schema=name, default public), sqlite:///path/to/app.db. A '
+                        '?schema=name, default public; a,b for several, * for all), '
+                        'sqlite:///path/to/app.db, or just app.db. A '
                         'read-only account is enough. Leave the password out of the URL: '
                         'it is read from MYSQL_PWD/PGPASSWORD, ~/.my.cnf/~/.pgpass, or a '
                         'prompt. Optional when --models or --config provides the schema')
@@ -261,6 +272,8 @@ def _run_pipeline(args):
         load_adapter_plugins(adapter_paths)
     sql_file = args.database if (args.database or '').lower().endswith('.sql') \
         and '://' not in args.database else None
+    if args.database and _is_sqlite_file(args.database):
+        args.database = 'sqlite:///' + args.database
     url = None if sql_file else args.database or assemble_config_url(config)
     # DB is optional now (§10): a schema can also come from --models and/or
     # config.tables. Only a NON-EMPTY url with an unrecognized scheme is an

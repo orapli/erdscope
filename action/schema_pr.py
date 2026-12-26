@@ -26,7 +26,7 @@ from pathlib import Path
 ERD = Path(__file__).resolve().parent.parent / 'erd.py'
 CONFIG_NAMES = ('.erdscope.json', '.erdscope.yml', '.erdscope.yaml')
 EMPTY_SNAPSHOT = {'format': 1, 'fingerprint': '', 'schema': {'tables': {}}}
-SERVER_DBS = ('mysql://', 'mysql2://', 'postgres://', 'postgresql://')
+SERVER_DBS = ('mysql://', 'mariadb://', 'mysql2://', 'postgres://', 'postgresql://')
 
 
 def fail(message):

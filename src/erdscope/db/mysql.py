@@ -79,9 +79,16 @@ def parse_mysql(url):
         f"ORDER BY TABLE_NAME, ORDINAL_POSITION")
     fk_rows = mysql_query_rows(url,
         f"SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, "
-        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME "
+        f"CONSTRAINT_NAME, ORDINAL_POSITION, REFERENCED_COLUMN_NAME, "
+        f"REFERENCED_TABLE_SCHEMA "
         f"FROM information_schema.KEY_COLUMN_USAGE "
         f"WHERE TABLE_SCHEMA='{db}' AND REFERENCED_TABLE_NAME IS NOT NULL")
+    # a table of the same name here is not the one such a key points to
+    outside = [r for r in fk_rows if r[6].lower() != db.lower()]
+    fk_rows = [r[:6] for r in fk_rows if r not in outside]
+    for r in outside:
+        print(f'Warning: {r[0]}.{r[1]} references {r[6]}.{r[2]}, a table in another database — '
+              'relation skipped', file=sys.stderr)
     index_rows = mysql_query_rows(url,
         f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME "
         f"FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='{db}' "
@@ -92,7 +99,7 @@ def parse_mysql(url):
 class MySQLAdapter(DBAdapter):
     """MySQL / MariaDB, read from information_schema (PyMySQL, or the mysql CLI
     as a dependency-free fallback)."""
-    schemes = ('mysql',)
+    schemes = ('mysql', 'mariadb')
     name = 'mysql'
     label = 'MySQL'
 

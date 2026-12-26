@@ -5,7 +5,7 @@ Reads MySQL / PostgreSQL / SQLite, .sql files, application code, or a config
 schema; can also write Excel table definitions.
 Usage:
     python3 erd.py mysql://readonly@host:3306/dbname [-o erd.html]
-    python3 erd.py postgres://readonly@host:5432/dbname[?schema=name]
+    python3 erd.py postgres://readonly@host:5432/dbname[?schema=name|a,b|*]
     python3 erd.py sqlite:///path/to/app.db [--excel defs.xlsx]
     python3 erd.py schema.sql                # CREATE TABLE statements, any dialect
     python3 erd.py --models /path/to/app     # code only — no database needed

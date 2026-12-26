@@ -405,7 +405,7 @@ erdscope mysql://readonly@127.0.0.1:3306/myapp_production \
 erdscope mysql://readonly@127.0.0.1:3306/myapp_production \
         --excel table_definitions.xlsx -o erd.html
 
-# PostgreSQL の場合も同じ — スキーマはデフォルトで public、?schema=name で上書き可能
+# PostgreSQL の場合も同じ — デフォルトは public スキーマ。ほかは ?schema=name、?schema=a,b、?schema=* で指定
 erdscope postgres://readonly@127.0.0.1:5432/myapp_production -o erd.html
 
 # SQLite: ファイルを指すだけ — サーバー不要、インストール不要
@@ -947,7 +947,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <pre><code>erdscope [mysql://user@host/db | postgres://user@host/db | sqlite:///file.db | demo] [options]</code></pre>
 <table>
 <tr><th>引数</th><th>説明</th></tr>
-<tr><td><code>mysql://…</code>、<code>postgres://…</code>、<code>sqlite:///…</code>、または <code>schema.sql</code></td><td>位置引数。データベース接続 URL、または <code>CREATE TABLE</code> 文の入った <code>.sql</code> ファイル（<a href="#sql-files">SQL ファイル</a>参照）。<code>postgres://</code> は任意の <code>?schema=name</code>（デフォルト <code>public</code>）を受け付けます。<code>postgresql://</code> という表記も使えます。<code>sqlite:///path/to/app.db</code> は標準ライブラリの <code>sqlite3</code> でローカルファイルを読みます（サーバー不要・インストール不要）。MySQL/PostgreSQL/SQLite は設定ファイルの <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> から組み立てることもできます（パスワード用のフィールドはありません。<code>engine: sqlite</code> の場合 <code>database</code> はファイルパスで <code>host</code>/<code>port</code>/<code>user</code> は指定できません — <a href="#config-file">設定ファイル</a>参照）。</td></tr>
+<tr><td><code>mysql://…</code>、<code>postgres://…</code>、<code>sqlite:///…</code>、または <code>schema.sql</code></td><td>位置引数。データベース接続 URL、または <code>CREATE TABLE</code> 文の入った <code>.sql</code> ファイル（<a href="#sql-files">SQL ファイル</a>参照）。<code>postgres://</code> は任意の <code>?schema=name</code>（デフォルト <code>public</code>）を受け付けます。<code>?schema=public,billing</code> のような複数指定や、全スキーマを読む <code>?schema=*</code> も使えます（シェルでは URL を引用符で囲んでください）。最初のスキーマのテーブルは名前だけ、ほかは <code>schema.table</code> と表示します。Supabase の <code>auth.users</code> のように、外部キーの参照先が指定外のスキーマにある場合は、そのテーブルも読み込みます。<code>postgresql://</code> や、MySQL 用の <code>mariadb://</code> という表記も使えます。<code>sqlite:///path/to/app.db</code>、または既存の SQLite ファイルのパスだけを渡すと、標準ライブラリの <code>sqlite3</code> でファイルを読みます（サーバー不要・インストール不要）。MySQL/PostgreSQL/SQLite は設定ファイルの <code>engine</code>/<code>host</code>/<code>port</code>/<code>user</code>/<code>database</code> から組み立てることもできます（パスワード用のフィールドはありません。<code>engine: sqlite</code> の場合 <code>database</code> はファイルパスで <code>host</code>/<code>port</code>/<code>user</code> は指定できません — <a href="#config-file">設定ファイル</a>参照）。</td></tr>
 <tr><td><code>demo</code></td><td>位置引数。実際のデータベースの代わりに、同梱のサンプル e コマースデータベースから生成します — 一時ディレクトリに使い捨ての SQLite コピーを作成し、通常のパイプラインを実行して、結果をブラウザで開きます。この表の他のオプションもすべて併用できます。設定ファイルの自動検出は強制的に無効化され、明示的な <code>--config</code> 指定も警告付きで無視されるため、カレントディレクトリの状態に関わらずデモは常に同じ結果になります。デフォルトの出力先は（<code>erd.html</code> ではなく）<code>erd_demo.html</code> なので、通常実行の出力を上書きしません</td></tr>
 <tr><td><code>-o, --output OUTPUT</code></td><td>出力 HTML ファイル（デフォルト: <code>erd.html</code>）</td></tr>
 <tr><td><code>--no-html</code></td><td>HTML 図を一切生成せず、指定した他の出力だけを書き出します — <code>--emit-*</code> ファイルや <code>--excel</code> ワークブックの生成が目的の CI 実行で便利です。<code>--emit-json</code>/<code>--emit-config</code>/<code>--emit-digest</code>/<code>--emit-dbml</code>/<code>--emit-mermaid</code>/<code>--emit-plantuml</code>/<code>--excel</code> のいずれか1つ以上が必須で、指定がないと何も出力されないためエラー終了します。<code>-o/--output</code> とは併用不可</td></tr>
