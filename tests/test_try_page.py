@@ -121,6 +121,53 @@ class TestTryPage(unittest.TestCase):
         size = self.page.frames[1].evaluate('rasterizePNGBlob().then(b => b.size)')
         self.assertGreater(size, 5000)
 
+    def test_link_carries_the_sql(self):
+        self.open(permissions=['clipboard-read', 'clipboard-write'])
+        text = 'CREATE TABLE "équipes" (id int);\nCREATE TABLE members (équipe_id int, team_id int);\nCREATE TABLE teams (id int);'
+        self.paste(text)
+        self.wait_for('members')
+        self.page.check('#infer')
+        self.page.click('#share')
+        self.page.locator('#shared', has_text='Link copied').wait_for()
+        link = self.page.evaluate('navigator.clipboard.readText()')
+        self.assertTrue(link.startswith(PAGE.as_uri() + '#'), link)
+        other = self.page.context.new_page()
+        other.goto(link)
+        other.frame_locator('#frame').locator('.er-node[data-name="members"]').wait_for(state='attached')
+        self.assertEqual(other.input_value('#sql'), text)
+        self.assertTrue(other.is_checked('#infer'))
+        # a chat app cut the link; the address changes without loading the page again
+        other.evaluate('link => { location.href = link; }', link[:-20])
+        other.locator('#shared.bad', has_text='incomplete').wait_for()
+        self.assertEqual(other.input_value('#sql'), text)
+
+    def test_link_can_be_copied_by_hand(self):
+        self.open()
+        self.page.evaluate("navigator.clipboard.write = () => Promise.reject(new Error('no')); null")
+        self.page.click('#share')
+        self.assertIn('#name=schema&sql=', self.page.input_value('#shared input'))
+
+    def test_sql_from_a_link_cannot_run_code(self):
+        self.open()
+        bad = '<img src=x onerror="top.hacked=1">'
+        quoted = bad.replace("'", "''")
+        self.page.fill('#sql', f"""CREATE TABLE `{bad}` (id int PRIMARY KEY, `{bad}` varchar(9) DEFAULT '{quoted}' COMMENT '{quoted}',
+            kind ENUM('{quoted}', '</script><script>top.hacked=1</script>')) COMMENT='{quoted}';
+            CREATE TABLE b (a_id int, KEY `{bad}` (a_id), CONSTRAINT `{bad}` FOREIGN KEY (a_id) REFERENCES `{bad}` (id));""")
+        self.page.evaluate("name = '</title><script>top.hacked=1</script>'; draw()")
+        self.wait_for('b')
+        frame = self.page.frames[1]
+        for table in frame.evaluate('Object.keys(DATA.tables)'):
+            frame.evaluate("t => document.querySelector(`.er-node[data-name='${CSS.escape(t)}']`)"
+                           ".dispatchEvent(new MouseEvent('click', {bubbles: true}))", table)
+        frame.evaluate("document.querySelectorAll('.er-node *').forEach(e => "
+                       "e.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))")
+        frame.click('text=Grid')
+        self.page.wait_for_timeout(300)
+        self.assertEqual(frame.evaluate('Object.keys(DATA.tables).length'), 2)
+        self.assertIsNone(self.page.evaluate('window.hacked ?? null'))
+        self.assertEqual(frame.evaluate("document.querySelectorAll('img[src=x]').length"), 0)
+
     def test_japanese_and_phone(self):
         device = dict(self.pw.devices['iPhone 13'])
         device.pop('default_browser_type', None)

@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page to try it in the browser.** [try.html](https://orapli.github.io/erdscope/try.html)
   turns pasted SQL into the diagram without installing anything, in English and
   Japanese. The SQL stays in the browser: the page's own policy blocks requests.
+  "Copy link" shares the diagram: the SQL travels compressed after the `#` of the link,
+  the part a browser does not send to a server.
 - **Drizzle ORM and TypeORM projects as input.** `--models` accepts a project with
   Drizzle tables or TypeORM entities and draws columns, keys, indexes and relations.
   Its TypeScript is read, not run, so neither Node.js nor `node_modules` is needed.

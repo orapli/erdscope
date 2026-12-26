@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the live demo (docs/index.html).
+"""Regenerate the live demo (docs/demo.html).
 
 The demo uses a small e-commerce schema expressed as information_schema-style
 rows, so it exercises exactly the same code path as a live MySQL connection.
@@ -182,7 +182,7 @@ GROUPS = [
 ]
 
 tables = erd.mysql_ir(T, C, FK, IX)
-args = SimpleNamespace(output=str(ROOT / 'docs' / 'index.html'),
+args = SimpleNamespace(output=str(ROOT / 'docs' / 'demo.html'),
                        models=None, excel=None, max_rows=15,
                        only=None, exclude=None,
                        infer_fk=True)  # showcase the feature: activity_logs' *_id
@@ -204,9 +204,9 @@ PAGE_DESC = (f'{TAGLINE} Explore a sample shop schema; works with MySQL, Postgre
              '.sql files, Rails, Prisma, Django, SQLAlchemy and Laravel.')
 HEAD = f"""<title>{PAGE_TITLE}</title>
 <meta name="description" content="{PAGE_DESC}">
-<link rel="canonical" href="{SITE}">
+<link rel="canonical" href="{SITE}demo.html">
 <meta property="og:type" content="website">
-<meta property="og:url" content="{SITE}">
+<meta property="og:url" content="{SITE}demo.html">
 <meta property="og:title" content="{PAGE_TITLE}">
 <meta property="og:description" content="{PAGE_DESC}">
 <meta property="og:image" content="{SITE}img/social.png">
@@ -214,6 +214,7 @@ HEAD = f"""<title>{PAGE_TITLE}</title>
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <style>
+#demo-home{{font:700 15px/1 ui-monospace,Menlo,Consolas,monospace;color:#fff;text-decoration:none}}
 #demo-cta{{padding:4px 10px;border-radius:5px;background:#3b82f6;color:#fff;font-size:12px;
   font-weight:600;text-decoration:none;white-space:nowrap}}
 #demo-cta:hover{{background:#2563eb}}
@@ -222,7 +223,7 @@ HEAD = f"""<title>{PAGE_TITLE}</title>
 </style>"""
 INVITE = {f.stem: json.loads(f.read_text(encoding='utf-8'))['try']['invite']
           for f in sorted((ROOT / 'src' / 'erdscope' / 'locales').glob('*.json'))}
-CTA = f'<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="try.html">{INVITE["en"]}</a>'
+CTA = f'<a id="demo-home" target="_top" href="index.html">erdscope</a>\n  <h1>demo_shop — ERD</h1>\n  <a id="demo-cta" target="_top" href="try.html">{INVITE["en"]}</a>'
 # the link follows the language of the viewer around it
 INVITE_JS = f"""<script>
 {{ const text = {json.dumps(INVITE, ensure_ascii=False)}, show = () => {{
@@ -233,7 +234,7 @@ new MutationObserver(show).observe(document.documentElement, {{attributeFilter: 
 </script>
 </body>
 </html>"""
-out = ROOT / 'docs' / 'index.html'
+out = ROOT / 'docs' / 'demo.html'
 html = out.read_text(encoding='utf-8')
 for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop — ERD</h1>', CTA),
                  ('</script>\n</body>\n</html>', '</script>\n' + INVITE_JS)):
@@ -242,7 +243,7 @@ for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop —
     html = html.replace(old, new)
 with out.open('w', encoding='utf-8', newline='') as f:  # write_text(newline=) needs Python 3.10
     f.write(html)
-print('demo written to docs/index.html', file=sys.stderr)
+print('demo written to docs/demo.html', file=sys.stderr)
 
 # The README screenshot and the link-preview image are taken from the file this
 # script just wrote, so they can't drift from the actual UI. Soft dependency on
@@ -256,11 +257,14 @@ try:
                                 device_scale_factor=2, color_scheme='light')
         page.goto(out.resolve().as_uri())
         page.wait_for_function('typeof nodePos.users !== "undefined"')
-        page.add_style_tag(content='#demo-cta{display:none}')
+        page.add_style_tag(content='#demo-cta,#demo-home{display:none}')
         page.click('.er-node[data-name="orders"]')
         page.wait_for_timeout(400)
         shot = page.screenshot(path=str(ROOT / 'docs' / 'screenshot.png'))
         print('demo written to docs/screenshot.png', file=sys.stderr)
+        page.evaluate("setLang('ja', false)")
+        page.screenshot(path=str(ROOT / 'docs' / 'screenshot.ja.png'))
+        print('demo written to docs/screenshot.ja.png', file=sys.stderr)
 
         card = browser.new_page(viewport={'width': 1200, 'height': 630})
         card.set_content(f"""<body style="margin:0;height:630px;overflow:hidden;background:#0f172a;
@@ -280,7 +284,7 @@ except ImportError:
 except Exception as e:
     # Browser present but unlaunchable (e.g. sandbox / OS-permission error in a
     # restricted CI): skip the screenshot instead of crashing the whole demo
-    # regen — index.html was already written above. Sol's re-review flagged the
+    # regen — demo.html was already written above. Sol's re-review flagged the
     # full-suite byte-identical test failing here only because a launch error
     # escaped instead of being skipped like a missing Playwright would be.
     print(f'skipping the screenshots — browser unavailable '

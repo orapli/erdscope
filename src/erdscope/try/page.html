@@ -55,6 +55,10 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(290px,25%) 1f
 .private{padding:0 14px 12px;font-size:12px;color:var(--muted)}
 #output{position:relative;min-width:0;display:flex;flex-direction:column}
 #output .bar{border-bottom:1px solid var(--line)}
+#shared{border-bottom:1px solid var(--line);background:var(--wash);padding:9px 14px;font-size:13px}
+#shared.bad{background:var(--amber-soft);color:var(--amber)}
+#shared input{display:block;width:100%;margin-top:7px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;
+  background:var(--bg);color:var(--ink);font:12px var(--mono)}
 #next{margin-left:auto;font-size:13px;color:var(--muted)}
 #next code{font:12px var(--mono);background:var(--wash);border:1px solid var(--line);border-radius:5px;padding:3px 7px;color:var(--ink)}
 #view{flex:1;min-height:0;position:relative}
@@ -79,9 +83,9 @@ body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
 </head>
 <body data-tab="diagram">
 <header>
-  <a class="brand" href="https://github.com/orapli/erdscope">erdscope</a>
+  <a class="brand" href="index.html">erdscope</a>
   <h1 data-t="title"></h1>
-  <nav><a href="index.html" data-t="demo"></a><a href="https://github.com/orapli/erdscope">GitHub</a>
+  <nav><a href="demo.html" data-t="demo"></a><a href="https://github.com/orapli/erdscope">GitHub</a>
     <select id="lang" data-label="language"></select></nav>
 </header>
 <div id="tabs" role="tablist">
@@ -100,7 +104,9 @@ body.dropping main{outline:3px dashed var(--accent);outline-offset:-8px}
   </section>
   <section id="output">
     <div class="bar"><button class="primary" id="save" data-t="save"></button>
+      <button id="share" data-t="share"></button>
       <span id="next"><span data-t="next"></span> <code>pip install erdscope</code></span></div>
+    <div id="shared" role="status" hidden></div>
     <div id="view"><iframe id="frame" data-label="diagram"></iframe><div id="empty" hidden><p></p></div></div>
   </section>
 </main>
@@ -197,7 +203,7 @@ function diagramHtml(tables) {
 function showEmpty(message) {
   $('empty').hidden = !message;
   $('empty').firstElementChild.textContent = message || '';
-  $('save').disabled = !!message;
+  $('save').disabled = $('share').disabled = !!message;
 }
 
 function countRelations(tables) { return Object.values(tables).reduce((n, x) => n + x.associations.length, 0); }
@@ -340,10 +346,65 @@ $('save').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
+
+// A link that carries the SQL itself, compressed, after the "#". Browsers keep that
+// part to themselves: it is not in the request, so the SQL still reaches no server.
+const LONG_LINK = 8000;
+
+async function through(stream, bytes) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+
+async function shareLink() {
+  const hash = new URLSearchParams({name});
+  if ($('infer').checked) hash.set('infer', '1');
+  const packed = await through(new CompressionStream('deflate-raw'), new TextEncoder().encode(sql.value));
+  let binary = '';
+  for (const byte of packed) binary += String.fromCharCode(byte);
+  hash.set('sql', btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+  return location.href.split(/[?#]/)[0] + '#' + hash;
+}
+
+function notice(text, bad) {
+  $('shared').hidden = !text;
+  $('shared').classList.toggle('bad', !!bad);
+  $('shared').textContent = text;
+}
+
+$('share').onclick = async () => {
+  const link = shareLink();
+  let copied = true;
+  try {
+    // handed over as a promise: Safari allows the copy only directly in the click
+    await navigator.clipboard.write([new ClipboardItem({'text/plain': link.then(l => new Blob([l], {type: 'text/plain'}))})]);
+  } catch { copied = false; }
+  const url = await link;
+  notice([say(copied ? 'shareCopied' : 'shareManual'), say('shareNote'), url.length > LONG_LINK ? say('shareLong') : ''].join(' '));
+  if (copied) return;
+  const field = Object.assign(document.createElement('input'), {readOnly: true, value: url});
+  field.setAttribute('aria-label', say('share'));
+  $('shared').append(field);
+  field.select();
+};
+
+async function openLink() {
+  const hash = new URLSearchParams(location.hash.slice(1)), packed = hash.get('sql');
+  if (!packed) return;
+  try {
+    const bytes = Uint8Array.from(atob(packed.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const text = new TextDecoder().decode(await through(new DecompressionStream('deflate-raw'), bytes));
+    $('infer').checked = hash.has('infer');
+    notice('');
+    setSql(text, hash.get('name') || 'schema');
+  } catch { notice(say('shareBroken'), true); }
+}
+$('share').hidden = !window.CompressionStream;
+window.addEventListener('hashchange', openLink);
 acceptFiles(document);
 
 setTab(document.body.dataset.tab);
 setLang(lang);
+openLink();
 </script>
 </body>
 </html>

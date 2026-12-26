@@ -1,4 +1,4 @@
-# This repository commits generated artifacts (erd.py, docs/index.html, the
+# This repository commits generated artifacts (erd.py, docs/demo.html, the
 # examples/showcase/output tree) and its drift checks compare them to freshly
 # regenerated output BYTE FOR BYTE. That only holds if Git hands every checkout
 # the same bytes that were committed, so line-ending translation has to be off

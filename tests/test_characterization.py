@@ -22,7 +22,7 @@ Covers (§16, especially §16.6 output compatibility):
   - Excel output: overview sheet + per-table sheets, the PK/FK "Key" column,
     and the association "Via" column for all four provenances (DB FK, code,
     manual, inferred).
-  - The demo (docs/index.html) regenerates byte-for-byte identical to what's
+  - The demo (docs/demo.html) regenerates byte-for-byte identical to what's
     committed — the same check CI runs as `git diff --exit-code` after
     `python3 docs/gen_demo.py`, reproduced here as a unittest that never
     touches the real docs/ directory (gen_demo.py + erd.py are copied into a
@@ -734,9 +734,9 @@ class TestExcelOutputSnapshot(unittest.TestCase):
 # Demo determinism (§16.6 / CI's "Demo is regenerated and committed" step)
 # ---------------------------------------------------------------------------
 class TestDemoHTMLDeterminism(unittest.TestCase):
-    """docs/index.html is a committed build artifact of erd.py +
+    """docs/demo.html is a committed build artifact of erd.py +
     docs/gen_demo.py; CI regenerates it and does `git diff --exit-code
-    docs/index.html`. Reproduced here as a unittest WITHOUT ever writing to
+    docs/demo.html`. Reproduced here as a unittest WITHOUT ever writing to
     the real docs/ directory: erd.py and gen_demo.py are copied into a temp
     dir (preserving their relative layout, since gen_demo.py locates erd.py
     and its own output via `Path(__file__).resolve().parent.parent`), run
@@ -744,9 +744,9 @@ class TestDemoHTMLDeterminism(unittest.TestCase):
     file."""
 
     def test_regenerates_byte_identical(self):
-        committed = ROOT / 'docs' / 'index.html'
+        committed = ROOT / 'docs' / 'demo.html'
         if not committed.exists():
-            self.skipTest('docs/index.html not present in this checkout')
+            self.skipTest('docs/demo.html not present in this checkout')
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             shutil.copy(ROOT / 'erd.py', tmp / 'erd.py')
@@ -756,9 +756,9 @@ class TestDemoHTMLDeterminism(unittest.TestCase):
             r = subprocess.run([sys.executable, 'docs/gen_demo.py'], cwd=tmp,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            regenerated = (tmp / 'docs' / 'index.html').read_bytes()
+            regenerated = (tmp / 'docs' / 'demo.html').read_bytes()
         self.assertEqual(regenerated, committed.read_bytes(),
-                         'docs/index.html is stale — run `python3 docs/gen_demo.py` '
+                         'docs/demo.html is stale — run `python3 docs/gen_demo.py` '
                          'and commit the result')
 
 

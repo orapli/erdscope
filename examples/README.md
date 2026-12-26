@@ -16,7 +16,7 @@ the committed copy directly (e.g. after cloning the repo).
 ## `demo_shop.db` — a sample SQLite database
 
 `demo_shop.db` is a small e-commerce schema (the same one as the [hosted
-demo](https://orapli.github.io/erdscope/)), but as a **real SQLite database**
+demo](https://orapli.github.io/erdscope/demo.html)), but as a **real SQLite database**
 with actual foreign keys, unique constraints, and indexes. SQLite support is
 built into Python (the `sqlite3` stdlib module), so this works with **zero
 dependencies** — nothing to install.

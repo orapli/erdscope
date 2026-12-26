@@ -23353,7 +23353,7 @@ def _write_text_lf(path, text):
     r"""Write `text` to `path` as UTF-8 with LF line endings, regardless of
     platform. Every artifact written here (HTML, JSON, config, digest, DBML,
     Mermaid, PlantUML) is either byte-compared against a committed file
-    (docs/index.html, examples/showcase/output/**) or re-parsed by a regex
+    (docs/demo.html, examples/showcase/output/**) or re-parsed by a regex
     that assumes LF (generateUpdatedHTMLSource() in viewer.html matches `;\n`
     when re-embedding DATA/NOTES/GROUPS on export). Path.write_text() opens in
     text mode, which on Windows translates every '\n' to '\r\n' — that would

@@ -34,7 +34,7 @@ erdscope = "erd:main"
 [project.urls]
 Homepage = "https://github.com/orapli/erdscope"
 Documentation = "https://orapli.github.io/erdscope/manual.html"
-"Live demo" = "https://orapli.github.io/erdscope/"
+"Live demo" = "https://orapli.github.io/erdscope/demo.html"
 Repository = "https://github.com/orapli/erdscope"
 Issues = "https://github.com/orapli/erdscope/issues"
 

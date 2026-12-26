@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>erdscope: SQLもデータベースもコードも、触れるER図1ファイルに</title>
+<meta name="description" content=".sqlファイル、MySQL、PostgreSQL、SQLite、Rails、Prisma、Django、LaravelなどからER図を作ります。できるのは操作できるHTMLファイル1つで、スキーマはどこにも送信されません。">
+<link rel="canonical" href="https://orapli.github.io/erdscope/index.ja.html">
+<link rel="alternate" hreflang="en" href="https://orapli.github.io/erdscope/">
+<link rel="alternate" hreflang="ja" href="https://orapli.github.io/erdscope/index.ja.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orapli.github.io/erdscope/index.ja.html">
+<meta property="og:title" content="erdscope: SQLもデータベースもコードも、触れるER図1ファイルに">
+<meta property="og:description" content=".sqlファイル、MySQL、PostgreSQL、SQLite、Rails、Prisma、Django、LaravelなどからER図を作ります。できるのは操作できるHTMLファイル1つで、スキーマはどこにも送信されません。">
+<meta property="og:image" content="https://orapli.github.io/erdscope/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="index.css">
+<script>
+// the theme chosen in the manual applies here too
+{ const theme = localStorage.getItem('erdscope-manual-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; }
+</script>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="index.ja.html">erd<span>scope</span></a>
+    <a href="try.html?lang=ja">試す</a>
+    <a href="demo.html">デモ</a>
+    <a href="recipes.ja.html">レシピ</a>
+    <a href="manual.ja.html">マニュアル</a>
+    <a href="https://github.com/orapli/erdscope">GitHub</a>
+    <a href="index.html" hreflang="en" lang="en">English</a>
+  </nav>
+  <main>
+    <div class="hero">
+      <div>
+        <h1>SQLもデータベースもコードも、<br>触れるER図1ファイルに。</h1>
+        <p class="lead">図はHTMLファイル1つです。送れば、相手は開くだけで見られます。スキーマはどこにも送信されません。</p>
+      </div>
+      <div class="start">
+        <a class="button" href="try.html?lang=ja">SQLを貼って試す</a>
+        <code class="command">pip install erdscope</code>
+      </div>
+    </div>
+    <div class="demo" id="demo">
+      <img src="screenshot.ja.png" width="2880" height="1800" alt="erdscopeで描いたショップのER図。ordersテーブルを選び、右側にカラム、関連、ノートが出ている">
+      <a class="button" id="run" href="demo.html">ここでデモを動かす</a>
+    </div>
+    <p class="caption">サンプルのショップのスキーマです。テーブルをクリックするとカラムとノートが出ます。ダブルクリックすると、関連するテーブルだけに絞れます。</p>
+
+    <section class="review">
+      <div>
+        <h2>スキーマの変更を、プルリクエストの中で図にする</h2>
+        <p>追加、削除、変更されたカラムが、コメントに図で出ます。Rails、Prisma、Django、SQLAlchemy、Laravelのプロジェクトなら、データベースの用意は要りません。</p>
+        <pre>- uses: actions/checkout@v7
+- uses: orapli/erdscope@main</pre>
+        <p><a href="recipes.ja.html#pr-diagram">設定のしかた</a></p>
+      </div>
+      <img src="img/pr-diagram.png" width="1864" height="1478" loading="lazy" alt="プルリクエストに出る図の例。reviewsテーブルの追加、old_cartsの削除、usersとordersのカラムの変更が分かる">
+    </section>
+
+    <section>
+      <h2>手元にあるものから始める</h2>
+      <dl class="rows">
+      <div><dt>.sqlファイル</dt><dd>MySQL、PostgreSQL、SQLite、SQL ServerのCREATE TABLE文</dd><dd><a href="try.html?lang=ja">ブラウザで試す</a></dd></div>
+      <div><dt>動いているデータベース</dt><dd>MySQL、PostgreSQL、SQLite。読み取り専用のアカウントで足ります</dd><dd><a href="recipes.ja.html#r1">手順を見る</a></dd></div>
+      <div><dt>アプリのコード</dt><dd>Rails、Prisma、Drizzle、TypeORM、Django、SQLAlchemy、Laravel</dd><dd><a href="recipes.ja.html#r2">手順を見る</a></dd></div>
+      </dl>
+    </section>
+
+    <section>
+      <h2>同じスキーマから、ほかにもできること</h2>
+      <dl class="rows">
+      <div><dt>設計のチェック</dt><dd>主キーのないテーブルや、インデックスのない外部キーなどを見つけ、図の上に印を付けます</dd><dd><a href="manual.ja.html#lint">チェック項目</a></dd></div>
+      <div><dt>ノートとグループ</dt><dd>テーブルや関連に、設計の理由や決まりごとを添えられます</dd><dd><a href="manual.ja.html#notes">ノートの書き方</a></dd></div>
+      <div><dt>Excelのテーブル定義書</dt><dd>レビューや納品に使えます</dd><dd><a href="manual.ja.html#exports">書き出し</a></dd></div>
+      <div><dt>AIに渡す要約</dt><dd>スキーマをMarkdownで短くまとめます</dd><dd><a href="recipes.ja.html#r3">AIに渡す</a></dd></div>
+      </dl>
+    </section>
+  </main>
+</div>
+<footer><div class="wrap">
+  <p>MITライセンスのオープンソースです。計測も外部サービスもありません。</p>
+  <a href="https://github.com/orapli/erdscope">GitHub</a>
+  <a href="https://pypi.org/project/erdscope/">PyPI</a>
+  <a href="https://github.com/orapli/erdscope/blob/main/CHANGELOG.md">Changelog</a>
+</div></footer>
+<script>
+// The picture becomes the real diagram when asked, so that it neither slows the
+// page down nor catches the scroll wheel. A phone opens it on a page of its own.
+document.getElementById('run').addEventListener('click', e => {
+  if (innerWidth <= 760 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  const frame = document.createElement('iframe');
+  frame.title = 'デモ';
+  frame.onload = () => { frame.contentWindow.setLang?.('ja', false); frame.focus(); };
+  frame.src = 'demo.html';
+  document.getElementById('demo').replaceChildren(frame);
+});
+</script>
+</body>
+</html>

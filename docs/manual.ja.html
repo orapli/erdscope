@@ -254,7 +254,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
 <a class="skip-link" href="#main-content">本文へ移動</a>
 
 <nav id="topnav" aria-label="ページ内目次"><div class="row">
-  <span class="brand">erd<span>scope</span></span>
+  <a class="brand" href="index.ja.html">erd<span>scope</span></a>
   <a class="sec" href="#quickstart">クイックスタート</a>
   <a class="sec" href="#installation">インストール</a>
   <a class="sec" href="#config-file">設定ファイル</a>
@@ -267,7 +267,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <a class="sec" href="#extending">拡張</a>
   <span class="nav-sep"></span>
   <a class="util" href="try.html?lang=ja">SQLを貼って試す</a>
-  <a class="util" href="index.html">ライブデモ</a>
+  <a class="util" href="demo.html">ライブデモ</a>
   <a class="util" href="recipes.ja.html">レシピ集</a>
   <a class="util" href="https://github.com/orapli/erdscope">GitHub</a>
   <span class="spacer"></span>
@@ -307,7 +307,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <p class="hero-lead">データベース、アプリケーションコード、設定ファイル。手元にあるものを組み合わせ、探索できる1つのスキーマへ変換します。</p>
   <div class="hero-actions">
     <a class="hero-action primary" href="#quickstart">30秒で試す</a>
-    <a class="hero-action" href="index.html">ライブデモを開く</a>
+    <a class="hero-action" href="demo.html">ライブデモを開く</a>
     <a class="hero-action" href="#config-file">プロジェクトを設定する</a>
   </div>
   <div class="hero-command"><strong>$</strong> pip install erdscope &amp;&amp; erdscope demo</div>
@@ -364,11 +364,11 @@ PostgreSQL では <code>pg_catalog</code>、SQLite では <code>PRAGMA</code> �
 優先、設定が常に最終決定権を持ちます。データベース URL がなければ、接続もパスワード入力も行いません。
 </p>
 <p>
-<a href="https://orapli.github.io/erdscope/"><strong>ライブデモを試す →</strong></a> —
+<a href="https://orapli.github.io/erdscope/demo.html"><strong>ライブデモを試す →</strong></a> —
 コメント・インデックス・実際の FK・推測された関連を含む小さな EC サイトのスキーマです。
 デモの内容はすべて単一の自己完結型 HTML ファイルであり、あなた自身の図も同じ方法で生成されます。
 </p>
-<a href="https://orapli.github.io/erdscope/"><img class="shot" loading="lazy" src="screenshot.png" alt="users・orders・products などのテーブルとその関連を示す erdscope の ER 図"></a>
+<a href="https://orapli.github.io/erdscope/demo.html"><img class="shot" loading="lazy" src="screenshot.png" alt="users・orders・products などのテーブルとその関連を示す erdscope の ER 図"></a>
 
 <div class="grid-cards">
   <div class="card"><h4>データベースの真実</h4><p>テーブル、カラム（完全な SQL 型、デフォルト値、extra 属性）、コメント、インデックス、実際の FK 制約 — すべてデータベースから直接読み取ります。</p></div>
@@ -465,6 +465,14 @@ PostgreSQL のドライバー、YAML 対応を同梱した Windows、macOS、Lin
 <code>erdscope/erdscope</code> を実行すれば、このマニュアルのオプションがすべて同じように使えます。制限は2つです。
 <code>--adapter</code> のプラグインは、アーカイブに含まれるモジュールしか import できません。また、署名がないため、
 ブラウザでダウンロードすると macOS や Windows が警告することがあります。</p>
+<pre><code># macOS （Apple シリコン。Intel は macos-x64）と Linux（linux-x64 または linux-arm64）
+curl -L https://github.com/orapli/erdscope/releases/latest/download/erdscope-macos-arm64.tar.gz | tar xz
+./erdscope/erdscope demo
+
+# Windows
+curl.exe -LO https://github.com/orapli/erdscope/releases/latest/download/erdscope-windows-x64.zip
+tar -xf erdscope-windows-x64.zip
+.\erdscope\erdscope demo</code></pre>
 <p>それ以外の場合の必要要件は、厳密には <strong>Python 3.9 以降</strong>のみです。ツールをより使いやすくする2つのライブラリが
 ありますが、どちらも完全にオプションです — インストールされていなくても erdscope は正しくフォールバック
 して動作します。pip でインストールした場合は extras でまとめて導入できます
@@ -1012,7 +1020,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <section id="viewer-guide" class="prose">
 <h2>ビューアガイド <a class="anchor-link" href="#viewer-guide">#</a></h2>
 <p class="section-lead">以下はすべて、生成された HTML ファイル自体 — つまりブラウザで開く図そのもの — について説明しています。
-CLI については触れません。読みながら<a href="https://orapli.github.io/erdscope/">ライブデモ</a>で
+CLI については触れません。読みながら<a href="https://orapli.github.io/erdscope/demo.html">ライブデモ</a>で
 実際に各コントロールを試してみてください。</p>
 <div class="chip-nav"><span class="chip-nav-label">この章の内容:</span>
 <a href="#viewer-panes">ペイン</a>

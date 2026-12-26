@@ -545,7 +545,7 @@ def _build_html_with_two_groups():
 
 def _build_html_demo_grouped():
     # L (BACKLOG): the same e-commerce schema + column comments +
-    # `Catalog` group docs/gen_demo.py uses for the live demo (docs/index.html)
+    # `Catalog` group docs/gen_demo.py uses for the live demo (docs/demo.html)
     # — copied here rather than imported, since gen_demo.py's top-level code
     # runs the generation as a side effect the moment it's imported. Column
     # comments matter: they widen the node boxes enough for a non-member
