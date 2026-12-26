@@ -543,7 +543,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+      - uses: orapli/erdscope@v0.16.0
 </code></pre>
 
 <p>It uses a <code>.erdscope.*</code> config, a Rails <code>db/schema.rb</code> or model code found in
@@ -554,7 +554,7 @@ needed. Use <code>args</code> to choose the source yourself, e.g.
 <p>A MySQL/PostgreSQL server only knows one state of the schema. Run your migrations in the job, commit
 the snapshot from above, and the base branch's copy of it becomes the other side:</p>
 
-<pre><code>      - uses: orapli/erdscope@main
+<pre><code>      - uses: orapli/erdscope@v0.16.0
         with:
           args: postgres://postgres:pg@127.0.0.1:5432/app_test   # after your migrations ran
           base-snapshot: schema.lock.json</code></pre>
