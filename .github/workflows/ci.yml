@@ -32,7 +32,7 @@ jobs:
       # regeneration is byte-deterministic, so any drift means someone changed
       # the generator without re-running it. PNGs (screenshot.png, img/*) are
       # rendering-dependent and NOT diff-checked — gen_shots.py is only smoke-
-      # tested, and the diff check below is pinned to index.html.
+      # tested, and the diff check below is pinned to demo.html.
       # erd.py is a committed build artifact of src/erdscope/core.py +
       # viewer.html (the ~3,600-line embedded viewer is kept out of the Python
       # in its own file). The build is a pure textual inline, so any drift means
@@ -47,7 +47,7 @@ jobs:
       - name: Demo is regenerated and committed
         run: |
           python3 docs/gen_demo.py
-          git diff --exit-code docs/index.html
+          git diff --exit-code docs/demo.html
 
       - name: Browser page is regenerated and committed
         run: python3 docs/gen_try.py --check

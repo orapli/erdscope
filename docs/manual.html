@@ -254,7 +254,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
 <a class="skip-link" href="#main-content">Skip to main content</a>
 
 <nav id="topnav" aria-label="Page navigation"><div class="row">
-  <span class="brand">erd<span>scope</span></span>
+  <a class="brand" href="index.html">erd<span>scope</span></a>
   <a class="sec" href="#quickstart">Quickstart</a>
   <a class="sec" href="#installation">Install</a>
   <a class="sec" href="#config-file">Config file</a>
@@ -267,7 +267,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <a class="sec" href="#extending">Extending</a>
   <span class="nav-sep"></span>
   <a class="util" href="try.html">Try with your SQL</a>
-  <a class="util" href="index.html">Live demo</a>
+  <a class="util" href="demo.html">Live demo</a>
   <a class="util" href="recipes.html">Recipes</a>
   <a class="util" href="https://github.com/orapli/erdscope">GitHub</a>
   <span class="spacer"></span>
@@ -307,7 +307,7 @@ footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--line);color:v
   <p class="hero-lead">Turn a database, application code, config—or any combination—into one interactive, portable schema.</p>
   <div class="hero-actions">
     <a class="hero-action primary" href="#quickstart">Start in 30 seconds</a>
-    <a class="hero-action" href="index.html">Open the live demo</a>
+    <a class="hero-action" href="demo.html">Open the live demo</a>
     <a class="hero-action" href="#config-file">Configure a project</a>
   </div>
   <div class="hero-command"><strong>$</strong> pip install erdscope &amp;&amp; erdscope demo</div>
@@ -366,12 +366,12 @@ config win on associations and logical names; config always has the final say. W
 URL, nothing is connected and no password is prompted.
 </p>
 <p>
-<a href="https://orapli.github.io/erdscope/"><strong>Try the live demo →</strong></a> —
+<a href="https://orapli.github.io/erdscope/demo.html"><strong>Try the live demo →</strong></a> —
 a small e-commerce schema with comments, indexes, real FKs, and one inferred relation.
 Everything in the demo is a single self-contained HTML file, generated the same way your own
 diagram will be.
 </p>
-<a href="https://orapli.github.io/erdscope/"><img class="shot" loading="lazy" src="screenshot.png" alt="erdscope diagram showing an e-commerce schema with users, orders, products and their relations"></a>
+<a href="https://orapli.github.io/erdscope/demo.html"><img class="shot" loading="lazy" src="screenshot.png" alt="erdscope diagram showing an e-commerce schema with users, orders, products and their relations"></a>
 
 <div class="grid-cards">
   <div class="card"><h4>Database truth</h4><p>Tables, columns (full SQL types, defaults, extras), comments, indexes, and real FK constraints — read directly from the database.</p></div>
@@ -468,6 +468,14 @@ Windows, macOS and Linux with Python, the MySQL and PostgreSQL drivers and YAML 
 and run <code>erdscope/erdscope</code>; every option in this manual works the same. Two limits: an
 <code>--adapter</code> plugin can only import what is in the archive, and the files are not signed, so macOS and
 Windows may warn about them when they come from a browser.</p>
+<pre><code># macOS (Apple silicon; Intel: macos-x64) and Linux (linux-x64 or linux-arm64)
+curl -L https://github.com/orapli/erdscope/releases/latest/download/erdscope-macos-arm64.tar.gz | tar xz
+./erdscope/erdscope demo
+
+# Windows
+curl.exe -LO https://github.com/orapli/erdscope/releases/latest/download/erdscope-windows-x64.zip
+tar -xf erdscope-windows-x64.zip
+.\erdscope\erdscope demo</code></pre>
 <p>Requirements otherwise: <strong>Python 3.9+</strong>, nothing else, strictly speaking. Two libraries make the tool
 nicer to use but are entirely optional — erdscope degrades gracefully when they're missing.
 With the pip package, extras pull them in for you: <code>pip install 'erdscope[mysql]'</code> (PyMySQL),
@@ -1031,7 +1039,7 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <h2>Viewer guide <a class="anchor-link" href="#viewer-guide">#</a></h2>
 <p class="section-lead">Everything below describes the generated HTML file itself — the diagram you open in a browser,
 not the CLI that produced it. Try each control against the
-<a href="https://orapli.github.io/erdscope/">live demo</a> as you read.</p>
+<a href="https://orapli.github.io/erdscope/demo.html">live demo</a> as you read.</p>
 <div class="chip-nav"><span class="chip-nav-label">In this section:</span>
 <a href="#viewer-panes">Panes</a>
 <a href="#viewer-focus">Focus &amp; exploration</a>

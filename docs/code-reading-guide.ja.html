@@ -705,12 +705,12 @@ python3 erd.py sqlite:///examples/demo_shop.db -o /tmp/erdscope-reading.html</co
 
         <div class="callout">
           <strong>絶対に守る編集境界</strong>
-          <p><code>erd.py</code> と <code>docs/index.html</code> は生成物です。Pythonは <code>src/erdscope/*.py</code>、Viewerは <code>src/erdscope/viewer.html</code> を編集します。</p>
+          <p><code>erd.py</code> と <code>docs/demo.html</code> は生成物です。Pythonは <code>src/erdscope/*.py</code>、Viewerは <code>src/erdscope/viewer.html</code> を編集します。</p>
         </div>
 
         <pre><code>python3 tools/build_single_file.py          # 生成
 python3 tools/build_single_file.py --check  # sourceと生成物の一致確認
-python3 docs/gen_demo.py                    # docs/index.htmlを再生成</code></pre>
+python3 docs/gen_demo.py                    # docs/demo.htmlを再生成</code></pre>
       </section>
 
       <section id="ir" class="route-section">
@@ -990,7 +990,7 @@ python3 -m unittest tests.test_build -v</code></pre>
             <tr><td>DB adapter</td><td><code>db/base.py</code> + engine</td><td>adapter units / integration</td><td><code>erd.py</code></td></tr>
             <tr><td>Framework parser</td><td><code>frameworks/base.py</code> + parser</td><td>fixture + provider contract</td><td><code>erd.py</code></td></tr>
             <tr><td>merge/config</td><td><code>ir.py</code>, <code>merge.py</code>, <code>config.py</code></td><td>merge + config + pipeline</td><td><code>erd.py</code></td></tr>
-            <tr><td>Viewer/layout</td><td><code>viewer.html</code></td><td>focused Playwright + full E2E</td><td><code>erd.py</code>, <code>docs/index.html</code></td></tr>
+            <tr><td>Viewer/layout</td><td><code>viewer.html</code></td><td>focused Playwright + full E2E</td><td><code>erd.py</code>, <code>docs/demo.html</code></td></tr>
             <tr><td>Export projection</td><td><code>digest.py</code>, <code>dbml.py</code>, <code>mermaid.py</code>, <code>plantuml.py</code></td><td>対応する<code>test_emit_*</code></td><td><code>erd.py</code></td></tr>
             <tr><td>diff / lint</td><td><code>diff.py</code>, <code>lint.py</code></td><td><code>test_diff</code>, <code>test_diff_html</code>, <code>test_lint</code></td><td><code>erd.py</code></td></tr>
             <tr><td>Demo</td><td><code>demo.py</code>, <code>docs/gen_demo.py</code></td><td>demo + determinism</td><td>demo DB / docs</td></tr>

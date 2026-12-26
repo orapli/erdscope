@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Regenerate the manual's screenshots (docs/img/*.png) by driving the live
-demo (docs/index.html) with Playwright.
+demo (docs/demo.html) with Playwright.
 
     pip install playwright && playwright install chromium
     python3 docs/gen_shots.py
@@ -24,7 +24,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests import viewer_ui  # noqa: E402
-DEMO_URL = (ROOT / 'docs' / 'index.html').as_uri()
+DEMO_URL = (ROOT / 'docs' / 'demo.html').as_uri()
 IMG_DIR = ROOT / 'docs' / 'img'
 
 VIEWPORT = {'width': 1200, 'height': 800}
@@ -179,11 +179,11 @@ def _load_demo_constants():
     """Reuse docs/gen_demo.py's T/C/FK/IX information_schema-style row
     constants (and its `c`/`pk` row-builder helpers) for edges.png's
     throwaway schema, WITHOUT importing/executing gen_demo.py itself — its
-    top-level code writes docs/index.html and docs/screenshot.png as a side
+    top-level code writes docs/demo.html and docs/screenshot.png as a side
     effect the moment it's imported, which must not happen from this script.
     Only the prefix of the file up to where it starts feeding those
     constants into the real demo build is compiled and exec'd, so this is
-    read-only as far as gen_demo.py/index.html are concerned."""
+    read-only as far as gen_demo.py/demo.html are concerned."""
     gen_demo_path = ROOT / 'docs' / 'gen_demo.py'
     src = gen_demo_path.read_text()
     marker = 'tables = erd.mysql_ir(T, C, FK, IX)'
@@ -199,9 +199,9 @@ def _load_demo_constants():
 def _build_edges_demo_html(out_path):
     """Build a throwaway variant of the demo schema, written to `out_path`,
     that exercises all three association-provenance badges (DB FK / manual /
-    inferred) on one table — the real demo (docs/index.html) only ever shows
+    inferred) on one table — the real demo (docs/demo.html) only ever shows
     DB FK + inferred, since it declares no config `relations:`. Never touches
-    docs/gen_demo.py or docs/index.html.
+    docs/gen_demo.py or docs/demo.html.
 
     Adds two extra nullable *_id columns to 'payments' on top of its real
     order_id (an actual FK -> DB FK badge): 'shipment_id', declared via a
