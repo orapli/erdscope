@@ -191,7 +191,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: orapli/erdscope@main   # or pin a release tag newer than v0.15.0
+      - uses: orapli/erdscope@v0.16.0
 ```
 
 スキーマを変えるプルリクエストに、変更点の図と、操作できる図へのリンクがコメントされます。
