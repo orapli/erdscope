@@ -6693,24 +6693,20 @@ class TestNoteDisplayVsSearchSplit(unittest.TestCase):
         self.page.fill('#grid-search-input', 'ADR-7')
         self.assertEqual(self.page.inner_text('#grid-cnt-tables'), '1')
 
-    def test_standalone_readonly_view_renders_without_js_error(self):
-        # openSchemaGridInNewTab() builds a separate standalone HTML document
-        # with its own re-declared noteText/notesForTable/notesForColumn/
-        # isFkCol, then inlines SchemaGrid.toString(). If SchemaGrid calls a
-        # helper (noteDisplayText) that bundle doesn't also define, the tab
-        # dies with a ReferenceError instead of rendering.
+    def test_table_link_closes_the_grid_and_focuses_the_table(self):
         self.page.click('#btn-grid-modal')
-        errors = []
-        with self.page.context.expect_page() as new_page_info:
-            self.page.click('#btn-grid-newtab')
-        popup = new_page_info.value
-        popup.on('pageerror', lambda exc: errors.append(str(exc)))
-        popup.wait_for_load_state('domcontentloaded')
-        popup.wait_for_timeout(200)
-        row_count = popup.eval_on_selector_all('.schema-grid-table tbody tr', 'els => els.length')
-        self.assertGreater(row_count, 0)
-        self.assertEqual(errors, [])
-        popup.close()
+        self.page.click('[data-goto-table="users"]')
+        self.assertTrue(self.page.locator('#schema-grid-modal').is_hidden())
+        self.assertEqual(self.page.evaluate('focusedTable'), 'users')
+
+    def test_copy_and_download_buttons(self):
+        self.page.click('#btn-grid-modal')
+        self.page.evaluate("navigator.clipboard.writeText = async t => { window.copied = t; }")
+        self.page.click('#btn-grid-tsv-copy')
+        self.assertEqual(self.page.evaluate('window.copied'), self.page.evaluate('schemaGrid.toTSV()'))
+        with self.page.expect_download() as dl:
+            self.page.click('#btn-grid-csv-dl')
+        self.assertEqual(dl.value.suggested_filename, 'schema_grid_tables.csv')
 
 
 @unittest.skipUnless(HAVE_PLAYWRIGHT, 'playwright not installed')
@@ -6785,36 +6781,8 @@ class TestModalEscapeAndBackgroundClick(unittest.TestCase):
     def tearDown(self):
         self.page.close()
 
-    def test_stacked_modals_escape_closes_only_top_modal_3_patterns(self):
-        # Pattern 1: Grid modal + Proposed Table modal
-        self.page.click('#btn-grid-modal')
-        self.assertFalse(self.page.locator('#schema-grid-modal').is_hidden())
-        self.page.click('#btn-grid-add-table')
-        self.assertFalse(self.page.locator('#proposed-table-modal').is_hidden())
-
-        # First Escape: closes top modal (#proposed-table-modal), bottom (#schema-grid-modal) remains open
-        self.page.keyboard.press('Escape')
-        self.assertTrue(self.page.locator('#proposed-table-modal').is_hidden())
-        self.assertFalse(self.page.locator('#schema-grid-modal').is_hidden())
-
-        # Second Escape: closes bottom modal (#schema-grid-modal)
-        self.page.keyboard.press('Escape')
-        self.assertTrue(self.page.locator('#schema-grid-modal').is_hidden())
-
-        # Pattern 2: Grid modal + Proposed Column modal
-        self.page.click('#btn-grid-modal')
-        self.page.click('#btn-grid-add-col')
-        self.assertFalse(self.page.locator('#proposed-column-modal').is_hidden())
-        self.assertFalse(self.page.locator('#schema-grid-modal').is_hidden())
-
-        self.page.keyboard.press('Escape')
-        self.assertTrue(self.page.locator('#proposed-column-modal').is_hidden())
-        self.assertFalse(self.page.locator('#schema-grid-modal').is_hidden())
-
-        self.page.keyboard.press('Escape')
-        self.assertTrue(self.page.locator('#schema-grid-modal').is_hidden())
-
-        # Pattern 3: Grid modal + Unsaved Config modal (stacked)
+    def test_stacked_modals_escape_closes_only_top_modal(self):
+        # Grid modal + Unsaved Config modal (stacked)
         self.page.click('#btn-grid-modal')
         self.assertFalse(self.page.locator('#schema-grid-modal').is_hidden())
         self.page.evaluate('openUnsavedConfigModal()')
@@ -6829,7 +6797,7 @@ class TestModalEscapeAndBackgroundClick(unittest.TestCase):
         self.page.keyboard.press('Escape')
         self.assertTrue(self.page.locator('#schema-grid-modal').is_hidden())
 
-    def test_all_5_modals_close_on_background_click(self):
+    def test_modals_close_on_background_click(self):
         # Uses real browser coordinate clicks (position={x: 5, y: 5}) to exercise real hit testing
         # 1. schema-grid-modal
         self.page.click('#btn-grid-modal')
@@ -6843,23 +6811,7 @@ class TestModalEscapeAndBackgroundClick(unittest.TestCase):
         self.page.click('#unsaved-config-modal', position={'x': 5, 'y': 5})
         self.assertTrue(self.page.locator('#unsaved-config-modal').is_hidden())
 
-        # 3. proposed-table-modal
-        self.page.click('#btn-grid-modal')
-        self.page.click('#btn-grid-add-table')
-        self.assertFalse(self.page.locator('#proposed-table-modal').is_hidden())
-        self.page.click('#proposed-table-modal', position={'x': 5, 'y': 5})
-        self.assertTrue(self.page.locator('#proposed-table-modal').is_hidden())
-        self.page.click('#btn-grid-modal-close')
-
-        # 4. proposed-column-modal
-        self.page.click('#btn-grid-modal')
-        self.page.click('#btn-grid-add-col')
-        self.assertFalse(self.page.locator('#proposed-column-modal').is_hidden())
-        self.page.click('#proposed-column-modal', position={'x': 5, 'y': 5})
-        self.assertTrue(self.page.locator('#proposed-column-modal').is_hidden())
-        self.page.click('#btn-grid-modal-close')
-
-        # 5. note-edit-modal
+        # 3. note-edit-modal
         self.page.evaluate('openNoteModal({scope: "global", text: "hello"})')
         self.assertFalse(self.page.locator('#note-edit-modal').is_hidden())
         self.page.click('#note-edit-modal', position={'x': 5, 'y': 5})
@@ -6877,21 +6829,6 @@ class TestModalEscapeAndBackgroundClick(unittest.TestCase):
         viewer_ui.fill(self.page, '#word-search', 'users')
         self.page.keyboard.press('Escape')
         self.assertEqual(self.page.input_value('#word-search'), '')
-
-    def test_proposed_modal_input_cleared_on_escape_and_reopen(self):
-        self.page.click('#btn-grid-modal')
-        self.page.click('#btn-grid-add-table')
-        self.page.fill('#prop-table-name', 'draft_table_name')
-        self.page.fill('#prop-table-logical', 'draft_logical')
-
-        # Escape closes without confirmation
-        self.page.keyboard.press('Escape')
-        self.assertTrue(self.page.locator('#proposed-table-modal').is_hidden())
-
-        # Reopen clears all fields
-        self.page.click('#btn-grid-add-table')
-        self.assertEqual(self.page.input_value('#prop-table-name'), '')
-        self.assertEqual(self.page.input_value('#prop-table-logical'), '')
 
 
 if __name__ == '__main__':

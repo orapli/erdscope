@@ -13,7 +13,7 @@ erd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(erd)
 
 
-class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
+class TestConfigExport(unittest.TestCase):
     def setUp(self):
         table_rows = [('users', ''), ('posts', '')]
         col_rows = [
@@ -29,10 +29,10 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         self.out_path = pathlib.Path(tmp) / 'out.html'
         args = SimpleNamespace(output=str(self.out_path), models=None, excel=None, max_rows=15,
                                 only=None, exclude=None, infer_fk=False)
-        erd._finish(tables, args, 'proposed_test')
+        erd._finish(tables, args, 'export_test')
 
     @unittest.skipUnless(shutil.which('node'), 'node not available')
-    def test_proposed_table_and_column_export_config_json(self):
+    def test_edits_mark_dirty_and_export_as_config_json(self):
         js_code = f"""
         const fs = require('fs');
         const html = fs.readFileSync({json.dumps(str(self.out_path))}, 'utf-8');
@@ -68,48 +68,33 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         
         const initialDirty = vm.runInContext('isConfigDirty', context);
         
-        // 1. Add proposed table
-        vm.runInContext("addProposedTable('proposed_orders', '注文提案テーブル', 'ToBe table', 'Orders Domain');", context);
-        const dirtyAfterTable = vm.runInContext('isConfigDirty', context);
+        // 1. Add a note
+        vm.runInContext("saveGridNote('table', 'users', null, 'Keep for 7 years');", context);
+        const dirtyAfterNote = vm.runInContext('isConfigDirty', context);
         
-        // 2. Add proposed column to existing table
-        vm.runInContext("addProposedColumn('users', 'nickname', 'ニックネーム', 'varchar(255)', 'YES', 'Proposed user nickname');", context);
-        
-        // 3. Export config JSON
+        // 2. Export config JSON
         const exportedJson = vm.runInContext('exportConfigJSON();', context);
         const dirtyAfterExport = vm.runInContext('isConfigDirty', context);
         
-        // 4. Mark clean after download/copy
+        // 3. Mark clean after download/copy
         vm.runInContext('markConfigClean();', context);
         const cleanAfterSave = vm.runInContext('isConfigDirty', context);
         
-        console.log(JSON.stringify({{ initialDirty, dirtyAfterTable, dirtyAfterExport, cleanAfterSave, exportedJson: JSON.parse(exportedJson) }}));
+        console.log(JSON.stringify({{ initialDirty, dirtyAfterNote, dirtyAfterExport, cleanAfterSave, exportedJson: JSON.parse(exportedJson) }}));
         """
         proc = subprocess.run(['node', '-e', js_code], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, f"Node.js execution failed: {proc.stderr}")
         res = json.loads(proc.stdout.strip())
         
         self.assertFalse(res['initialDirty'])
-        self.assertTrue(res['dirtyAfterTable'])
+        self.assertTrue(res['dirtyAfterNote'])
         self.assertTrue(res['dirtyAfterExport'])
         self.assertFalse(res['cleanAfterSave'])
         
         cfg = res['exportedJson']
-        self.assertIn('tables', cfg)
-        tables = cfg['tables']
-        self.assertIn('proposed_orders', tables)
-        self.assertIn('users', tables)
-        
-        prop_order = tables['proposed_orders']
-        self.assertEqual(prop_order['logical_name'], '注文提案テーブル')
-        self.assertEqual(prop_order['comment'], 'ToBe table')
-        self.assertEqual(prop_order['columns'][0]['name'], 'id')
-        
-        users_table = tables['users']
-        nick_col = next((c for c in users_table['columns'] if c['name'] == 'nickname'), None)
-        self.assertIsNotNone(nick_col)
-        self.assertEqual(nick_col['logical_name'], 'ニックネーム')
-        self.assertEqual(nick_col['type'], 'varchar(255)')
+        self.assertNotIn('tables', cfg)  # it must not override the real schema
+        self.assertEqual([(n['target'], n['text']) for n in cfg['notes']],
+                         [({'type': 'table', 'table': 'users'}, 'Keep for 7 years')])
 
     @unittest.skipUnless(shutil.which('node'), 'node not available')
     def test_persisted_config_restores_on_reload(self):
@@ -132,7 +117,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.clearTimeout = () => {{}};
         global.setTimeout = () => {{}};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}), getBBox: () => ({{ width: 100, height: 20, x: 0, y: 0 }}) }};
-        let docTitle = 'proposed_test';
+        let docTitle = 'export_test';
         global.document = {{
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
@@ -149,10 +134,10 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const toasts = [];
         global.showToast = msg => toasts.push(msg);
         
-        // Session 1: Add proposed table
+        // Session 1: Add a note
         const ctx1 = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx1);
-        vm.runInContext("addProposedTable('persisted_table', '永続テーブル', '', '');", ctx1);
+        vm.runInContext("saveGridNote('table', 'users', null, '永続メモ');", ctx1);
         
         console.warn('STORAGE MAP:', JSON.stringify(storageMap));
         
@@ -160,16 +145,13 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const ctx2 = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx2);
         
-        const restoredTable = vm.runInContext("DATA.tables['persisted_table']", ctx2);
-        console.log(JSON.stringify(restoredTable || null));
+        console.log(JSON.stringify(vm.runInContext("NOTES", ctx2)));
         """
         proc = subprocess.run(['node', '-e', js_code], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, f"Node.js execution failed: {proc.stderr}")
         self.assertTrue(bool(proc.stdout.strip()), f"Empty stdout. Stderr: {proc.stderr}")
         res = json.loads(proc.stdout.strip())
-        self.assertIsNotNone(res, f"restoredTable was null. Stderr: {proc.stderr}")
-        self.assertEqual(res['name'], 'persisted_table')
-        self.assertEqual(res['logical_name'], '永続テーブル')
+        self.assertEqual([(n['table'], n['text']) for n in res], [('users', '永続メモ')])
 
     @unittest.skipUnless(shutil.which('node'), 'node not available')
     def test_export_updated_html(self):
@@ -190,7 +172,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.clearTimeout = () => {{}};
         global.setTimeout = () => {{}};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), removeChild: () => ({{}}), click: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}), getBBox: () => ({{ width: 100, height: 20, x: 0, y: 0 }}) }};
-        let docTitle = 'proposed_test';
+        let docTitle = 'export_test';
         global.document = {{
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
@@ -208,7 +190,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         
         const ctx = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, Blob: global.Blob, URL: global.URL, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx);
-        vm.runInContext("addProposedTable('xss_tbl', '</script><script>alert(1)</script>', '', 'Test Group');", ctx);
+        vm.runInContext("GROUPS.push({{ id: 'g', title: 'Test Group', tables: ['users'] }}); saveGridNote('table', 'users', null, 'xss_note </script><script>alert(1)</script>');", ctx);
         vm.runInContext("exportUpdatedHTML();", ctx);
         
         // Load the exported HTML script content in a fresh VM context to verify execution & GROUPS reload
@@ -219,26 +201,26 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         vm.runInContext(newScript, newCtx);
         
         const restoredGroups = vm.runInContext("GROUPS", newCtx);
-        const restoredXssTable = vm.runInContext("DATA.tables['xss_tbl']", newCtx);
+        const restoredNotes = vm.runInContext("NOTES", newCtx);
         const restoredDirtyState = vm.runInContext("isConfigDirty", newCtx);
         
         console.log(JSON.stringify({{
-          hasXssTable: downloadedHtml.includes('xss_tbl'),
+          hasXssNote: downloadedHtml.includes('xss_note'),
           safeScriptTag: !downloadedHtml.includes('</script><script>alert(1)</script>'),
           escapedScriptTag: downloadedHtml.includes('\\u003c\\u002fscript\\u003e'),
           restoredGroupTitle: (restoredGroups[0] || {{}}).title,
-          restoredTableLogical: (restoredXssTable || {{}}).logical_name,
+          restoredNoteText: (restoredNotes[0] || {{}}).text,
           restoredDirtyState
         }}));
         """
         proc = subprocess.run(['node', '-e', js_code], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, f"Node.js execution failed: {proc.stderr}")
         res = json.loads(proc.stdout.strip())
-        self.assertTrue(res['hasXssTable'])
+        self.assertTrue(res['hasXssNote'])
         self.assertTrue(res['safeScriptTag'], "Exported HTML contains raw unescaped script tag (XSS vulnerability)")
         self.assertTrue(res['escapedScriptTag'], "Exported HTML should escape script tags using safeJsonForScript")
         self.assertEqual(res['restoredGroupTitle'], 'Test Group')
-        self.assertEqual(res['restoredTableLogical'], '</script><script>alert(1)</script>')
+        self.assertEqual(res['restoredNoteText'], 'xss_note </script><script>alert(1)</script>')
         self.assertFalse(res['restoredDirtyState'], "Newly opened exported HTML should be in a clean state (isConfigDirty = false)")
 
     @unittest.skipUnless(shutil.which('node'), 'node not available')
@@ -273,7 +255,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.clearTimeout = () => {{}};
         global.setTimeout = () => {{}};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), removeChild: () => ({{}}), click: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}), getBBox: () => ({{ width: 100, height: 20, x: 0, y: 0 }}) }};
-        let docTitle = 'proposed_test';
+        let docTitle = 'export_test';
         global.document = {{
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
@@ -291,7 +273,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
 
         const ctx = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, Blob: global.Blob, URL: global.URL, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx);
-        vm.runInContext("addProposedTable('xss_tbl', '</script><script>alert(1)</script>', '', 'Test Group');", ctx);
+        vm.runInContext("GROUPS.push({{ id: 'g', title: 'Test Group', tables: ['users'] }}); saveGridNote('table', 'users', null, 'xss_note </script><script>alert(1)</script>');", ctx);
         vm.runInContext("exportUpdatedHTML();", ctx);
 
         // Load the exported HTML script content in a fresh VM context to verify execution & GROUPS reload
@@ -302,20 +284,20 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         vm.runInContext(newScript, newCtx);
 
         const restoredGroups = vm.runInContext("GROUPS", newCtx);
-        const restoredXssTable = vm.runInContext("DATA.tables['xss_tbl']", newCtx);
+        const restoredNotes = vm.runInContext("NOTES", newCtx);
 
         console.log(JSON.stringify({{
-          hasXssTable: downloadedHtml.includes('xss_tbl'),
+          hasXssNote: downloadedHtml.includes('xss_note'),
           restoredGroupTitle: (restoredGroups[0] || {{}}).title,
-          restoredTableLogical: (restoredXssTable || {{}}).logical_name,
+          restoredNoteText: (restoredNotes[0] || {{}}).text,
         }}));
         """
         proc = subprocess.run(['node', '-e', js_code], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, f"Node.js execution failed: {proc.stderr}")
         res = json.loads(proc.stdout.strip())
-        self.assertTrue(res['hasXssTable'])
+        self.assertTrue(res['hasXssNote'])
         self.assertEqual(res['restoredGroupTitle'], 'Test Group')
-        self.assertEqual(res['restoredTableLogical'], '</script><script>alert(1)</script>')
+        self.assertEqual(res['restoredNoteText'], 'xss_note </script><script>alert(1)</script>')
 
     @unittest.skipUnless(shutil.which('node'), 'node not available')
     def test_startup_does_not_write_empty_persisted_config(self):
@@ -338,7 +320,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.clearTimeout = () => {{}};
         global.setTimeout = () => {{}};
         const dummyElem = {{ options: [], style: {{}}, addEventListener: () => {{}}, removeEventListener: () => {{}}, querySelectorAll: () => [], classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => {{}} }}, setAttribute: () => {{}}, getAttribute: () => null, insertBefore: () => {{}}, appendChild: () => ({{}}), removeChild: () => ({{}}), click: () => ({{}}), getBoundingClientRect: () => ({{ width: 1000, height: 800, left: 0, top: 0, right: 1000, bottom: 800 }}), getBBox: () => ({{ width: 100, height: 20, x: 0, y: 0 }}) }};
-        let docTitle = 'proposed_test';
+        let docTitle = 'export_test';
         global.document = {{
           get title() {{ return docTitle; }},
           set title(v) {{ docTitle = v; }},
@@ -358,7 +340,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const ctx = vm.createContext({{ navigator: {{}}, matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx);
         
-        const hasPersistedConfig = 'erd:proposed_test:persisted_config' in storageMap;
+        const hasPersistedConfig = 'erd:export_test:persisted_config' in storageMap;
         console.log(JSON.stringify({{ hasPersistedConfig, keys: Object.keys(storageMap) }}));
         """
         proc = subprocess.run(['node', '-e', js_code], capture_output=True, text=True)

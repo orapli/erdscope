@@ -101,13 +101,69 @@ class TestDraftsV2(unittest.TestCase):
         self.assertIn('Posts survive user anonymization.', self.page.inner_text('#table-details'))
         self.assertIn('my note', self.page.evaluate('NOTES.map(n => n.text)'))
 
-    def test_proposed_table_and_column_survive_reload(self):
+    # Viewers up to 0.16 could add proposed tables and columns.
+    PROPOSED = {'tables': {'t_new': {'name': 't_new', 'logical_name': 'New', 'isProposed': True, 'columns': [
+                    {'name': 'id', 'type': 'bigint', 'primary': True, 'isProposed': True}]}},
+                'columns': {'users': [{'name': 'nick', 'type': 'varchar(20)', 'nullable': True, 'isProposed': True}]}}
+
+    def put_old_draft(self, base=None):
+        self.page.evaluate("""([proposed, base]) => {
+            const fp = base || DRAFT_FP;
+            localStorage.setItem(DRAFT_PREFIX + fp, JSON.stringify({v: 2, base: fp, dirty: true,
+                savedAt: '2026-01-01T00:00:00.000Z', proposed,
+                notes: [...NOTES, {id: 'g', scope: 'global', text: 'kept'}, {id: 't', scope: 'table', table: 't_new', text: 'on new'}],
+                groups: [{id: 'g1', title: 'G1', tables: ['users', 't_new']}, {id: 'g2', title: 'G2', tables: ['t_new']}]}));
+        }""", [self.PROPOSED, base])
+
+    def saved_draft_config(self):
+        with self.page.expect_download() as dl:
+            self.page.click('#btn-draft-save')
+        return json.loads(Path(dl.value.path()).read_text(encoding='utf-8'))
+
+    def assert_whole_old_draft(self, cfg):
+        self.assertEqual([c['name'] for c in cfg['tables']['t_new']['columns']], ['id'])
+        self.assertEqual([c['name'] for c in cfg['tables']['users']['columns']], ['id', 'nick'])
+        self.assertIn('on new', [n['text'] for n in cfg['notes']])
+        self.assertEqual([g['tables'] for g in cfg['groups']], [['users', 't_new'], ['t_new']])
+        # and the command line accepts it for the schema it was drawn from
+        path = Path(self.tmp.name) / 'saved.json'
+        path.write_text(json.dumps(cfg), encoding='utf-8')
+        erd.load_config(str(path))
+
+    def test_own_old_draft_with_proposed_items_is_offered_not_shown(self):
         self.open(self.a)
-        self.page.evaluate("addProposedTable('t_new', 'New', '', '')")
-        self.page.evaluate("addProposedColumn('users', 'nick', '', 'varchar(20)', 'YES', '')")
+        self.put_old_draft()
         self.open(self.a)
-        self.assertEqual(self.page.evaluate("DATA.tables.t_new.logical_name"), 'New')
-        self.assertTrue(self.page.evaluate("DATA.tables.users.columns.some(c => c.name === 'nick' && c.isProposed)"))
+        self.assertEqual(self.page.evaluate('Object.keys(DATA.tables).sort()'), ['posts', 'users'])
+        self.assertEqual(self.page.evaluate('NOTES.map(n => n.id)'), ['n-rel', 'g'])
+        self.assertEqual(self.page.evaluate('GROUPS.map(g => g.tables)'), [['users']])
+        self.assertNotIn('tables', json.loads(self.page.evaluate('exportConfigJSON()')))
+        self.assertIn('Proposed tables and columns in the draft: 2.', self.page.inner_text('#draft-banner-msg'))
+        self.assertFalse(self.page.is_visible('#btn-draft-merge'))
+        self.page.click('#btn-draft-ignore')
+        # a new edit must not lose the proposed part
+        self.add_global_note()
+        self.open(self.a)
+        self.assertIn('my note', self.page.evaluate('NOTES.map(n => n.text)'))
+        self.assert_whole_old_draft(self.saved_draft_config())
+        self.page.click('#btn-draft-discard')
+        self.assertFalse(self.banner_open())
+        self.open(self.a)
+        self.assertFalse(self.banner_open())
+        self.assertIn('my note', self.page.evaluate('NOTES.map(n => n.text)'))
+
+    def test_other_version_draft_with_proposed_items(self):
+        self.open(self.a)
+        self.put_old_draft('0123456789abcd')
+        self.open(self.a)
+        self.assertIn('Proposed tables and columns in the draft: 2.', self.page.inner_text('#draft-banner-msg'))
+        self.assert_whole_old_draft(self.saved_draft_config())
+        self.page.click('#btn-draft-merge')
+        self.assertEqual(self.page.evaluate('Object.keys(DATA.tables).sort()'), ['posts', 'users'])
+        self.assertEqual(self.page.evaluate('NOTES.map(n => n.id)'), ['n-rel', 'g'])
+        self.open(self.a)  # nothing left to merge, but the proposed part is still there
+        self.assertTrue(self.banner_open())
+        self.assertFalse(self.page.is_visible('#btn-draft-merge'))
 
     # (b) ------------------------------------------------------------------
     def test_zero_edit_export_and_startup_write_nothing(self):
@@ -169,15 +225,13 @@ class TestDraftsV2(unittest.TestCase):
     # (c) ------------------------------------------------------------------
     def test_same_title_different_data_do_not_cross_inject(self):
         self.open(self.a)
-        self.page.evaluate("addProposedTable('only_in_a', '', '', '')")
         self.add_global_note()
         self.open(self.c)
-        self.assertFalse(self.page.evaluate("'only_in_a' in DATA.tables"))
         self.assertEqual(self.page.evaluate('NOTES.map(n => n.id)'), ['n-rel'])
         self.assertFalse(self.page.evaluate('isConfigDirty'))
         # and each page still restores its own
         self.open(self.a)
-        self.assertTrue(self.page.evaluate("'only_in_a' in DATA.tables"))
+        self.assertIn('my note', self.page.evaluate('NOTES.map(n => n.text)'))
 
     # (d) ------------------------------------------------------------------
     def test_unexported_edit_reload_is_dirty_and_export_makes_it_clean(self):
@@ -228,7 +282,7 @@ class TestDraftsV2(unittest.TestCase):
         self.page.evaluate('''(p) => {
             for (let i = 0; i < 8; i++) {
                 localStorage.setItem(p + 'old' + i, JSON.stringify({v: 2, base: 'old' + i, dirty: true,
-                    savedAt: '2020-01-0' + (i + 1) + 'T00:00:00.000Z', notes: [], groups: [], proposed: {tables: {}, columns: {}}}));
+                    savedAt: '2020-01-0' + (i + 1) + 'T00:00:00.000Z', notes: [], groups: []}));
             }
         }''', prefix)
         self.add_global_note()

@@ -622,14 +622,12 @@
             <ol>
               <li>現行の <code>src/erdscope/*</code> とテスト</li>
               <li><code>tools/build_single_file.py</code> の組み立て順</li>
-              <li>OpenWikiのアーキテクチャ説明</li>
               <li>過去の作業指示書・計画書</li>
             </ol>
           </div>
           <div class="card">
             <h3>現在地について</h3>
             <p>
-              OpenWikiの内容は2026年7月時点のもので、0.14.0の配線・レイアウト変更と、0.15.0の<code>--lint</code>・<code>--diff-html</code>はまだ載っていません。
               実装の細かな挙動と境界条件は
               <a href="https://github.com/orapli/erdscope/blob/main/src/erdscope/viewer.html">viewer.html</a> と
               <a href="https://github.com/orapli/erdscope/blob/main/tests/test_e2e.py">test_e2e.py</a> を正としてください。
@@ -728,11 +726,6 @@ python3 docs/gen_demo.py                    # docs/demo.htmlを再生成</code><
             <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/ir.py">src/erdscope/ir.py</a>
             <p class="why"><code>ProviderResult</code>、association provenance、viewer向けlegacy flagの最小契約です。短いので全読します。</p>
             <div class="question"><code>db_fk</code> / <code>declared</code> / <code>manual</code> / <code>inferred</code> の由来を説明できる。</div>
-          </article>
-          <article class="card file-card">
-            <a class="file" href="https://github.com/orapli/erdscope/blob/main/openwiki/domain/schema-merge.md">openwiki/domain/schema-merge.md</a>
-            <p class="why">physicalとlogicalの権限、疎なfragment、関連の同一性、config操作の意図を先に言葉で読みます。</p>
-            <div class="question">「後から来た入力が常に全部勝つ」わけではない理由が分かる。</div>
           </article>
           <article class="card file-card">
             <a class="file" href="https://github.com/orapli/erdscope/blob/main/src/erdscope/merge.py">src/erdscope/merge.py</a>
@@ -880,7 +873,7 @@ python3 -m unittest tests.test_build -v</code></pre>
             <tr><td>6-D</td><td><code>edgeCard()</code>〜<code>routeAllEdges()</code>〜<code>drawEdge()</code></td><td>straight-first routing、図全体のlane routing、marker、through label、self loop。</td></tr>
             <tr><td>6-E</td><td>selection〜details/undo</td><td>選択、focus、ban/promote、notes、undo/redo。</td></tr>
             <tr><td>6-F</td><td><code>buildExportSvg()</code>〜PNG</td><td>画面とexportの経路・marker・group再利用。</td></tr>
-            <tr><td>6-G</td><td>Schema Grid〜proposed schema / config export</td><td>表形式の探索、notes、ToBe編集、永続化、Discard、Config/HTML export。</td></tr>
+            <tr><td>6-G</td><td>Schema Grid〜config export</td><td>表形式の探索、notesの編集、永続化、Discard、Config/HTML export。</td></tr>
             <tr><td>6-H</td><td>drag〜control sync / views / share</td><td>incident edgeだけの再描画、UIイベント、views/share/state。</td></tr>
           </tbody>
         </table>
@@ -957,7 +950,7 @@ python3 -m unittest tests.test_build -v</code></pre>
           <li><code>TestLaneRouting</code> — 図全体の配線、laneの分離、作業量の上限</li>
           <li><code>TestAutoTidyLayoutQuality</code> — groupとresidual overlapの難所</li>
           <li><code>TestClientJS</code> — 選択、drag、align、viewportの横断回帰</li>
-          <li><code>TestSchemaGridModal</code> と <code>test_schema_grid</code> / <code>test_notes</code> / <code>test_proposed_schema</code> — 表形式UI、編集、永続化、export</li>
+          <li><code>TestSchemaGridModal</code> と <code>test_schema_grid</code> / <code>test_notes</code> / <code>test_config_export</code> — 表形式UI、編集、永続化、export</li>
           <li><code>test_diff_html</code> の <code>TestDiffPage</code> — 差分の図の表示範囲と操作</li>
         </ol>
 
@@ -1039,7 +1032,7 @@ git diff --check</code></pre>
             <li><strong>状態と表示</strong><span><code>DATA</code> → <code>getDisplayTables()</code> / <code>getDisplayEdges()</code></span></li>
             <li><strong>配置</strong><span><code>calcSize()</code> → <code>layoutAll()</code> → Layout 3クラスのE2E</span></li>
             <li><strong>経路</strong><span><code>edgeCard()</code> → <code>routeAllEdges()</code> → <code>drawEdge()</code> → <code>TestEdgeRouting</code> / <code>TestLaneRouting</code></span></li>
-            <li><strong>編集UI</strong><span>Schema Grid / notes / proposed schema → 専用contract tests</span></li>
+            <li><strong>編集UI</strong><span>Schema Grid / notes / config export → 専用contract tests</span></li>
             <li><strong>回帰</strong><span>drag / groups / export / persistence / discard E2E</span></li>
           </ul>
         </div>
@@ -1064,7 +1057,7 @@ git diff --check</code></pre>
         <div id="track-release" class="mode-panel" role="tabpanel" aria-labelledby="tab-release" hidden>
           <ul class="compact-list">
             <li><strong>共通基礎</strong><span>00 → 01 → 02 → 05</span></li>
-            <li><strong>運用</strong><span><a href="https://github.com/orapli/erdscope/blob/main/openwiki/operations-and-testing.md">operations-and-testing.md</a></span></li>
+            <li><strong>運用</strong><span><a href="https://github.com/orapli/erdscope/blob/main/.github/workflows/ci.yml">ci.yml</a></span></li>
             <li><strong>履歴</strong><span><code>CHANGELOG.md</code> とrelease workflow</span></li>
             <li><strong>成果物</strong><span>erd.py / docs demo / wheelの決定性</span></li>
             <li><strong>任意依存</strong><span>Playwright / openpyxl / PyYAML込みで再実行</span></li>
@@ -1075,7 +1068,6 @@ git diff --check</code></pre>
       <footer>
         <p>
           このページは人が保守する読解入口です。実装変更で責任境界や推奨順が変わったら、この文書を更新してください。
-          自動生成OpenWikiページではないため、通常のソースドキュメントとしてレビュー対象にできます。
         </p>
       </footer>
     </main>

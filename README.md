@@ -78,7 +78,6 @@ groups from the config. [Tested versions and limits](https://orapli.github.io/er
 - **Find your way:** search, focus on what a table touches, hide the rest, and share a link to the view.
 - **Review the design:** `--lint` marks missing primary keys, unindexed foreign keys, and more on the diagram.
 - **Explain it:** attach notes to tables and relations, and draw groups around a domain.
-- **Plan changes:** sketch proposed tables and columns in the browser and export them.
 - **Hand it over:** PNG, SVG, an [Excel workbook](https://orapli.github.io/erdscope/manual.html#exports), Mermaid, DBML, PlantUML, or a
   [short summary for AI tools](https://orapli.github.io/erdscope/recipes.html#r3).
 

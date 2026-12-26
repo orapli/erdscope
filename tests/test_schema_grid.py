@@ -38,8 +38,8 @@ class TestSchemaGridContract(unittest.TestCase):
     def test_schema_grid_elements_and_buttons_exist(self):
         self.assertIn('id="schema-grid-modal"', self.html)
         self.assertIn('id="btn-grid-modal"', self.html)
-        self.assertIn('id="btn-grid-copy"', self.html)
-        self.assertIn('id="btn-grid-csv"', self.html)
+        self.assertIn('id="btn-grid-tsv-copy"', self.html)
+        self.assertIn('id="btn-grid-csv-dl"', self.html)
         self.assertIn('id="btn-grid-mode-compact"', self.html)
         self.assertIn('id="btn-grid-mode-detailed"', self.html)
         self.assertIn('id="grid-search-scope"', self.html)
