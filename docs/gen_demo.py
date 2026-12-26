@@ -192,57 +192,73 @@ args = SimpleNamespace(output=str(ROOT / 'docs' / 'index.html'),
 # Phase 1 mirrors that exactly with the RAW GROUPS list.
 erd._finish(tables, args, 'demo_shop', notes=NOTES, notes_label='demo',
             groups=GROUPS, groups_label='demo')
+
+# The hosted page is where most people meet erdscope, so unlike a generated
+# diagram it says what it is: to search engines and link previews in the head,
+# to visitors with a link to the project next to the title.
+SITE = 'https://orapli.github.io/erdscope/'
+PAGE_TITLE = 'erdscope live demo: an interactive ER diagram in one HTML file'
+PAGE_DESC = ('Explore a sample shop schema. erdscope turns MySQL, PostgreSQL, SQLite, Rails, Prisma, '
+             'Django, SQLAlchemy or Laravel into one self-contained HTML file like this one.')
+HEAD = f"""<title>{PAGE_TITLE}</title>
+<meta name="description" content="{PAGE_DESC}">
+<link rel="canonical" href="{SITE}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{SITE}">
+<meta property="og:title" content="{PAGE_TITLE}">
+<meta property="og:description" content="{PAGE_DESC}">
+<meta property="og:image" content="{SITE}img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+#demo-cta{{padding:4px 10px;border-radius:5px;background:#3b82f6;color:#fff;font-size:12px;
+  font-weight:600;text-decoration:none;white-space:nowrap}}
+#demo-cta:hover{{background:#2563eb}}
+</style>"""
+CTA = ('<h1>demo_shop — ERD</h1>\n  <a id="demo-cta" href="https://github.com/orapli/erdscope#readme" '
+       'target="_blank" rel="noopener">Use it on your schema ↗</a>')
+out = ROOT / 'docs' / 'index.html'
+html = out.read_text(encoding='utf-8')
+for old, new in (('<title>demo_shop — ERD</title>', HEAD), ('<h1>demo_shop — ERD</h1>', CTA)):
+    if html.count(old) != 1:
+        sys.exit(f'gen_demo.py: expected exactly one {old} in the generated page')
+    html = html.replace(old, new)
+out.write_text(html, encoding='utf-8', newline='\n')
 print('demo written to docs/index.html', file=sys.stderr)
 
-# README's screenshot used to be a hand-exported SVG that this script never
-# touched, so it silently drifted out of sync with the actual UI every time
-# the demo was regenerated. Regenerate docs/screenshot.png here too, right
-# from the file this script just wrote, so the two can never diverge again.
-# Soft dependency on Playwright (same pattern as tests/test_e2e.py) — skip
-# with a note rather than fail if it's not installed.
+# The README screenshot and the link-preview image are taken from the file this
+# script just wrote, so they can't drift from the actual UI. Soft dependency on
+# Playwright (same pattern as tests/test_e2e.py) — skip with a note if missing.
 try:
-    from playwright.sync_api import sync_playwright
     import base64
+    from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={'width': 1400, 'height': 1000})
-        page.goto((ROOT / 'docs' / 'index.html').resolve().as_uri())
+        page = browser.new_page(viewport={'width': 1440, 'height': 900},
+                                device_scale_factor=2, color_scheme='light')
+        page.goto(out.resolve().as_uri())
         page.wait_for_function('typeof nodePos.users !== "undefined"')
-        page.wait_for_timeout(300)
-        # rasterizePNGBlob()'s own logic, but with an explicit white
-        # background fill instead of transparency — a README screenshot
-        # should look right regardless of the viewer's page background,
-        # unlike a user-triggered export meant to be composed elsewhere
-        data_url = page.evaluate('''async () => {
-            const built = buildExportSvg();
-            const MAX_DIM = 8000;
-            const scale = Math.max(0.1, Math.min(2, MAX_DIM/built.vw, MAX_DIM/built.vh));
-            const W = Math.ceil(built.vw*scale), H = Math.ceil(built.vh*scale);
-            built.svg.setAttribute('width', W); built.svg.setAttribute('height', H);
-            const svgStr = new XMLSerializer().serializeToString(built.svg);
-            const blob = new Blob([svgStr], {type:'image/svg+xml;charset=utf-8'});
-            const url = URL.createObjectURL(blob);
-            return await new Promise(resolve => {
-                const img = new Image();
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = W; canvas.height = H;
-                    const ctx = canvas.getContext('2d');
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(0, 0, W, H);
-                    ctx.drawImage(img, 0, 0, W, H);
-                    URL.revokeObjectURL(url);
-                    resolve(canvas.toDataURL('image/png'));
-                };
-                img.src = url;
-            });
-        }''')
+        page.add_style_tag(content='#demo-cta{display:none}')
+        page.click('.er-node[data-name="orders"]')
+        page.wait_for_timeout(400)
+        shot = page.screenshot(path=str(ROOT / 'docs' / 'screenshot.png'))
+        print('demo written to docs/screenshot.png', file=sys.stderr)
+
+        card = browser.new_page(viewport={'width': 1200, 'height': 630})
+        card.set_content(f"""<body style="margin:0;height:630px;overflow:hidden;background:#0f172a;
+            color:#f8fafc;font-family:system-ui,sans-serif;box-sizing:border-box;padding:48px 60px">
+            <div style="font-size:60px;font-weight:700;letter-spacing:-1px">erdscope</div>
+            <div style="font-size:31px;margin:8px 0 36px;color:#cbd5e1">Your database or code as one interactive ER diagram</div>
+            <img src="data:image/png;base64,{base64.b64encode(shot).decode()}"
+              style="width:1080px;border-radius:10px;display:block"></body>""")
+        card.wait_for_function('document.images[0].complete')
+        (ROOT / 'docs' / 'img').mkdir(exist_ok=True)
+        card.screenshot(path=str(ROOT / 'docs' / 'img' / 'social.png'))
+        print('demo written to docs/img/social.png', file=sys.stderr)
         browser.close()
-    _, encoded = data_url.split(',', 1)
-    (ROOT / 'docs' / 'screenshot.png').write_bytes(base64.b64decode(encoded))
-    print('demo written to docs/screenshot.png', file=sys.stderr)
 except ImportError:
-    print('playwright not installed — skipping docs/screenshot.png '
+    print('playwright not installed — skipping the screenshots '
           '(pip install playwright && playwright install chromium)', file=sys.stderr)
 except Exception as e:
     # Browser present but unlaunchable (e.g. sandbox / OS-permission error in a
@@ -250,5 +266,5 @@ except Exception as e:
     # regen — index.html was already written above. Sol's re-review flagged the
     # full-suite byte-identical test failing here only because a launch error
     # escaped instead of being skipped like a missing Playwright would be.
-    print(f'skipping docs/screenshot.png — browser unavailable '
+    print(f'skipping the screenshots — browser unavailable '
           f'({type(e).__name__}: {e})', file=sys.stderr)

@@ -37,7 +37,7 @@ def new_page(browser, url=DEMO_URL):
     page = ctx.new_page()
     page.goto(url)
     page.wait_for_selector('.er-node')
-    page.locator('#legend-toggle').click()
+    page.add_style_tag(content='#demo-cta{display:none}')  # only on the hosted page
     page.wait_for_timeout(250)
     return ctx, page
 

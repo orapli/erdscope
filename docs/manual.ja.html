@@ -829,8 +829,8 @@ Associations として持つ側</strong> — <code>belongs_to</code> なら FK �
 <code>has_and_belongs_to_many</code>）を取ります。関連に
 <strong>一致しない</strong>場合も、<strong>複数一致</strong>する場合も、メモの <code>id</code> を含む
 ハードエラーになります — どの関連を指しているかをサイレントに推測することはありません。</li>
-<li><strong><code>global</code></strong> — <code>{ type: global }</code>。図の凡例／概要パネルに
-表示され、どのテーブルがチェック/非表示になっていても常に表示されます。</li>
+<li><strong><code>global</code></strong> — <code>{ type: global }</code>。図の凡例と、テーブルを選択していないときの右ペインの
+スキーマ概要に表示されます。どのテーブルがチェック/非表示になっていても変わりません。</li>
 </ul>
 <p>
 <strong>検証は2段階</strong>です。上の <code>tables:</code> と同様に、構文は設定の読み込み時にチェックされます
@@ -994,11 +994,16 @@ CLI については触れません。読みながら<a href="https://orapli.gith
 <h3 id="viewer-panes">ペイン <a class="anchor-link" href="#viewer-panes">#</a></h3>
 <p>ページは3つのペインで構成されています: <strong>Tables</strong>（左 — チェックボックス付きの
 テーブル一覧と検索）、<strong>diagram</strong>（中央の図）、<strong>Details</strong>（右 —
-選択中の対象のカラム・インデックス・関連）です。</p>
+選択中の対象のカラム・インデックス・関連）です。何も選択していないときの右ペインには、
+<strong>スキーマ概要</strong>（規模、関連の多いテーブル、<code>--lint</code> の指摘、<code>global</code> メモ）が表示されます。
+テーブル名をクリックすると、図のその場所へ移動します。</p>
 <ul>
 <li><strong>リサイズ</strong> — サイドペインと図の間にある細い区切り線をドラッグします（幅は140px〜560pxの範囲に制限されます）。</li>
 <li><strong>折りたたみ / 展開</strong> — ペインのタイトルバーにある ◀/▶ ボタンで折りたたみ、その端に現れる小さなタブから再表示できます。</li>
 <li>ペイン幅と折りたたみ状態は、次にこの図を開いたときのためにブラウザに記憶されます。</li>
+<li><strong>Legend / Controls</strong>（図の左上）に、線の意味と操作方法があります。最初は閉じていて、クリックすると開きます。</li>
+<li><strong>スマートフォン</strong>（幅760px以下）では、図が画面いっぱいに表示されます。左端のタブからテーブル一覧を開き、テーブルをタップすると下から詳細が開きます。ツールバーと上部バーは横にスクロールできます。</li>
+<li><strong>タッチ操作</strong> — ドラッグで移動、ピンチで拡大/縮小、タップで選択、ダブルタップでフォーカス。テーブルを動かすときは、一度タップしてからドラッグします。</li>
 </ul>
 
 <h3 id="viewer-focus">フォーカスと探索 <a class="anchor-link" href="#viewer-focus">#</a></h3>
@@ -1233,9 +1238,8 @@ Config JSON のエクスポートはこれをさらに悪化させます: 提案
 </table>
 
 <h3 id="viewer-dark">ダークモード <a class="anchor-link" href="#viewer-dark">#</a></h3>
-<p><code>🌙</code> ツールバーボタンで図のダークモードを切り替えます。これは手動での切り替えのみです —
-ビューアは OS/ブラウザのカラースキームを自動的には追従しません — 選択内容は次回開いたときのために
-ブラウザに記憶されます。エクスポート（PNG/SVG）は、現在どちらのモードで見ていても常にライトパレットで
+<p><code>🌙</code> ツールバーボタンで図のダークモードを切り替えます。ボタンを押すまでは
+OS/ブラウザのカラースキームに従います。押した後は、その選択がこの図の設定としてブラウザに記憶されます。エクスポート（PNG/SVG）は、現在どちらのモードで見ていても常にライトパレットで
 描画されます。</p>
 <img class="shot" loading="lazy" src="img/darkmode.png" alt="ビューアのダークモード全景。3ペインすべてが暗色になり、右ペインの orders 詳細ではバッジや設計メモも暗色配色で表示されている">
 <p class="cap"><code>🌙</code> トグルによるダークモード — 図と両ペイン、バッジ、設計メモまで配色が切り替わります（このマニュアルのテーマとは独立した、ビューア自身の設定です）。</p>

@@ -3,11 +3,26 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>demo_shop — ERD</title>
+<title>erdscope live demo: an interactive ER diagram in one HTML file</title>
+<meta name="description" content="Explore a sample shop schema. erdscope turns MySQL, PostgreSQL, SQLite, Rails, Prisma, Django, SQLAlchemy or Laravel into one self-contained HTML file like this one.">
+<link rel="canonical" href="https://orapli.github.io/erdscope/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orapli.github.io/erdscope/">
+<meta property="og:title" content="erdscope live demo: an interactive ER diagram in one HTML file">
+<meta property="og:description" content="Explore a sample shop schema. erdscope turns MySQL, PostgreSQL, SQLite, Rails, Prisma, Django, SQLAlchemy or Laravel into one self-contained HTML file like this one.">
+<meta property="og:image" content="https://orapli.github.io/erdscope/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+#demo-cta{padding:4px 10px;border-radius:5px;background:#3b82f6;color:#fff;font-size:12px;
+  font-weight:600;text-decoration:none;white-space:nowrap}
+#demo-cta:hover{background:#2563eb}
+</style>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;
-  background:#f1f5f9;color:#1e293b;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+  background:#f1f5f9;color:#1e293b;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
 
 /* ── top bar ── */
 #topbar{height:44px;background:#1e293b;color:#f8fafc;display:flex;align-items:center;
@@ -20,13 +35,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-siz
 #topbar .ae-on{color:#93c5fd}
 #depth-ctrl{display:none;align-items:center;gap:4px;font-size:11px;color:#64748b}
 #depth-ctrl.visible{display:flex}
-#depth-ctrl span,#dir-ctrl span{color:#64748b;font-size:11px}
+#depth-ctrl span,#dir-ctrl span{color:#94a3b8;font-size:11px}
 #dir-ctrl{display:flex;align-items:center;gap:4px;font-size:11px;color:#64748b}
 .dep-btn{padding:2px 7px;font-size:11px;border:1px solid #334155;background:transparent;
   color:#94a3b8;border-radius:4px;cursor:pointer}
 .dep-btn:hover{border-color:#94a3b8;color:#f8fafc}
 .dep-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
-#info-bar{font-size:11px;color:#475569;white-space:nowrap}
+#info-bar{font-size:11px;color:#94a3b8;white-space:nowrap}
 #view-sel{background:#0f172a;color:#cbd5e1;border:1px solid #334155;border-radius:4px;
   font-size:11px;padding:2px 4px;max-width:150px}
 .tb-btn{background:transparent;color:#94a3b8;border:1px solid #334155;border-radius:4px;
@@ -98,6 +113,7 @@ body.diffmode .schema-out,body.diffmode #config-dirty-badge,body.diffmode #btn-g
 #left-controls button{flex:1;min-width:0;padding:4px 5px;font-size:10px;border:1px solid #e2e8f0;
   background:#f8fafc;border-radius:4px;cursor:pointer;color:#475569;white-space:nowrap}
 #left-controls button:hover{background:#e2e8f0}
+body:not(.focus-mode) #btn-unfocus{display:none}
 #search-box{padding:6px 8px;border-bottom:1px solid #f1f5f9;flex-shrink:0;
   display:flex;align-items:center;gap:2px;border:1px solid transparent}
 #search-box input{flex:1;min-width:0;padding:4px 8px;font-size:12px;border:1px solid #e2e8f0;
@@ -175,7 +191,7 @@ body.dark .table-item.word-hit label{box-shadow:inset 3px 0 0 #fbbf24}
   background-image:linear-gradient(rgba(148,163,184,.13) 1px,transparent 1px),
     linear-gradient(90deg,rgba(148,163,184,.13) 1px,transparent 1px);
   background-size:24px 24px}
-#er-svg{width:100%;height:100%;cursor:grab;display:block}
+#er-svg{width:100%;height:100%;cursor:grab;display:block;touch-action:none}
 #er-svg.panning{cursor:grabbing}
 #er-svg.node-drag{cursor:grabbing}
 .snap-guide{stroke:#ef4444;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
@@ -189,7 +205,7 @@ body.dark .snap-guide{stroke:#f87171}
   border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;
   font-size:13px;color:#475569;box-shadow:0 1px 3px rgba(0,0,0,.08);white-space:nowrap}
 .diag-btn:hover{background:#f1f5f9}
-.diag-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.diag-btn.active{background:#dbeafe;border-color:#93c5fd;color:#1d4ed8}
 .diag-btn:disabled{opacity:.4;cursor:not-allowed}
 .diag-btn:disabled:hover{background:white}
 #colmode-group,#namemode-group,#layout-orient-group,.seg-group{display:flex;box-shadow:0 1px 3px rgba(0,0,0,.08);border-radius:6px}
@@ -315,6 +331,25 @@ body.focus-mode #table-list input[type=checkbox]{opacity:.35}
   display:flex;flex-direction:column;overflow:hidden;min-height:0}
 #table-details{flex:1;overflow-y:auto;padding:12px;min-height:0}
 .empty-state{color:#94a3b8;font-size:12px;text-align:center;margin-top:40px;line-height:1.8}
+/* ── schema overview: the right pane while nothing is selected ── */
+.ov-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ov-stat{padding:8px 10px;border-radius:6px;background:#f8fafc}
+.ov-num{font-size:20px;font-weight:700;color:#1e293b;line-height:1.2;font-variant-numeric:tabular-nums}
+.ov-lbl{font-size:10px;color:#64748b}
+.ov-row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;width:100%;padding:4px 6px;border:none;
+  border-radius:4px;background:none;color:#334155;text-align:left;cursor:pointer;font:11px 'SF Mono','Fira Code',monospace}
+.ov-row:hover{background:#f1f5f9}
+.ov-row .ov-name{overflow-wrap:anywhere}
+.ov-row .ov-cnt{color:#64748b}
+.ov-bar{grid-column:1/-1;height:3px;border-radius:2px;background:#3b82f6}
+.ov-hint{margin-top:16px;font-size:11px;line-height:1.6;color:#64748b}
+.ov-made{display:inline-block;margin-top:14px;font-size:10px;color:#64748b;text-decoration:none}
+.ov-made:hover{text-decoration:underline}
+body.dark .ov-stat{background:#1e293b}
+body.dark .ov-num{color:#e2e8f0}
+body.dark .ov-row{color:#cbd5e1}
+body.dark .ov-row:hover{background:#1e293b}
+body.dark .ov-lbl,body.dark .ov-row .ov-cnt,body.dark .ov-hint,body.dark .ov-made{color:#94a3b8}
 .detail-name{font-size:15px;font-weight:700;font-family:'SF Mono','Fira Code',monospace;
   color:#1e293b;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid #1e293b;word-break:break-all}
 .word-mark{background:#fde68a;color:#713f12;border-radius:2px;padding:0 1px}
@@ -501,7 +536,7 @@ body.dark #center-pane{background:#0b1220;
     linear-gradient(90deg,rgba(148,163,184,.07) 1px,transparent 1px)}
 body.dark #legend,body.dark .diag-btn,body.dark .expand-tab{background:#0f172a;border-color:#334155;color:#cbd5e1}
 body.dark .diag-btn:hover{background:#1e293b}
-body.dark .diag-btn.active{background:#3b82f6;border-color:#3b82f6;color:#fff}
+body.dark .diag-btn.active{background:#1e3a5f;border-color:#3b82f6;color:#bfdbfe}
 body.dark .diag-btn:disabled:hover{background:#0f172a}
 body.dark #max-rows{background:#0f172a;color:#cbd5e1}
 body.dark #focus-bar{background:#172554;border-color:#3b82f6;color:#bfdbfe}
@@ -553,6 +588,44 @@ body.dark .er-node.ring-3 .n-hdr{fill:#525f78}
 body.dark .er-node.sel .n-hdr,body.dark .er-node.center .n-hdr{fill:#3b82f6}
 body.dark .er-edge .e-lbg{fill:#0b1220}
 body.dark .divider:hover,body.dark .divider.dragging{background:#1d4ed8}
+
+/* ── small screens: the diagram gets the full width, the table list slides in
+   from the left and the details come up from the bottom. The width is also in
+   the script (smallScreen). ── */
+@media (max-width:760px){
+  #topbar{gap:8px;padding:0 10px;overflow-x:auto;scrollbar-width:none}
+  #topbar>*{flex-shrink:0}
+  #topbar h1{max-width:48vw;overflow:hidden;text-overflow:ellipsis}
+  #main{position:relative}
+  .divider{display:none}
+  #left-pane,#right-pane{position:absolute;bottom:0;left:0;z-index:20;box-shadow:0 0 24px rgba(15,23,42,.28)}
+  #left-pane{top:0;width:min(300px,84vw)!important}
+  #right-pane{right:0;width:auto!important;height:min(56%,460px);border-left:none;border-radius:14px 14px 0 0}
+  .collapse-btn{min-width:40px;min-height:32px;font-size:0}
+  .collapse-btn::after{content:'✕';font-size:15px}
+  .expand-tab{width:28px;height:60px;font-size:12px}
+  .table-item label{padding:8px 10px}
+  .table-item .hide-btn{visibility:visible;padding:6px}
+  #left-controls button{padding:8px 5px}
+  /* iOS zooms the page in on a focused input below 16px */
+  input[type=text],textarea,select{font-size:16px!important}
+  #diagram-toolbar{left:0;right:0;bottom:0;padding:8px 10px;flex-wrap:nowrap;justify-content:flex-start;
+    overflow-x:auto;scrollbar-width:none;background:rgba(248,250,252,.92);border-top:1px solid #e2e8f0}
+  #diagram-toolbar>*{flex-shrink:0}
+  #zoom-group{order:-1}
+  .diag-btn{height:36px;min-width:36px}
+  #layout-orient-group .lo-label{height:36px}
+  #word-search-box{height:36px;margin-right:0}
+  /* fixed: the scrolling toolbar would clip them */
+  .tb-popup{position:fixed;left:10px;right:10px;bottom:62px;max-height:70vh;max-height:70dvh;overflow-y:auto;z-index:30}
+  #focus-bar .fb-hint{display:none}
+  #toast{bottom:70px;max-width:92vw}
+  .modal-dialog{width:100vw;height:100vh;height:100dvh;border-radius:0}
+  body.dark #diagram-toolbar{background:rgba(11,18,32,.92);border-color:#334155}
+}
+@media (pointer:coarse){
+  #er-svg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+}
 
 /* ── print ── */
 @media print{
@@ -948,6 +1021,7 @@ body.dark .badge-proposed {
 <body>
 <div id="topbar">
   <h1>demo_shop — ERD</h1>
+  <a id="demo-cta" href="https://github.com/orapli/erdscope#readme" target="_blank" rel="noopener">Use it on your schema ↗</a>
   <span class="sep"></span>
   <select id="view-sel" title="Load a saved view"><option value="">Views...</option></select>
   <button id="view-save" class="tb-btn" title="Save the current view (checks, bans, positions, expansion settings) under a name">💾 Save</button>
@@ -1019,8 +1093,8 @@ body.dark .badge-proposed {
       </defs>
       <g id="er-main"></g>
     </svg>
-    <div id="legend">
-      <div id="legend-head"><span>Legend / Controls</span><button id="legend-toggle" title="Collapse/expand the legend">▾</button></div>
+    <div id="legend" class="collapsed">
+      <div id="legend-head"><span>Legend / Controls</span><button id="legend-toggle" title="Collapse/expand the legend">▸</button></div>
       <div id="legend-body">
         <div class="lr"><svg class="lsvg" width="30" height="12" viewBox="0 0 30 12"><path d="M2 6 H20 M7 2 V10 M28 6 L20 2 M28 6 L20 10 M28 6 L20 6" stroke="#64748b" stroke-width="1.2" fill="none"/></svg>one to many</div>
         <div class="lr"><svg class="lsvg" width="30" height="12" viewBox="0 0 30 12"><path d="M2 6 H28 M7 2 V10 M23 2 V10" stroke="#64748b" stroke-width="1.2" fill="none"/></svg>one to one</div>
@@ -1087,7 +1161,7 @@ body.dark .badge-proposed {
         <button class="diag-btn" id="btn-autolayout" title="Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change">Auto-tidy</button>
       </div>
       <div class="tb-sep"></div>
-      <div class="tb-group">
+      <div class="tb-group" id="zoom-group">
         <button class="diag-btn" id="btn-zoom-in" title="Zoom in">+</button>
         <button class="diag-btn" id="btn-zoom-out" title="Zoom out">−</button>
         <button class="diag-btn" id="btn-zoom-100" title="Zoom to 100% (text at natural size)">1:1</button>
@@ -1166,6 +1240,11 @@ body.dark .badge-proposed {
           <div class="help-row"><span>Multi-select</span><span class="help-k">Shift+click / Shift+drag</span></div>
           <div class="help-row"><span>Move a whole group</span><span class="help-k">drag its title</span></div>
           <div class="tb-popup-sep"></div>
+          <div class="tb-popup-caption">Touch</div>
+          <div class="help-row"><span>Pan / zoom</span><span class="help-k">drag / pinch</span></div>
+          <div class="help-row"><span>Details / focus a table</span><span class="help-k">tap / double-tap</span></div>
+          <div class="help-row"><span>Move</span><span class="help-k">tap, then drag table</span></div>
+          <div class="tb-popup-sep"></div>
           <div class="tb-popup-caption">Keyboard</div>
           <div class="help-row"><span>Close menu / clear search / exit focus / deselect</span><span class="help-k">Esc</span></div>
           <div class="help-row"><span>Undo / redo layout</span><span class="help-k">Ctrl/Cmd+Z / +Shift+Z</span></div>
@@ -1181,7 +1260,7 @@ body.dark .badge-proposed {
 
   <div id="right-pane">
     <div class="pane-title"><button class="collapse-btn" id="collapse-right" title="Collapse right pane">▶</button><span>Details</span></div>
-    <div id="table-details"><div class="empty-state">Click a table<br>to see its details</div></div>
+    <div id="table-details"></div>
   </div>
 </div>
 
@@ -1898,8 +1977,6 @@ function applyDiffScope(scope){
 function initDiffBar(){
   if(!DIFF) return;
   document.body.classList.add('diffmode');
-  document.getElementById('legend').classList.add('collapsed'); // leave the changes in view
-  document.getElementById('legend-toggle').textContent='▸';
   // an earlier report's column mode must not hide changed columns either
   colMode=0; colOverride={};
   // tall tables open at their first change
@@ -3339,11 +3416,13 @@ function fitView() {
   if (!isFinite(x0)) return;
   const gW=x1-x0, gH=y1-y0;
   const top=DIFF ? document.getElementById('diff-bar').offsetHeight : 0; // it covers the canvas
+  // so does the toolbar, which wraps to more rows on a narrow window
+  const bottom=Math.min(document.getElementById('diagram-toolbar').offsetHeight+12, R.height*.3);
   // Allow more zoom for small focused views
   const maxZoom = tables.length<=3 ? 4.0 : tables.length<=8 ? 2.5 : tables.length<=20 ? 1.8 : 1.4;
-  vs = Math.min(maxZoom, Math.min(R.width/gW, (R.height-top)/gH)) * 0.92;
+  vs = Math.min(maxZoom, Math.min(R.width/gW, (R.height-top-bottom)/gH)) * 0.92;
   vx = (R.width  - gW*vs)/2 - x0*vs;
-  vy = top + (R.height - top - gH*vs)/2 - y0*vs;
+  vy = top + (R.height - top - bottom - gH*vs)/2 - y0*vs;
   setTransform();
 }
 
@@ -3836,6 +3915,7 @@ function drawNode(parent, name, displaySet) {
     if(dragMoved){ dragMoved=false; return; } // end of a drag, not a click
     if(e.shiftKey||e.ctrlKey||e.metaKey) toggleSelect(name);
     else selectOnly(name);
+    revealDetails(name);
   });
   g.addEventListener('dblclick', e => {
     e.stopPropagation();
@@ -4626,6 +4706,7 @@ function locateTable(name){
   setTransform();
   selectOnly(name);
   renderTableList();
+  revealDetails(name);
   flashNode(name);
 }
 
@@ -4795,7 +4876,7 @@ function renderTableList(){
       glbl.innerHTML=`🌐 <span class="note-hit">📝 global note: ${escMark(globalHits[0].title||globalHits[0].text)}</span>`;
       glbl.title='Click to open the legend and view the global note(s)';
       glbl.addEventListener('click', ()=>{
-        document.getElementById('legend').classList.remove('collapsed');
+        setLegendCollapsed(false);
       });
       gitem.appendChild(glbl);
       list.appendChild(gitem);
@@ -4997,13 +5078,58 @@ document.getElementById('hidden-clear').addEventListener('click', () => {
   showDetails();
 });
 
+// What the right pane shows while no table is selected: the size of the schema,
+// where to start reading, and the notes about the schema as a whole.
+function renderSchemaOverview(el){
+  const names=allTables(), edges=getDisplayEdges(names);
+  const near={};
+  names.forEach(n=>{ near[n]=0; });
+  edges.forEach(e=>{ if(e.source!==e.target){ near[e.source]++; near[e.target]++; } });
+  const hubs=names.filter(n=>near[n]).sort((a,b)=>near[b]-near[a]||(a<b?-1:1)).slice(0,5);
+  const cols=names.reduce((sum,n)=>sum+(DATA.tables[n].columns||[]).length, 0);
+  const flagged=names.filter(n=>DATA.tables[n].lint);
+  const stat=(n,label)=>`<div class="ov-stat"><div class="ov-num">${n.toLocaleString('en-US')}</div><div class="ov-lbl">${label}</div></div>`;
+  const row=(n,right,bar='')=>`<button type="button" class="ov-row" data-goto="${esc(n)}"><span class="ov-name">${esc(n)}</span><span class="ov-cnt">${right}</span>${bar}</button>`;
+  let h='<div class="sec-title" style="margin-top:0">Schema overview</div><div class="ov-stats">'
+    +stat(names.length,'tables')+stat(cols,'columns')+stat(edges.length,'related pairs')
+    +stat(names.filter(n=>DATA.tables[n].comment).length,'tables with a comment')+'</div>';
+  if(hubs.length) h+='<div class="sec-title">Most connected tables</div>'
+    +hubs.map(n=>row(n, near[n], `<span class="ov-bar" style="width:${near[n]/near[hubs[0]]*100}%"></span>`)).join('');
+  if(flagged.length) h+=`<div class="sec-title">Lint findings (${flagged.length} ${flagged.length===1?'table':'tables'})</div>`
+    +flagged.sort((a,b)=>(lintLevel(DATA.tables[b])==='warning')-(lintLevel(DATA.tables[a])==='warning')).slice(0,8)
+      .map(n=>row(n, `<span class="diff-tag lint-${lintLevel(DATA.tables[n])}">${DATA.tables[n].lint.length}</span>`)).join('');
+  const gs=NOTES.filter(n=>n.scope==='global');
+  if(gs.length) h+='<div class="sec-title">Design notes</div><div class="note-list">'+gs.map(noteBlockHtml).join('')+'</div>';
+  h+='<div class="ov-hint">Click a table to see its details. Double-click it to show only the tables related to it.</div>'
+    +'<a class="ov-made" href="https://github.com/orapli/erdscope" target="_blank" rel="noopener">Made with erdscope ↗</a>';
+  el.innerHTML=h;
+  el.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>locateTable(b.dataset.goto)));
+  wireNoteActions(el);
+}
+function wireNoteActions(el){
+  el.querySelectorAll('[data-note-edit]').forEach(a=>{
+    a.addEventListener('click', e=>{
+      e.stopPropagation();
+      const nid=a.getAttribute('data-note-edit');
+      const n=NOTES.find(item=>ensureNoteId(item)===nid);
+      if(n) openNoteModal(n);
+    });
+  });
+  el.querySelectorAll('[data-note-delete]').forEach(a=>{
+    a.addEventListener('click', e=>{
+      e.stopPropagation();
+      deleteNote(a.getAttribute('data-note-delete'));
+    });
+  });
+}
+
 // ── Right pane ─────────────────────────────────────────────────────────────
 function showDetails(){
   const el=document.getElementById('table-details');
   if(selectedTables.size>=2){ renderMultiSelectDetails(el); return; }
   const name = selectionAnchor && selectedTables.has(selectionAnchor)
     ? selectionAnchor : [...selectedTables][0];
-  if(!name||!DATA.tables[name]){el.innerHTML='<div class="empty-state">Click a table<br>to see its details</div>';return;}
+  if(!name||!DATA.tables[name]){ renderSchemaOverview(el); return; }
   const t=DATA.tables[name];
   const cols=t.columns||[], assocs=t.associations||[];
   // notes gating (Sol review finding 2): a stale selection can outlive its
@@ -5104,21 +5230,7 @@ function showDetails(){
   });
   // not-in-view targets: click to pull them into the diagram
   el.querySelectorAll('[data-add]').forEach(a=>a.addEventListener('click',()=>addTables([a.dataset.add])));
-  el.querySelectorAll('[data-note-edit]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-edit');
-      const n=NOTES.find(item=>ensureNoteId(item)===nid);
-      if(n) openNoteModal(n);
-    });
-  });
-  el.querySelectorAll('[data-note-delete]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-delete');
-      deleteNote(nid);
-    });
-  });
+  wireNoteActions(el);
   el.querySelector('#btn-add-table-note')?.addEventListener('click', e=>{
     e.stopPropagation();
     const tbl=e.currentTarget.getAttribute('data-add-note-table');
@@ -5212,21 +5324,7 @@ function renderGlobalNotes(){
   if(!gs.length){ box.innerHTML=''; box.style.display='none'; return; }
   box.style.display='';
   box.innerHTML='<div class="lgn-title">Design notes</div>'+gs.map(noteBlockHtml).join('');
-  box.querySelectorAll('[data-note-edit]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-edit');
-      const n=NOTES.find(item=>ensureNoteId(item)===nid);
-      if(n) openNoteModal(n);
-    });
-  });
-  box.querySelectorAll('[data-note-delete]').forEach(a=>{
-    a.addEventListener('click', e=>{
-      e.stopPropagation();
-      const nid=a.getAttribute('data-note-delete');
-      deleteNote(nid);
-    });
-  });
+  wireNoteActions(box);
 }
 
 // ── Multi-select: align / distribute panel ─────────────────────────────────
@@ -6059,6 +6157,76 @@ svg.addEventListener('wheel', e=>{
   setTransform();
 },{passive:false});
 
+// Touch: one finger pans, two pinch-zoom, a tap selects, a double-tap focuses. A
+// table that is already selected (or a group title) moves with the finger, by
+// replaying the gesture as the mouse drag above; on any other table the drag
+// pans, because on a phone tables cover most of the canvas.
+let touch=null, lastTap=null;
+function touchPan(t){ return {mode:'pan', x:t.clientX, y:t.clientY, vx, vy}; }
+function touchMouse(type, target, x, y){
+  target.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));
+}
+function touchPinch(ts){
+  const r=svg.getBoundingClientRect(), a=ts[0], b=ts[1];
+  return {x:(a.clientX+b.clientX)/2-r.left, y:(a.clientY+b.clientY)/2-r.top,
+    d:Math.max(1, Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY))};
+}
+svg.addEventListener('touchstart', e=>{
+  if(touch?.mode==='drag') touchMouse('mouseup', window, touch.x, touch.y);
+  if(e.touches.length>1){
+    const c=touchPinch(e.touches);
+    touch={mode:'pinch', d:c.d, s:vs, wx:(c.x-vx)/vs, wy:(c.y-vy)/vs};
+    return;
+  }
+  const node=e.target.closest('.er-node'), chip=e.target.closest('.grp-chip');
+  touch={...touchPan(e.touches[0]), mode:'tap',
+    name:e.target.closest('.n-mode') ? null : node?.dataset.name,
+    grab:chip || (node && selectedTables.has(node.dataset.name) ? node : null)};
+},{passive:true});
+svg.addEventListener('touchmove', e=>{
+  if(!touch) return;
+  if(touch.mode==='pinch'){
+    if(e.touches.length<2) return;
+    e.preventDefault();
+    const c=touchPinch(e.touches);
+    vs=Math.max(.06,Math.min(6,touch.s*c.d/touch.d));
+    vx=c.x-touch.wx*vs; vy=c.y-touch.wy*vs;
+    setTransform();
+    return;
+  }
+  const t=e.touches[0];
+  if(touch.mode==='tap'){
+    if(Math.hypot(t.clientX-touch.x, t.clientY-touch.y)<8) return;
+    touch.mode=touch.grab ? 'drag' : 'pan';
+    if(touch.grab) touchMouse('mousedown', touch.grab, touch.x, touch.y);
+  }
+  e.preventDefault();
+  if(touch.mode==='drag'){
+    touch.x=t.clientX; touch.y=t.clientY;
+    touchMouse('mousemove', window, touch.x, touch.y);
+  } else {
+    vx=touch.vx+t.clientX-touch.x; vy=touch.vy+t.clientY-touch.y;
+    setTransform();
+  }
+},{passive:false});
+function touchEnd(e){
+  if(!touch) return;
+  const {mode,name}=touch;
+  if(mode==='drag') touchMouse('mouseup', window, touch.x, touch.y);
+  // without this the browser follows up with mouse events and a click
+  if(mode!=='tap' && e.cancelable) e.preventDefault();
+  touch=e.touches.length ? touchPan(e.touches[0]) : null;
+  if(mode!=='tap' || e.type==='touchcancel'){ lastTap=null; return; }
+  if(name && lastTap?.name===name && e.timeStamp-lastTap.at<350){
+    e.preventDefault();
+    lastTap=null;
+    hidePanes();
+    focusedTable===name ? clearFocus() : focusTable(name);
+  } else lastTap={name, at:e.timeStamp};
+}
+svg.addEventListener('touchend', touchEnd);
+svg.addEventListener('touchcancel', touchEnd);
+
 svg.addEventListener('click', e=>{
   if(marqueeJustSelected){ marqueeJustSelected=false; return; } // end of a marquee, not a click
   // shift is "additive" everywhere else (shift-click a node adds it rather
@@ -6066,7 +6234,7 @@ svg.addEventListener('click', e=>{
   // (below the marquee's drag threshold) should be a no-op the same way,
   // not a destructive clear
   if(e.shiftKey) return;
-  if(e.target===svg||e.target===erMain) selectOnly(null);
+  if(e.target===svg||e.target===erMain){ hidePanes(); selectOnly(null); }
 });
 
 // Escape: open toolbar menu (export/help) → search → highlight → focus → selection, in that
@@ -6206,6 +6374,13 @@ document.getElementById('btn-dark').addEventListener('click',()=>{
   document.body.classList.toggle('dark', on);
   setLS(LS('dk'), String(on));
 });
+// follows the system setting until 🌙 is used on this page
+const systemDark=matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(){
+  const saved=localStorage.getItem(LS('dk'));
+  document.body.classList.toggle('dark', saved===null ? systemDark.matches : saved==='true');
+}
+systemDark.addEventListener('change', applyTheme);
 document.getElementById('btn-autolayout').addEventListener('click',()=>{
   pushUndoSnapshot();
   autoLayout=!autoLayout;
@@ -6455,6 +6630,11 @@ document.getElementById('btn-groups').addEventListener('click',()=>{
   showGroups=!showGroups; saveState(); updateGroupsUI(); updateGroupFrames();
 });
 
+// On a small screen the panes cover the diagram, so they start closed, only one
+// is open at a time, and their state isn't saved. Same width as in the CSS.
+const smallScreen=matchMedia('(max-width:760px)');
+let hidePanes=()=>{}, revealDetails=()=>{};
+
 // ── Pane resize / collapse ──────────────────────────────────────────────────
 (()=>{
   const lp=document.getElementById('left-pane'), rp=document.getElementById('right-pane');
@@ -6465,15 +6645,32 @@ document.getElementById('btn-groups').addEventListener('click',()=>{
   function setCollapsed(pane, tabId, key, val){
     pane.classList.toggle('collapsed', val);
     document.getElementById(tabId).classList.toggle('visible', val);
-    setLS(key, String(val));
+    if(!smallScreen.matches) setLS(key, String(val));
   }
-  setCollapsed(lp,'expand-left',LS('lc'),localStorage.getItem(LS('lc'))==='true');
-  setCollapsed(rp,'expand-right',LS('rc'),localStorage.getItem(LS('rc'))==='true');
+  const hideLeft=()=>setCollapsed(lp,'expand-left',LS('lc'),true), hideRight=()=>setCollapsed(rp,'expand-right',LS('rc'),true);
+  function initPanes(){
+    if(smallScreen.matches){ hideLeft(); hideRight(); return; }
+    setCollapsed(lp,'expand-left',LS('lc'),localStorage.getItem(LS('lc'))==='true');
+    setCollapsed(rp,'expand-right',LS('rc'),localStorage.getItem(LS('rc'))==='true');
+  }
+  initPanes();
+  smallScreen.addEventListener('change',()=>{ initPanes(); requestAnimationFrame(fitView); });
+  hidePanes=()=>{ if(smallScreen.matches){ hideLeft(); hideRight(); } };
+  revealDetails=name=>{
+    if(!smallScreen.matches) return;
+    hideLeft();
+    setCollapsed(rp,'expand-right',LS('rc'),false);
+    // keep the table in the part of the canvas the pane leaves free
+    const p=nodePos[name], s=nodeSize[name];
+    if(!p||!s) return;
+    const free=rp.getBoundingClientRect().top-svg.getBoundingClientRect().top;
+    if((p.y+s.h/2)*vs+vy>free){ vy=Math.max(free/2-p.y*vs, 40-(p.y-s.h/2)*vs); setTransform(); }
+  };
 
-  document.getElementById('collapse-left') .addEventListener('click',()=>setCollapsed(lp,'expand-left',LS('lc'),true));
-  document.getElementById('expand-left')   .addEventListener('click',()=>setCollapsed(lp,'expand-left',LS('lc'),false));
-  document.getElementById('collapse-right').addEventListener('click',()=>setCollapsed(rp,'expand-right',LS('rc'),true));
-  document.getElementById('expand-right')  .addEventListener('click',()=>setCollapsed(rp,'expand-right',LS('rc'),false));
+  document.getElementById('collapse-left') .addEventListener('click',hideLeft);
+  document.getElementById('expand-left')   .addEventListener('click',()=>{ hidePanes(); setCollapsed(lp,'expand-left',LS('lc'),false); });
+  document.getElementById('collapse-right').addEventListener('click',hideRight);
+  document.getElementById('expand-right')  .addEventListener('click',()=>{ hidePanes(); setCollapsed(rp,'expand-right',LS('rc'),false); });
 
   function setupDivider(divId, pane, key, dir){
     const div=document.getElementById(divId);
@@ -6589,17 +6786,19 @@ document.getElementById('view-share').addEventListener('click',()=>{
   } else fallback();
 });
 
-// Legend collapse (persisted)
-(()=>{
-  const lg=document.getElementById('legend');
-  const setLg=v=>{
-    lg.classList.toggle('collapsed', v);
-    document.getElementById('legend-toggle').textContent=v?'▸':'▾';
-    setLS(LS('lg'), String(v));
-  };
-  setLg(localStorage.getItem(LS('lg'))==='true');
-  document.getElementById('legend-head').addEventListener('click',()=>setLg(!lg.classList.contains('collapsed')));
-})();
+// Legend: closed until opened, so it never hides tables on the first visit.
+// ('lg', the key up to 0.15, was written on every load and says nothing about
+// what the user chose.)
+function setLegendCollapsed(v){
+  document.getElementById('legend').classList.toggle('collapsed', v);
+  document.getElementById('legend-toggle').textContent=v?'▸':'▾';
+}
+setLegendCollapsed(!!DIFF || localStorage.getItem(LS('lgo'))!=='true'); // a diff page keeps the changes in view
+document.getElementById('legend-head').addEventListener('click',()=>{
+  const open=document.getElementById('legend').classList.contains('collapsed');
+  setLegendCollapsed(!open);
+  setLS(LS('lgo'), String(open));
+});
 
 // Aa / .* mode toggles — each button flips one boolean, refocuses its
 // input (matching the existing clear-button behavior), and re-runs
@@ -8449,7 +8648,7 @@ document.getElementById('export-opt-labels').checked=exportOptLabels;
 document.getElementById('export-opt-roots').checked=exportOptRoots;
 updateExportNameModeUI();
 syncFsCase(); syncFsRegex(); syncWsCase(); syncWsRegex();
-document.body.classList.toggle('dark', localStorage.getItem(LS('dk'))==='true');
+applyTheme();
 (()=>{ // max-rows selector: reflect current value, adding it if non-standard
   const sel=document.getElementById('max-rows');
   if(![...sel.options].some(o=>parseInt(o.value,10)===maxRows)){
@@ -8474,6 +8673,7 @@ updateConfigDirtyUI();
 renderGlobalNotes();
 renderTableList();
 renderDiagram();
+showDetails();
 requestAnimationFrame(fitView);
 if(!DIFF) showDraftBanner();
 </script>

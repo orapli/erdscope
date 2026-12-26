@@ -280,6 +280,7 @@ class TestNotes(unittest.TestCase):
         self.assertIn('Posts survive user anonymization.', text)
 
     def test_global_note_shown_in_legend_with_working_link(self):
+        self.page.click('#legend-head')
         text = self.page.inner_text('#legend-notes')
         self.assertIn('Diagram conventions', text)
         self.assertIn('Teal badges mark manually-declared associations.', text)
@@ -318,6 +319,7 @@ class TestNotes(unittest.TestCase):
         text = self.page.inner_text('#table-details')
         self.assertNotIn('User retention', text)  # unreachable now that users is banned
         self.assertIn('Posts survive user anonymization.', text)  # posts' own relation note is unaffected
+        self.page.click('#legend-head')
         self.assertIn('Diagram conventions', self.page.inner_text('#legend-notes'))
 
     def test_banning_an_already_selected_tables_note_disappears_from_the_right_pane(self):
@@ -471,6 +473,7 @@ class TestNotesXSS(unittest.TestCase):
         self.assertIsNone(self.page.evaluate("document.querySelector('#legend-notes img')"))
         self.assertIsNone(self.page.evaluate("document.querySelector('#legend-notes b')"))
         self.assertTrue(self._no_stray_event_attrs('#legend-notes'))
+        self.page.click('#legend-head')
         text = self.page.inner_text('#legend-notes')
         self.assertIn('<b>global title</b>', text)
         self.assertIn('<img src=x onerror="window.__xss_global=1">', text)
@@ -678,7 +681,6 @@ class TestLTargetedLayout(unittest.TestCase):
         self.page.goto(self.html_path.as_uri())
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.wait_for_timeout(50)
-        self.page.click('#legend-head')
 
     def tearDown(self):
         self.page.close()
@@ -1145,10 +1147,6 @@ class TestClientJS(unittest.TestCase):
         # script, but fitView() is scheduled via requestAnimationFrame.
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.wait_for_timeout(50)
-        # the legend is a fixed-position overlay in the top-left of the
-        # canvas; depending on layout/fit-zoom a node can end up underneath
-        # it, intercepting clicks — collapse it so node clicks are reliable
-        self.page.click('#legend-head')
 
     def tearDown(self):
         self.page.close()
@@ -1910,7 +1908,6 @@ class TestAutoExpandRetention(unittest.TestCase):
         self.page.goto(self.html_path.as_uri())
         self.page.wait_for_function('typeof nodePos.users !== "undefined"')
         self.page.wait_for_timeout(50)
-        self.page.click('#legend-head')  # collapse: keep it off node clicks
         self.page.click('#btn-none')
         self.page.wait_for_timeout(50)
 
@@ -2278,7 +2275,6 @@ class TestAutoExpandRetentionChain(unittest.TestCase):
         self.page.goto(self.html_path.as_uri())
         self.page.wait_for_function('typeof nodePos.chain_a !== "undefined"')
         self.page.wait_for_timeout(50)
-        self.page.click('#legend-head')
         self.page.click('#btn-none')
         self.page.wait_for_timeout(50)
 

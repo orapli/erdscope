@@ -62,7 +62,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
           createElementNS: () => dummyElem
         }};
         const vm = require('vm');
-        const context = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts, elemMap }});
+        const context = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts, elemMap }});
         vm.runInContext(scriptContent, context);
         vm.runInContext('showToast = msg => toasts.push(msg);', context);
         
@@ -150,14 +150,14 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.showToast = msg => toasts.push(msg);
         
         // Session 1: Add proposed table
-        const ctx1 = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const ctx1 = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx1);
         vm.runInContext("addProposedTable('persisted_table', '永続テーブル', '', '');", ctx1);
         
         console.warn('STORAGE MAP:', JSON.stringify(storageMap));
         
         // Session 2: Reload page (fresh VM context with shared localStorage)
-        const ctx2 = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const ctx2 = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx2);
         
         const restoredTable = vm.runInContext("DATA.tables['persisted_table']", ctx2);
@@ -206,7 +206,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const toasts = [];
         global.showToast = msg => toasts.push(msg);
         
-        const ctx = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, Blob: global.Blob, URL: global.URL, console, showToast: global.showToast, toasts }});
+        const ctx = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, Blob: global.Blob, URL: global.URL, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx);
         vm.runInContext("addProposedTable('xss_tbl', '</script><script>alert(1)</script>', '', 'Test Group');", ctx);
         vm.runInContext("exportUpdatedHTML();", ctx);
@@ -215,7 +215,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const newScriptMatch = downloadedHtml.match(/<script>([\\s\\S]*?)<\\/script>/);
         const newScript = newScriptMatch ? newScriptMatch[1] : '';
         const newDoc = Object.assign({{}}, global.document, {{ getElementById: id => id === 'erd-data' ? {{ textContent: downloadedHtml.match(/id="erd-data">([^]*?)<\\/script>/)[1] }} : dummyElem }});
-        const newCtx = vm.createContext({{ document: newDoc, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const newCtx = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: newDoc, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(newScript, newCtx);
         
         const restoredGroups = vm.runInContext("GROUPS", newCtx);
@@ -289,7 +289,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const toasts = [];
         global.showToast = msg => toasts.push(msg);
 
-        const ctx = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, Blob: global.Blob, URL: global.URL, console, showToast: global.showToast, toasts }});
+        const ctx = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, Blob: global.Blob, URL: global.URL, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx);
         vm.runInContext("addProposedTable('xss_tbl', '</script><script>alert(1)</script>', '', 'Test Group');", ctx);
         vm.runInContext("exportUpdatedHTML();", ctx);
@@ -298,7 +298,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         const newScriptMatch = downloadedHtml.match(/<script>([\\s\\S]*?)<\\/script>/);
         const newScript = newScriptMatch ? newScriptMatch[1] : '';
         const newDoc = Object.assign({{}}, global.document, {{ getElementById: id => id === 'erd-data' ? {{ textContent: downloadedHtml.match(/id="erd-data">([^]*?)<\\/script>/)[1] }} : dummyElem }});
-        const newCtx = vm.createContext({{ document: newDoc, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const newCtx = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: newDoc, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(newScript, newCtx);
 
         const restoredGroups = vm.runInContext("GROUPS", newCtx);
@@ -355,7 +355,7 @@ class TestProposedSchemaAndUnsavedConfig(unittest.TestCase):
         global.showToast = msg => toasts.push(msg);
         
         // Startup test: Run script content without modifying anything
-        const ctx = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
+        const ctx = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console, showToast: global.showToast, toasts }});
         vm.runInContext(scriptContent, ctx);
         
         const hasPersistedConfig = 'erd:proposed_test:persisted_config' in storageMap;

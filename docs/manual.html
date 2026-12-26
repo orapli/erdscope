@@ -844,7 +844,8 @@ two aliased <code>belongs_to</code> on different FK columns, like Rails' <code>:
 <strong>more than one</strong> relation is a hard error naming the note's <code>id</code> — never a
 silent guess at which edge you meant.</li>
 <li><strong><code>global</code></strong> — <code>{ type: global }</code>. Shown in the diagram's
-legend/overview panel, always visible regardless of which tables are checked/hidden.</li>
+legend and, while no table is selected, in the schema overview in the right pane — regardless of
+which tables are checked/hidden.</li>
 </ul>
 <p>
 <strong>Validation is two-pass</strong>, exactly like <code>tables:</code> above: syntax is checked
@@ -1008,11 +1009,16 @@ not the CLI that produced it. Try each control against the
 <h3 id="viewer-panes">Panes <a class="anchor-link" href="#viewer-panes">#</a></h3>
 <p>The page is three panes: <strong>Tables</strong> (left) — the full table list with checkboxes
 and search — the <strong>diagram</strong> (center), and <strong>Details</strong> (right) — columns,
-indexes, and associations for whatever's selected.</p>
+indexes, and associations for whatever's selected. With nothing selected, it shows a <strong>schema
+overview</strong>: size, the most connected tables, <code>--lint</code> findings and <code>global</code>
+notes. Click a table name there to jump to it.</p>
 <ul>
 <li><strong>Resize</strong> — drag the thin divider between a side pane and the diagram (width is clamped between 140px and 560px).</li>
 <li><strong>Collapse / expand</strong> — the ◀/▶ button in a pane's title bar collapses it; a small tab reappears on that edge to bring it back.</li>
 <li>Pane widths and collapsed state are remembered by your browser for next time you open this diagram.</li>
+<li><strong>Legend / Controls</strong> (top left of the diagram) explains the lines and gestures. It starts closed; click it to open it.</li>
+<li><strong>On a phone</strong> (760px wide or less) the diagram fills the screen. The table list slides in from the left tab, and tapping a table opens its details from the bottom. The toolbar and the top bar scroll sideways.</li>
+<li><strong>Touch</strong> — drag to pan, pinch to zoom, tap to select, double-tap to focus. To move a table, tap it first, then drag it.</li>
 </ul>
 
 <h3 id="viewer-focus">Focus &amp; exploration <a class="anchor-link" href="#viewer-focus">#</a></h3>
@@ -1253,9 +1259,8 @@ viewer, along with the mouse gestures and a link back to this manual.</p>
 </table>
 
 <h3 id="viewer-dark">Dark mode <a class="anchor-link" href="#viewer-dark">#</a></h3>
-<p>The <code>🌙</code> toolbar button toggles dark mode for the diagram. It's a manual toggle only —
-the viewer does not follow your OS/browser color scheme automatically — and your choice is
-remembered by your browser for next time. Exports (PNG/SVG) always render with the light palette,
+<p>The viewer follows your OS/browser color scheme until you press the <code>🌙</code> toolbar button.
+From then on, your choice is remembered by your browser for this diagram. Exports (PNG/SVG) always render with the light palette,
 regardless of which mode you're currently viewing in.</p>
 <img class="shot" loading="lazy" src="img/darkmode.png" alt="The viewer in dark mode: all three panes turn dark, including badges and design notes in the orders detail panel on the right">
 <p class="cap">Dark mode via the <code>🌙</code> toggle — the diagram, both panes, badges, and notes all switch palette (independent of this manual&#39;s own theme).</p>

@@ -96,7 +96,6 @@ class TestDraftsV2(unittest.TestCase):
         self.add_global_note()
         self.open(self.a)  # reload
         self.assertEqual(self.page.evaluate('NOTES.length'), 2)
-        self.page.click('#legend-head')
         self.page.click('.er-node[data-name="posts"]')
         self.page.wait_for_timeout(50)
         self.assertIn('Posts survive user anonymization.', self.page.inner_text('#table-details'))

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Viewer: works on phones and tablets.** Drag pans, pinch zooms, a tap selects
+  and a double-tap focuses; a selected table can be dragged. Up to 760px wide,
+  the diagram fills the screen and the table list and details open over it.
+  Touch gestures did nothing before, and the panes left no room for the diagram.
+- **Viewer: schema overview.** With no table selected, the right pane shows the
+  schema's size, its most connected tables, `--lint` findings and global notes,
+  with a small link to erdscope at the end.
+
+### Changed
+
+- **Viewer: the legend starts closed.** It used to cover the top of the diagram
+  on the first visit. Once opened, it stays open for that diagram.
+- **Viewer: fitting the diagram leaves room for the toolbar**, which covered the
+  lowest tables on laptop-sized windows.
+- **Viewer: dark mode follows the system setting** until 🌙 is used.
+- **Viewer:** "Exit focus" is shown only in focus mode, active toolbar buttons are
+  less heavy, and the dimmed text in the top bar is readable.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added

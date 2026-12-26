@@ -108,7 +108,7 @@ class TestSchemaGridContract(unittest.TestCase):
           createElementNS: () => dummyElem
         }};
         const vm = require('vm');
-        const context = vm.createContext({{ document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console }});
+        const context = vm.createContext({{ matchMedia: () => ({{ matches: false, addEventListener: () => {{}} }}), document: global.document, window: global.window, location: global.location, localStorage: global.localStorage, requestAnimationFrame: global.requestAnimationFrame, clearTimeout: global.clearTimeout, setTimeout: global.setTimeout, console }});
         vm.runInContext(scriptContent, context);
         vm.runInContext("saveGridNote('table', 'posts', null, 'New Posts Note');", context);
         const notes = vm.runInContext('NOTES', context);
