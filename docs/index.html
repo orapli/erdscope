@@ -18,89 +18,167 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="index.css">
-<script>
-// the theme chosen in the manual applies here too
-{ const theme = localStorage.getItem('erdscope-manual-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; }
-</script>
+<script src="site.js"></script>
 </head>
 <body>
-<div class="wrap">
-  <nav>
-    <a class="brand" href="index.html">erd<span>scope</span></a>
+<div class="field">
+<header class="site wrap">
+  <a class="brand" href="index.html"><img src="img/icon.svg" width="30" height="30" alt="">erdscope</a>
+  <nav class="links">
     <a href="try.html">Try it</a>
     <a href="demo.html">Demo</a>
     <a href="recipes.html">Recipes</a>
     <a href="manual.html">Manual</a>
     <a href="https://github.com/orapli/erdscope">GitHub</a>
-    <a href="index.ja.html" hreflang="ja" lang="ja">日本語</a>
   </nav>
-  <main>
-    <div class="hero">
-      <div>
-        <h1>Your SQL, database, or code as one interactive ER diagram file</h1>
-        <p class="lead">The diagram is a single HTML file. Send it to someone and they only have to open it. Your schema is not uploaded anywhere.</p>
-      </div>
-      <div class="start">
-        <a class="button" href="try.html">Paste your SQL</a>
-        <code class="command">pip install erdscope</code>
-      </div>
+  <a href="index.ja.html" hreflang="ja" lang="ja">日本語</a>
+  <button id="theme" type="button"></button>
+</header>
+<div class="hero wrap">
+  <div class="text">
+    <h1>Your SQL, database, or code as one interactive ER diagram file</h1>
+    <p class="lead">The diagram is a single HTML file. Send it to someone and they only have to open it. Your schema is not uploaded anywhere.</p>
+    <div class="start">
+      <a class="button" href="try.html">Paste your SQL</a>
+      <div class="command"><code>pip install erdscope</code></div>
     </div>
-    <div class="demo" id="demo">
-      <img src="screenshot.png" width="2880" height="1800" alt="A shop schema drawn by erdscope, with the orders table selected and its columns, relations and notes listed at the side">
-      <a class="button" id="run" href="demo.html">Open the demo here</a>
+  </div>
+  <div class="schema" role="img" aria-label="Five related tables of a shop: customers, orders, addresses, order lines and products">
+    <div class="sheet" aria-hidden="true">
+          <svg viewBox="0 0 850 584" width="850" height="584"><path data-ends="users orders" d="M236 83H261Q271 83 271 93V223Q271 233 281 233H306M245 76V90M292 233L306 225M292 233L306 241"/><path data-ends="orders addresses" d="M546 263H571Q581 263 581 253V123Q581 113 591 113H616M560 263L546 255M560 263L546 271M607 106V120"/><path data-ends="orders order_items" d="M426 338V413Q426 423 416 423H286M419 347H433M300 423L286 415M300 423L286 431"/><path data-ends="order_items products" d="M286 453H486M300 453L286 445M300 453L286 461M477 446V460"/></svg>
+          <div class="table" data-table="users" style="left:0px;top:30px;width:236px"><b>users <small>customer accounts</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em></em>email<i>varchar</i></span><span><em></em>name<i>varchar</i></span><span><em></em>created_at<i>datetime</i></span></div>
+          <div class="table" data-table="orders" style="left:306px;top:150px;width:240px"><b>orders <small>one per checkout</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em class=fk>FK</em>user_id<i>bigint</i></span><span><em class=fk>FK</em>address_id<i>bigint</i></span><span><em></em>state<i>varchar</i></span><span><em></em>placed_at<i>datetime</i></span></div>
+          <div class="table" data-table="addresses" style="left:616px;top:60px;width:234px"><b>addresses <small>shipping</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em class=fk>FK</em>user_id<i>bigint</i></span><span><em></em>city<i>varchar</i></span><span><em></em>country<i>char</i></span></div>
+          <div class="table" data-table="order_items" style="left:36px;top:340px;width:250px"><b>order_items <small>order lines</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em class=fk>FK</em>order_id<i>bigint</i></span><span><em class=fk>FK</em>product_id<i>bigint</i></span><span><em></em>quantity<i>int</i></span></div>
+          <div class="table" data-table="products" style="left:486px;top:400px;width:240px"><b>products <small>catalog</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em></em>sku<i>varchar</i></span><span><em></em>title<i>varchar</i></span><span><em></em>price<i>int</i></span></div>
     </div>
-    <p class="caption">A sample shop schema. Click a table for its columns and notes. Double-click it to keep only the tables it touches.</p>
-
-    <section class="review">
-      <div>
-        <h2>See schema changes in the pull request</h2>
-        <p>Added, removed and changed columns appear as a diagram in a comment. Rails, Prisma, Django, SQLAlchemy and Laravel projects need no database for it.</p>
-        <pre>- uses: actions/checkout@v7
-- uses: orapli/erdscope@v0.16.0</pre>
-        <p><a href="recipes.html#pr-diagram">Set it up</a></p>
-      </div>
-      <img src="img/pr-diagram.png" width="1864" height="1478" loading="lazy" alt="A pull request diagram: the reviews table is added, old_carts is removed, users and orders have changed columns">
-    </section>
-
-    <section>
-      <h2>Start from what you have</h2>
-      <dl class="rows">
-      <div><dt>A .sql file</dt><dd>CREATE TABLE statements from MySQL, PostgreSQL, SQLite, or SQL Server</dd><dd><a href="try.html">Try it in the browser</a></dd></div>
-      <div><dt>A running database</dt><dd>MySQL, PostgreSQL, or SQLite. A read-only account is enough</dd><dd><a href="recipes.html#r1">See the steps</a></dd></div>
-      <div><dt>Application code</dt><dd>Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, or Laravel</dd><dd><a href="recipes.html#r2">See the steps</a></dd></div>
-      </dl>
-    </section>
-
-    <section>
-      <h2>More from the same schema</h2>
-      <dl class="rows">
-      <div><dt>Design review</dt><dd>Finds missing primary keys, unindexed foreign keys, and more, and marks them on the diagram</dd><dd><a href="manual.html#lint">Lint rules</a></dd></div>
-      <div><dt>Notes and groups</dt><dd>Attach decisions and rules to tables and relations</dd><dd><a href="manual.html#notes">Writing notes</a></dd></div>
-      <div><dt>Excel workbook</dt><dd>Table definitions for reviews and handovers</dd><dd><a href="manual.html#exports">Exports</a></dd></div>
-      <div><dt>Context for AI tools</dt><dd>A short Markdown summary of the schema</dd><dd><a href="recipes.html#r3">Feed an AI</a></dd></div>
-      </dl>
-    </section>
-  </main>
+  </div>
 </div>
-<footer><div class="wrap">
+</div>
+<main>
+  <section class="band"><div class="wrap">
+    <h2>Explore it, don’t just look at it</h2>
+    <p>Click a table for its columns and notes. Double-click it to keep only the tables it touches. This is the real file, with a sample shop schema.</p>
+    <div class="live" id="live">
+      <iframe src="demo.html" loading="lazy" tabindex="-1" title="Demo diagram"></iframe>
+      <a id="run" href="demo.html"><span class="button">Use the demo</span></a>
+    </div>
+  </div></section>
+
+  <section class="band pr"><div class="wrap">
+    <div>
+      <h2>See schema changes in the pull request</h2>
+      <p>A comment shows what was added, removed and changed, and stays up to date with every push. Rails, Prisma, Django, SQLAlchemy and Laravel projects need no database for it.</p>
+      <pre><code>- uses: actions/checkout@v7
+- uses: orapli/erdscope@v0.16.0</code></pre>
+      <p><a href="recipes.html#pr-diagram">Set it up</a></p>
+    </div>
+    <div class="review">
+      <h3>Schema changes in this pull request</h3>
+      <ul>
+          <li class="add"><b>Added</b><span><code>reviews</code>, <code>users.email</code></span></li>
+          <li class="del"><b>Removed</b><span><code>old_carts</code>, <code>users.login</code></span></li>
+          <li class="mod"><b>Changed</b><span><code>orders.state</code>: int to varchar(20), not null</span></li>
+      </ul>
+      <div class="scroll"><img src="img/pr-diagram.png" width="1864" height="1478" loading="lazy" alt="The same changes as a diagram, with the related tables"></div>
+    </div>
+  </div></section>
+
+  <section class="band"><div class="wrap">
+    <h2>Start from what you have</h2>
+    <div class="ways">
+      <div>
+        <h3>A .sql file</h3>
+        <p>CREATE TABLE statements from MySQL, PostgreSQL, SQLite, or SQL Server. A dump works as it is.</p>
+        <div class="command"><code>erdscope schema.sql</code></div>
+        <a href="try.html">Or try it in the browser</a>
+      </div>
+      <div>
+        <h3>A running database</h3>
+        <p>MySQL, PostgreSQL, or SQLite. A read-only account is enough.</p>
+        <div class="command"><code>erdscope postgres://me@localhost/shop</code></div>
+        <a href="recipes.html#r1">Recipe: from a database</a>
+      </div>
+      <div>
+        <h3>Application code</h3>
+        <p>Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, or Laravel. Nothing is run.</p>
+        <div class="command"><code>erdscope --models ./my-app</code></div>
+        <a href="recipes.html#r2">Recipe: from code</a>
+      </div>
+    </div>
+  </div></section>
+
+  <section class="band" style="padding-top:0"><div class="wrap">
+    <h2>More from the same schema</h2>
+    <dl class="more">
+      <div><dt>Design review</dt><dd>Finds missing primary keys, unindexed foreign keys and more, and marks them on the diagram. <a href="manual.html#lint">Lint rules</a></dd></div>
+      <div><dt>Notes and groups</dt><dd>Keep decisions and rules next to the tables they are about. <a href="manual.html#notes">Writing notes</a></dd></div>
+      <div><dt>Excel workbook</dt><dd>Table definitions for reviews and handovers. <a href="manual.html#exports">Exports</a></dd></div>
+      <div><dt>Context for AI tools</dt><dd>A short Markdown summary of the schema. <a href="recipes.html#r3">Feed an AI</a></dd></div>
+    </dl>
+  </div></section>
+
+  <section class="band field end"><div class="wrap">
+    <div>
+      <h2>See your own schema</h2>
+      <p>Paste it in the browser, or install the command. No Python? <a href="manual.html#binaries">Download a version that needs none</a>.</p>
+    </div>
+    <div class="start">
+      <a class="button" href="try.html">Paste your SQL</a>
+      <div class="command"><code>pip install erdscope</code></div>
+    </div>
+  </div></section>
+</main>
+<footer class="site-foot"><div class="wrap">
   <p>Open source under the MIT license. No tracking, no external services.</p>
   <a href="https://github.com/orapli/erdscope">GitHub</a>
   <a href="https://pypi.org/project/erdscope/">PyPI</a>
   <a href="https://github.com/orapli/erdscope/blob/main/CHANGELOG.md">Changelog</a>
 </div></footer>
 <script>
-// The picture becomes the real diagram when asked, so that it neither slows the
-// page down nor catches the scroll wheel. A phone opens it on a page of its own.
-document.getElementById('run').addEventListener('click', e => {
-  if (innerWidth <= 760 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  e.preventDefault();
-  const frame = document.createElement('iframe');
-  frame.title = 'Demo';
-  frame.onload = () => { frame.contentWindow.setLang?.('en', false); frame.focus(); };
-  frame.src = 'demo.html';
-  document.getElementById('demo').replaceChildren(frame);
-});
+{
+  // pointing at a table shows what it touches, as in the real diagram
+  const tables = document.querySelectorAll('.table'), lines = document.querySelectorAll('.sheet path');
+  const light = name => {
+    const near = new Set([name]);
+    for (const line of lines) {
+      const ends = line.dataset.ends.split(' '), on = ends.includes(name);
+      line.classList.toggle('on', on);
+      if (on) ends.forEach(end => near.add(end));
+    }
+    for (const table of tables) {
+      table.classList.toggle('on', table.dataset.table === name);
+      table.classList.toggle('off', !near.has(table.dataset.table));
+    }
+  };
+  for (const table of tables) table.onpointerenter = () => light(table.dataset.table);
+  light('orders');
+
+  // The demo is live from the start, but takes the pointer only when asked, so that
+  // it does not catch the page's scrolling.
+  const run = document.getElementById('run'), frame = document.querySelector('.live iframe');
+  const greet = () => {
+    frame.contentWindow.setLang?.('en', false);
+    wear();
+  };
+  const system = matchMedia('(prefers-color-scheme: dark)');
+  const wear = () => frame.contentDocument?.body?.classList
+    .toggle('dark', (document.documentElement.dataset.theme || (system.matches ? 'dark' : 'light')) === 'dark');
+  new MutationObserver(wear).observe(document.documentElement, {attributeFilter: ['data-theme']});
+  system.addEventListener('change', wear);
+  frame.onload = greet;
+  if (frame.contentDocument?.readyState === 'complete') greet();
+  run.onclick = e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    run.remove();
+    frame.removeAttribute('tabindex');
+    frame.focus();
+  };
+}
 </script>
 </body>
 </html>

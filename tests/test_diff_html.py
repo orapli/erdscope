@@ -193,6 +193,10 @@ class TestDiffPage(Base):
         self.assertIn('n-mark d-removed', svg)
         self.assertIn('er-edge d-removed', svg)
 
+    def test_exported_svg_names_its_language(self):
+        svg = self.open(self.html).evaluate("setLang('ja', false); buildSVGText()")
+        self.assertIn('xml:lang="ja"', svg)
+
     def make(self, name, new, change, **config):
         """A diff page: config tables `new` against themselves after change(tables)."""
         cfg, snap, out = (self.dir / f'{name}{x}' for x in ('.json', '.snap.json', '.html'))

@@ -25,6 +25,10 @@ python3 -m unittest discover -s tests       # run the tests
 Commit the regenerated files with your change; CI fails if they are out of date. Without
 Playwright, the browser tests are skipped.
 
+The demo script also takes the screenshots, and `docs/gen_video.py` the README animation.
+On Linux, take them with a Japanese font (`fonts-noto-cjk`, preferred as `Noto Sans CJK JP`):
+with only a Chinese font, the kanji in the Japanese pictures get Chinese shapes.
+
 - erdscope must keep working on Python 3.9 with no dependencies installed. Database drivers
   and PyYAML stay optional.
 - The generated HTML must not load anything from the network.

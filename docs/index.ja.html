@@ -16,89 +16,167 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="index.css">
-<script>
-// the theme chosen in the manual applies here too
-{ const theme = localStorage.getItem('erdscope-manual-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; }
-</script>
+<script src="site.js"></script>
 </head>
 <body>
-<div class="wrap">
-  <nav>
-    <a class="brand" href="index.ja.html">erd<span>scope</span></a>
+<div class="field">
+<header class="site wrap">
+  <a class="brand" href="index.ja.html"><img src="img/icon.svg" width="30" height="30" alt="">erdscope</a>
+  <nav class="links">
     <a href="try.html?lang=ja">試す</a>
     <a href="demo.html">デモ</a>
     <a href="recipes.ja.html">レシピ</a>
     <a href="manual.ja.html">マニュアル</a>
     <a href="https://github.com/orapli/erdscope">GitHub</a>
-    <a href="index.html" hreflang="en" lang="en">English</a>
   </nav>
-  <main>
-    <div class="hero">
-      <div>
-        <h1>SQLもデータベースもコードも、<br>触れるER図1ファイルに。</h1>
-        <p class="lead">図はHTMLファイル1つです。送れば、相手は開くだけで見られます。スキーマはどこにも送信されません。</p>
-      </div>
-      <div class="start">
-        <a class="button" href="try.html?lang=ja">SQLを貼って試す</a>
-        <code class="command">pip install erdscope</code>
-      </div>
+  <a href="index.html" hreflang="en" lang="en">English</a>
+  <button id="theme" type="button"></button>
+</header>
+<div class="hero wrap">
+  <div class="text">
+    <h1>SQLもデータベースもコードも、触れるER図1ファイルに。</h1>
+    <p class="lead">図はHTMLファイル1つです。送れば、相手は開くだけで見られます。スキーマはどこにも送信されません。</p>
+    <div class="start">
+      <a class="button" href="try.html?lang=ja">SQLを貼って試す</a>
+      <div class="command"><code>pip install erdscope</code></div>
     </div>
-    <div class="demo" id="demo">
-      <img src="screenshot.ja.png" width="2880" height="1800" alt="erdscopeで描いたショップのER図。ordersテーブルを選び、右側にカラム、関連、ノートが出ている">
-      <a class="button" id="run" href="demo.html">ここでデモを動かす</a>
+  </div>
+  <div class="schema" role="img" aria-label="顧客、注文、配送先、注文明細、商品の5つのテーブルがつながったER図">
+    <div class="sheet" aria-hidden="true">
+          <svg viewBox="0 0 850 584" width="850" height="584"><path data-ends="users orders" d="M236 83H261Q271 83 271 93V223Q271 233 281 233H306M245 76V90M292 233L306 225M292 233L306 241"/><path data-ends="orders addresses" d="M546 263H571Q581 263 581 253V123Q581 113 591 113H616M560 263L546 255M560 263L546 271M607 106V120"/><path data-ends="orders order_items" d="M426 338V413Q426 423 416 423H286M419 347H433M300 423L286 415M300 423L286 431"/><path data-ends="order_items products" d="M286 453H486M300 453L286 445M300 453L286 461M477 446V460"/></svg>
+          <div class="table" data-table="users" style="left:0px;top:30px;width:236px"><b>users <small>顧客</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em></em>email<i>varchar</i></span><span><em></em>name<i>varchar</i></span><span><em></em>created_at<i>datetime</i></span></div>
+          <div class="table" data-table="orders" style="left:306px;top:150px;width:240px"><b>orders <small>注文</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em class=fk>FK</em>user_id<i>bigint</i></span><span><em class=fk>FK</em>address_id<i>bigint</i></span><span><em></em>state<i>varchar</i></span><span><em></em>placed_at<i>datetime</i></span></div>
+          <div class="table" data-table="addresses" style="left:616px;top:60px;width:234px"><b>addresses <small>配送先</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em class=fk>FK</em>user_id<i>bigint</i></span><span><em></em>city<i>varchar</i></span><span><em></em>country<i>char</i></span></div>
+          <div class="table" data-table="order_items" style="left:36px;top:340px;width:250px"><b>order_items <small>注文明細</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em class=fk>FK</em>order_id<i>bigint</i></span><span><em class=fk>FK</em>product_id<i>bigint</i></span><span><em></em>quantity<i>int</i></span></div>
+          <div class="table" data-table="products" style="left:486px;top:400px;width:240px"><b>products <small>商品</small></b><span><em class=pk>PK</em>id<i>bigint</i></span><span><em></em>sku<i>varchar</i></span><span><em></em>title<i>varchar</i></span><span><em></em>price<i>int</i></span></div>
     </div>
-    <p class="caption">サンプルのショップのスキーマです。テーブルをクリックするとカラムとノートが出ます。ダブルクリックすると、関連するテーブルだけに絞れます。</p>
-
-    <section class="review">
-      <div>
-        <h2>スキーマの変更を、プルリクエストの中で図にする</h2>
-        <p>追加、削除、変更されたカラムが、コメントに図で出ます。Rails、Prisma、Django、SQLAlchemy、Laravelのプロジェクトなら、データベースの用意は要りません。</p>
-        <pre>- uses: actions/checkout@v7
-- uses: orapli/erdscope@v0.16.0</pre>
-        <p><a href="recipes.ja.html#pr-diagram">設定のしかた</a></p>
-      </div>
-      <img src="img/pr-diagram.png" width="1864" height="1478" loading="lazy" alt="プルリクエストに出る図の例。reviewsテーブルの追加、old_cartsの削除、usersとordersのカラムの変更が分かる">
-    </section>
-
-    <section>
-      <h2>手元にあるものから始める</h2>
-      <dl class="rows">
-      <div><dt>.sqlファイル</dt><dd>MySQL、PostgreSQL、SQLite、SQL ServerのCREATE TABLE文</dd><dd><a href="try.html?lang=ja">ブラウザで試す</a></dd></div>
-      <div><dt>動いているデータベース</dt><dd>MySQL、PostgreSQL、SQLite。読み取り専用のアカウントで足ります</dd><dd><a href="recipes.ja.html#r1">手順を見る</a></dd></div>
-      <div><dt>アプリのコード</dt><dd>Rails、Prisma、Drizzle、TypeORM、Django、SQLAlchemy、Laravel</dd><dd><a href="recipes.ja.html#r2">手順を見る</a></dd></div>
-      </dl>
-    </section>
-
-    <section>
-      <h2>同じスキーマから、ほかにもできること</h2>
-      <dl class="rows">
-      <div><dt>設計のチェック</dt><dd>主キーのないテーブルや、インデックスのない外部キーなどを見つけ、図の上に印を付けます</dd><dd><a href="manual.ja.html#lint">チェック項目</a></dd></div>
-      <div><dt>ノートとグループ</dt><dd>テーブルや関連に、設計の理由や決まりごとを添えられます</dd><dd><a href="manual.ja.html#notes">ノートの書き方</a></dd></div>
-      <div><dt>Excelのテーブル定義書</dt><dd>レビューや納品に使えます</dd><dd><a href="manual.ja.html#exports">書き出し</a></dd></div>
-      <div><dt>AIに渡す要約</dt><dd>スキーマをMarkdownで短くまとめます</dd><dd><a href="recipes.ja.html#r3">AIに渡す</a></dd></div>
-      </dl>
-    </section>
-  </main>
+  </div>
 </div>
-<footer><div class="wrap">
+</div>
+<main>
+  <section class="band"><div class="wrap">
+    <h2>眺めるだけでなく、触って確かめられる</h2>
+    <p>テーブルをクリックするとカラムとノートが出て、ダブルクリックすると関連するテーブルだけに絞れます。下にあるのは、サンプルのショップを描いた本物のファイルです。</p>
+    <div class="live" id="live">
+      <iframe src="demo.html" loading="lazy" tabindex="-1" title="デモの図"></iframe>
+      <a id="run" href="demo.html"><span class="button">デモを操作する</span></a>
+    </div>
+  </div></section>
+
+  <section class="band pr"><div class="wrap">
+    <div>
+      <h2>スキーマの変更を、プルリクエストの中で図にする</h2>
+      <p>何が追加、削除、変更されたかがコメントに出て、プッシュのたびに更新されます。Rails、Prisma、Django、SQLAlchemy、Laravelのプロジェクトなら、データベースの用意は要りません。</p>
+      <pre><code>- uses: actions/checkout@v7
+- uses: orapli/erdscope@v0.16.0</code></pre>
+      <p><a href="recipes.ja.html#pr-diagram">設定のしかた</a></p>
+    </div>
+    <div class="review">
+      <h3>このプルリクエストでのスキーマの変更</h3>
+      <ul>
+          <li class="add"><b>追加</b><span><code>reviews</code>、<code>users.email</code></span></li>
+          <li class="del"><b>削除</b><span><code>old_carts</code>、<code>users.login</code></span></li>
+          <li class="mod"><b>変更</b><span><code>orders.state</code>: intからvarchar(20)、NOT NULLに</span></li>
+      </ul>
+      <div class="scroll"><img src="img/pr-diagram.png" width="1864" height="1478" loading="lazy" alt="同じ変更を、関連するテーブルと一緒に描いた図"></div>
+    </div>
+  </div></section>
+
+  <section class="band"><div class="wrap">
+    <h2>手元にあるものから始める</h2>
+    <div class="ways">
+      <div>
+        <h3>.sqlファイル</h3>
+        <p>MySQL、PostgreSQL、SQLite、SQL ServerのCREATE TABLE文。ダンプもそのまま読めます。</p>
+        <div class="command"><code>erdscope schema.sql</code></div>
+        <a href="try.html?lang=ja">ブラウザでも試せます</a>
+      </div>
+      <div>
+        <h3>動いているデータベース</h3>
+        <p>MySQL、PostgreSQL、SQLite。読み取り専用のアカウントで足ります。</p>
+        <div class="command"><code>erdscope postgres://me@localhost/shop</code></div>
+        <a href="recipes.ja.html#r1">レシピ: データベースから</a>
+      </div>
+      <div>
+        <h3>アプリのコード</h3>
+        <p>Rails、Prisma、Drizzle、TypeORM、Django、SQLAlchemy、Laravel。コードは実行しません。</p>
+        <div class="command"><code>erdscope --models ./my-app</code></div>
+        <a href="recipes.ja.html#r2">レシピ: コードから</a>
+      </div>
+    </div>
+  </div></section>
+
+  <section class="band" style="padding-top:0"><div class="wrap">
+    <h2>同じスキーマから、ほかにもできること</h2>
+    <dl class="more">
+      <div><dt>設計のチェック</dt><dd>主キーのないテーブルや、インデックスのない外部キーなどを見つけ、図の上に印を付けます。 <a href="manual.ja.html#lint">チェック項目</a></dd></div>
+      <div><dt>ノートとグループ</dt><dd>設計の理由や決まりごとを、テーブルのすぐそばに残せます。 <a href="manual.ja.html#notes">ノートの書き方</a></dd></div>
+      <div><dt>Excelのテーブル定義書</dt><dd>レビューや納品に使えます。 <a href="manual.ja.html#exports">書き出し</a></dd></div>
+      <div><dt>AIに渡す要約</dt><dd>スキーマをMarkdownで短くまとめます。 <a href="recipes.ja.html#r3">AIに渡す</a></dd></div>
+    </dl>
+  </div></section>
+
+  <section class="band field end"><div class="wrap">
+    <div>
+      <h2>自分のスキーマで見てみる</h2>
+      <p>ブラウザに貼るか、コマンドを入れてください。Pythonがない場合は、<a href="manual.ja.html#binaries">Python不要の版</a>があります。</p>
+    </div>
+    <div class="start">
+      <a class="button" href="try.html?lang=ja">SQLを貼って試す</a>
+      <div class="command"><code>pip install erdscope</code></div>
+    </div>
+  </div></section>
+</main>
+<footer class="site-foot"><div class="wrap">
   <p>MITライセンスのオープンソースです。計測も外部サービスもありません。</p>
   <a href="https://github.com/orapli/erdscope">GitHub</a>
   <a href="https://pypi.org/project/erdscope/">PyPI</a>
-  <a href="https://github.com/orapli/erdscope/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/orapli/erdscope/blob/main/CHANGELOG.md">変更履歴</a>
 </div></footer>
 <script>
-// The picture becomes the real diagram when asked, so that it neither slows the
-// page down nor catches the scroll wheel. A phone opens it on a page of its own.
-document.getElementById('run').addEventListener('click', e => {
-  if (innerWidth <= 760 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  e.preventDefault();
-  const frame = document.createElement('iframe');
-  frame.title = 'デモ';
-  frame.onload = () => { frame.contentWindow.setLang?.('ja', false); frame.focus(); };
-  frame.src = 'demo.html';
-  document.getElementById('demo').replaceChildren(frame);
-});
+{
+  // pointing at a table shows what it touches, as in the real diagram
+  const tables = document.querySelectorAll('.table'), lines = document.querySelectorAll('.sheet path');
+  const light = name => {
+    const near = new Set([name]);
+    for (const line of lines) {
+      const ends = line.dataset.ends.split(' '), on = ends.includes(name);
+      line.classList.toggle('on', on);
+      if (on) ends.forEach(end => near.add(end));
+    }
+    for (const table of tables) {
+      table.classList.toggle('on', table.dataset.table === name);
+      table.classList.toggle('off', !near.has(table.dataset.table));
+    }
+  };
+  for (const table of tables) table.onpointerenter = () => light(table.dataset.table);
+  light('orders');
+
+  // The demo is live from the start, but takes the pointer only when asked, so that
+  // it does not catch the page's scrolling.
+  const run = document.getElementById('run'), frame = document.querySelector('.live iframe');
+  const greet = () => {
+    frame.contentWindow.setLang?.('ja', false);
+    wear();
+  };
+  const system = matchMedia('(prefers-color-scheme: dark)');
+  const wear = () => frame.contentDocument?.body?.classList
+    .toggle('dark', (document.documentElement.dataset.theme || (system.matches ? 'dark' : 'light')) === 'dark');
+  new MutationObserver(wear).observe(document.documentElement, {attributeFilter: ['data-theme']});
+  system.addEventListener('change', wear);
+  frame.onload = greet;
+  if (frame.contentDocument?.readyState === 'complete') greet();
+  run.onclick = e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    run.remove();
+    frame.removeAttribute('tabindex');
+    frame.focus();
+  };
+}
 </script>
 </body>
 </html>

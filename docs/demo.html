@@ -19,7 +19,8 @@
 #demo-cta{padding:4px 10px;border-radius:5px;background:#3b82f6;color:#fff;font-size:12px;
   font-weight:600;text-decoration:none;white-space:nowrap}
 #demo-cta:hover{background:#2563eb}
-@media (max-width:760px){#demo-cta{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;padding:9px 16px;
+@media (max-width:760px){#demo-home{display:none}
+#demo-cta{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;padding:9px 16px;
   border-radius:20px;font-size:14px;z-index:5;box-shadow:0 2px 10px rgba(15,23,42,.3)}}
 </style>
 <style>
@@ -6264,6 +6265,8 @@ function buildExportSvg(){
   const vw=x1-x0, vh=y1-y0;
 
   const exportSvg=document.createElementNS(NS,'svg');
+  // the same character has a Japanese and a Chinese shape; without a language, a viewer guesses
+  exportSvg.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:lang',LANG);
   exportSvg.setAttribute('xmlns',NS);
   exportSvg.setAttribute('width',Math.ceil(vw)); exportSvg.setAttribute('height',Math.ceil(vh));
   exportSvg.setAttribute('viewBox',`${x0} ${y0} ${vw} ${vh}`);
@@ -9354,6 +9357,18 @@ if(!DIFF) showDraftBanner();
   document.getElementById('demo-cta').textContent = text[document.documentElement.lang];
 };
 show();
+// Inside the front page: the page around it has both links, and the first look is at one
+// table with its relations. A phone gets close enough to read it.
+if (self !== top) {
+  for (const id of ['demo-home', 'demo-cta']) document.getElementById(id).style.display = 'none';
+  addEventListener('load', () => setTimeout(() => {
+    selectOnly('orders');
+    if (innerWidth > 760) return;
+    const box = svg.getBoundingClientRect(), at = nodePos.orders;
+    vs = 0.8; vx = box.width / 2 - at.x * vs; vy = box.height / 2 - at.y * vs;
+    setTransform();
+  }, 100));
+}
 new MutationObserver(show).observe(document.documentElement, {attributeFilter: ['lang']}); }
 </script>
 </body>
