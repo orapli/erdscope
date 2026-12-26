@@ -6265,6 +6265,8 @@ function buildExportSvg(){
   const vw=x1-x0, vh=y1-y0;
 
   const exportSvg=document.createElementNS(NS,'svg');
+  // the same character has a Japanese and a Chinese shape; without a language, a viewer guesses
+  exportSvg.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:lang',LANG);
   exportSvg.setAttribute('xmlns',NS);
   exportSvg.setAttribute('width',Math.ceil(vw)); exportSvg.setAttribute('height',Math.ceil(vh));
   exportSvg.setAttribute('viewBox',`${x0} ${y0} ${vw} ${vh}`);
