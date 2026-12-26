@@ -424,7 +424,8 @@ def serialize_for_viewer(tables):
     for t in out.values():
         t.pop('_fks', None)  # constraint details for --lint, never output
         for ix in t.get('indexes', []):
-            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
+            ix.pop('_partial', None)  # internal markers, never output
+            ix.pop('_special', None)
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')

@@ -75,8 +75,7 @@ def parse_sqlite(url):
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
-                    if colname is None:
-                        continue  # expression index component — no column name
+                    # colname is None for an expression: mysql_ir skips that part
                     index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
                                        1 if partial else 0))
     finally:

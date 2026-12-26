@@ -400,9 +400,11 @@ class _SqlReader:
             name, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != 'ON':
             i += 1  # MySQL: CREATE INDEX i USING BTREE ON t (...)
+        special = _sql_up(toks, 1) in ('FULLTEXT', 'SPATIAL')
         i = _sql_skip_if(toks, i + 1, 'ONLY')
         target, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != '(':
+            special = special or toks[i]['up'] not in ('USING', 'BTREE')
             i += 1
         table = target and self.find(target)
         if not table or i >= len(toks):
@@ -411,13 +413,14 @@ class _SqlReader:
             return
         end = _sql_close(toks, i)
         partial = any(t['up'] == 'WHERE' for t in toks[end:])
-        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial)
+        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial, special)
 
-    def add_index(self, table, name, toks, unique, at, partial=False):
+    def add_index(self, table, name, toks, unique, at, partial=False, special=False):
         cols, whole = _sql_index_columns(toks)
         if cols:
             table['indexes'].append({'name': name, 'columns': cols, 'unique': unique and whole,
-                                     'partial': partial, 'at': at})
+                                     'partial': partial, 'at': at,
+                                     'special': partial or special or not whole})
 
     # ── the parts of a table: a column, or a key/constraint ──
     def item(self, table, toks):
@@ -454,7 +457,7 @@ class _SqlReader:
             while _sql_up(toks, i) in ('KEY', 'INDEX', 'FULLTEXT', 'SPATIAL'):
                 i += 1
             name = toks[i]['value'] if i < paren and toks[i]['up'] != 'USING' else name
-            self.add_index(table, name, inside, False, toks[0])
+            self.add_index(table, name, inside, False, toks[0], special=up in ('FULLTEXT', 'SPATIAL'))
         elif up == 'DEFAULT':  # SQL Server: ADD CONSTRAINT df DEFAULT (0) FOR [col]
             value, i = _sql_default(toks, i + 1, self.text)
             col = self.column(table, toks[i + 1]['value']) if i + 1 < len(toks) else None
@@ -722,6 +725,8 @@ class _SqlReader:
                     entry['name'] = ix['name']
                 if ix['partial']:
                     entry['_partial'] = True  # unique only within its WHERE; see mysql_ir
+                if ix.get('special'):
+                    entry['_special'] = True  # for --lint, ditto
                 indexes.append(entry)
             table = {'columns': columns, 'indexes': indexes, 'associations': [],
                      'primary_key': None if not pk else pk[0] if len(pk) == 1 else pk}

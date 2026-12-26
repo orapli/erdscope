@@ -527,12 +527,14 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             # selects, so it must not make an FK look 1:1. Private marker:
             # serialize_for_viewer strips it, every other output whitelists keys.
             e['_partial'] = True
+        if partial or len(row) > 6 and str(row[6]) in ('1', 'True', 't', 'true'):
+            e['_special'] = True  # private, for --lint: not a plain index on its columns
         if not col:
             # functional/expression index component (MySQL 8 reports
             # COLUMN_NAME NULL): no column to show. The index no longer covers
             # exactly its listed columns, so it can't count as unique for 1:1
             # detection.
-            e['unique'] = False
+            e['unique'], e['_special'] = False, True
             continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):
@@ -660,7 +662,8 @@ def parse_mysql(url):
         print(f'Warning: {r[0]}.{r[1]} references {r[6]}.{r[2]}, a table in another database — '
               'relation skipped', file=sys.stderr)
     index_rows = mysql_query_rows(url,
-        f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME "
+        f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, 0, "
+        f"CASE WHEN INDEX_TYPE IN ('BTREE', 'HASH') AND SUB_PART IS NULL THEN 0 ELSE 1 END "
         f"FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='{db}' "
         f"ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
@@ -753,10 +756,12 @@ def postgres_index_sql(schema, scope=None):
         f"SELECT {_pg_label(schema)}, i.relname, "
         f"CASE WHEN ix.indisunique THEN 0 ELSE 1 END, k.ord, "
         f"COALESCE(a.attname, pg_get_indexdef(ix.indexrelid, k.ord::int, true)), "
-        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END "
+        f"CASE WHEN ix.indpred IS NOT NULL THEN 1 ELSE 0 END, "
+        f"CASE WHEN am.amname = 'btree' THEN 0 ELSE 1 END "
         f"FROM pg_index ix "
         f"JOIN pg_class c ON c.oid = ix.indrelid "
         f"JOIN pg_class i ON i.oid = ix.indexrelid "
+        f"JOIN pg_am am ON am.oid = i.relam "
         f"JOIN pg_namespace n ON n.oid = c.relnamespace "
         f"CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) "
         f"LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
@@ -961,8 +966,7 @@ def parse_sqlite(url):
                 iq = iname.replace('"', '""')
                 for info in cur.execute(f'PRAGMA index_info("{iq}")'):
                     seqno, colname = info[0], info[2]
-                    if colname is None:
-                        continue  # expression index component — no column name
+                    # colname is None for an expression: mysql_ir skips that part
                     index_rows.append((tname, iname, 0 if unique else 1, seqno, colname,
                                        1 if partial else 0))
     finally:
@@ -3309,6 +3313,8 @@ class _DrizzleProject(TsProject):
                 index = {'name': name, 'columns': names, 'unique': item.name != 'index' and plain}
                 if index['unique'] and item.get('where') is not None:
                     index['_partial'] = True
+                if not plain or item.get('where') is not None or item.get('on') is None and item.get('using'):
+                    index['_special'] = True
                 frag['indexes'].append(index)
 
     def read_relations(self, kind, args, scope, tables):
@@ -5509,6 +5515,8 @@ def _handle_index_stmt(args, line_no, table, warn, top_level_table_name=None,
     index = {'name': name, 'columns': cols, 'unique': unique}
     if unique and opts.get('where') is not None:
         index['_partial'] = True  # same private marker as mysql_ir: never makes an FK 1:1
+    if opts.keys() & {'where', 'length', 'type', 'opclass'} or opts.get('using', 'btree') != 'btree':
+        index['_special'] = True
     table['indexes'].append(index)
 
 
@@ -6183,9 +6191,11 @@ class _SqlReader:
             name, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != 'ON':
             i += 1  # MySQL: CREATE INDEX i USING BTREE ON t (...)
+        special = _sql_up(toks, 1) in ('FULLTEXT', 'SPATIAL')
         i = _sql_skip_if(toks, i + 1, 'ONLY')
         target, i = _sql_name(toks, i)
         while i < len(toks) and toks[i]['up'] != '(':
+            special = special or toks[i]['up'] not in ('USING', 'BTREE')
             i += 1
         table = target and self.find(target)
         if not table or i >= len(toks):
@@ -6194,13 +6204,14 @@ class _SqlReader:
             return
         end = _sql_close(toks, i)
         partial = any(t['up'] == 'WHERE' for t in toks[end:])
-        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial)
+        self.add_index(table, name[1] if name else '', toks[i + 1:end], unique, toks[i], partial, special)
 
-    def add_index(self, table, name, toks, unique, at, partial=False):
+    def add_index(self, table, name, toks, unique, at, partial=False, special=False):
         cols, whole = _sql_index_columns(toks)
         if cols:
             table['indexes'].append({'name': name, 'columns': cols, 'unique': unique and whole,
-                                     'partial': partial, 'at': at})
+                                     'partial': partial, 'at': at,
+                                     'special': partial or special or not whole})
 
     # ── the parts of a table: a column, or a key/constraint ──
     def item(self, table, toks):
@@ -6237,7 +6248,7 @@ class _SqlReader:
             while _sql_up(toks, i) in ('KEY', 'INDEX', 'FULLTEXT', 'SPATIAL'):
                 i += 1
             name = toks[i]['value'] if i < paren and toks[i]['up'] != 'USING' else name
-            self.add_index(table, name, inside, False, toks[0])
+            self.add_index(table, name, inside, False, toks[0], special=up in ('FULLTEXT', 'SPATIAL'))
         elif up == 'DEFAULT':  # SQL Server: ADD CONSTRAINT df DEFAULT (0) FOR [col]
             value, i = _sql_default(toks, i + 1, self.text)
             col = self.column(table, toks[i + 1]['value']) if i + 1 < len(toks) else None
@@ -6505,6 +6516,8 @@ class _SqlReader:
                     entry['name'] = ix['name']
                 if ix['partial']:
                     entry['_partial'] = True  # unique only within its WHERE; see mysql_ir
+                if ix.get('special'):
+                    entry['_special'] = True  # for --lint, ditto
                 indexes.append(entry)
             table = {'columns': columns, 'indexes': indexes, 'associations': [],
                      'primary_key': None if not pk else pk[0] if len(pk) == 1 else pk}
@@ -7646,7 +7659,8 @@ class _LaravelReader:
     def add_index(self, table, t, columns, kind, name):
         name = name if isinstance(name, str) else _laravel_index_name(table, columns, kind)
         t['indexes'] = [i for i in t['indexes'] if i['name'] != name]
-        t['indexes'].append({'name': name, 'columns': list(columns), 'unique': kind == 'unique'})
+        t['indexes'].append({'name': name, 'columns': list(columns), 'unique': kind == 'unique',
+                             **({'_special': True} if kind in ('fulltext', 'spatialindex') else {})})
 
     def do_index(self, bp, t, op):
         columns, kind = op.data['columns'], op.data['kind']
@@ -19358,6 +19372,10 @@ LINT_RULES = {  # rule -> severity; only warnings make --lint-fail exit 1
     'missing-primary-key': 'warning',
     'fk-without-index': 'warning',
     'fk-type-mismatch': 'warning',
+    'redundant-index': 'info',
+    'possible-foreign-key': 'info',
+    'float-for-money': 'info',
+    'inconsistent-naming': 'info',
     'isolated-table': 'info',
 }
 
@@ -19443,6 +19461,60 @@ def _lint_covered(t, columns):
     return any(set(k[:len(columns)]) == set(columns) for k in keys if len(k) >= len(columns))
 
 
+_LINT_MONEY = {'price', 'amount', 'cost', 'fee', 'balance', 'salary', 'payment', 'tax', 'subtotal', 'refund'}
+
+
+def _lint_redundant(t):
+    """(index, what already serves its queries) for each index that another one,
+    or the primary key, starts with. Only plain indexes are compared: a partial,
+    full-text or expression index answers other queries."""
+    names = {c['name'] for c in t.get('columns', [])}
+    plain = [ix for ix in t.get('indexes', []) if ix.get('name') and not ix.get('_special')
+             and not ix.get('_partial') and set(ix['columns']) <= names]
+    pk = _lint_pk_columns(t)
+    for i, ix in enumerate(plain):
+        cols = ix['columns']
+        if ix.get('unique') or ix['name'].upper() == 'PRIMARY':
+            same = next((o for o in plain[:i] if o.get('unique') and o['columns'] == cols
+                         and o['name'].upper() != 'PRIMARY'), None)
+            if same and cols != pk:
+                yield ix, f'{same["name"]} is the same index'
+            continue
+        # a composite key's column order isn't always known; its first column alone is not claimed
+        if cols == pk:
+            yield ix, 'the primary key covers it'
+            continue
+        for j, other in enumerate(plain):
+            longer = len(other['columns']) > len(cols) and other['columns'][:len(cols)] == cols
+            if other is not ix and (longer or other['columns'] == cols and (other.get('unique') or j < i)):
+                yield ix, f'{other["name"]} ({", ".join(other["columns"])}) covers it'
+                break
+
+
+def _lint_naming(tables):
+    """(table, columns, usual style) where a few names break the schema's style.
+    One-word lower-case names fit any style and don't count."""
+    def style(name):
+        if re.fullmatch(r'[a-z][a-z0-9]*(_[a-z0-9]+)+', name):
+            return 'snake_case'
+        if re.fullmatch(r'[a-z][a-z0-9]*([A-Z][a-z0-9]*)+', name):
+            return 'camelCase'
+        if re.fullmatch(r'([A-Z][a-z0-9]+){2,}', name):
+            return 'PascalCase'
+        return None
+    styles = {(tname, c['name']): style(c['name']) for tname, t in tables.items() for c in t.get('columns', [])}
+    counts = {}
+    for s in filter(None, styles.values()):
+        counts[s] = counts.get(s, 0) + 1
+    usual = max(sorted(counts), key=counts.get, default=None)
+    if usual is None or counts[usual] < 0.8 * sum(counts.values()) or len(counts) < 2:
+        return
+    for tname, t in tables.items():
+        odd = [c['name'] for c in t.get('columns', []) if styles[tname, c['name']] not in (None, usual)]
+        if odd:
+            yield tname, odd, usual
+
+
 def lint_tables(tables, scope):
     """Findings as [{rule, severity, table, column?, message}], sorted."""
     physical, keyed = scope['physical'], scope['keyed']
@@ -19483,6 +19555,28 @@ def lint_tables(tables, scope):
             if a['type'] == 'has_and_belongs_to_many':
                 linked.add('_'.join(sorted((tname, a.get('target') or ''))))  # its join table
 
+    # what --infer-fk would draw: a column named like a key that nothing declares
+    guessed = {n: {**t, 'associations': [a for a in t.get('associations', [])
+                                         if _assoc_provenance(a) != 'inferred']} for n, t in tables.items()}
+    infer_fk_associations(guessed)
+    for tname, t in guessed.items():
+        types = {c['name']: c.get('type') for c in t.get('columns', [])}
+        declared = {c for fk in scope.get('fks', {}).get(tname, []) for c in fk['columns']} | {
+            a.get('foreign_key') for a in t['associations'] if a.get('provenance') != 'inferred'}
+        for a in t['associations']:
+            target, name = a.get('target'), a.get('foreign_key')
+            if a.get('provenance') != 'inferred' or tname not in physical or target not in physical \
+                    or name in declared:
+                continue
+            pk = _lint_pk_columns(tables[target])
+            ref = next((c.get('type') for c in tables[target]['columns'] if [c['name']] == pk), None)
+            if ref and types[name] and _lint_type_family(ref, 'sqlite') == _lint_type_family(types[name], 'sqlite'):
+                add('possible-foreign-key', tname, f'{name} looks like a key to {target}, but nothing '
+                    'declares that relation', name)
+    for tname, names, usual in _lint_naming(tables):
+        shown = ', '.join(names[:5]) + (f' and {len(names) - 5} more' if len(names) > 5 else '')
+        add('inconsistent-naming', tname, f'{shown}: other columns use {usual}')
+
     for tname, t in tables.items():
         if tname in keyed and t.get('columns') and not _lint_has_key(t):
             add('missing-primary-key', tname, 'no primary key')
@@ -19490,6 +19584,12 @@ def lint_tables(tables, scope):
             add('isolated-table', tname, 'no relation to any other table')
         if tname not in physical:
             continue
+        for ix, why in _lint_redundant(t):
+            add('redundant-index', tname, f'{ix["name"]} ({", ".join(ix["columns"])}): {why}')
+        for c in t.get('columns', []):
+            if c.get('type') == 'float' and _LINT_MONEY & set(to_snake(c['name']).split('_')):
+                add('float-for-money', tname, f'{c["name"]} is {c["type"]}, which rounds amounts; '
+                    'decimal is exact', c['name'])
         names = {c['name'] for c in t.get('columns', [])}
         constrained = set()
         for fk in scope.get('fks', {}).get(tname, []):
@@ -22218,7 +22318,8 @@ def serialize_for_viewer(tables):
     for t in out.values():
         t.pop('_fks', None)  # constraint details for --lint, never output
         for ix in t.get('indexes', []):
-            ix.pop('_partial', None)  # internal 1:1-detection marker, never output
+            ix.pop('_partial', None)  # internal markers, never output
+            ix.pop('_special', None)
         for a in t.get('associations', []):
             if 'provenance' in a:
                 prov = a.pop('provenance')

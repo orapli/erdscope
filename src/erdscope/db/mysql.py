@@ -90,7 +90,8 @@ def parse_mysql(url):
         print(f'Warning: {r[0]}.{r[1]} references {r[6]}.{r[2]}, a table in another database — '
               'relation skipped', file=sys.stderr)
     index_rows = mysql_query_rows(url,
-        f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME "
+        f"SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, 0, "
+        f"CASE WHEN INDEX_TYPE IN ('BTREE', 'HASH') AND SUB_PART IS NULL THEN 0 ELSE 1 END "
         f"FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='{db}' "
         f"ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)

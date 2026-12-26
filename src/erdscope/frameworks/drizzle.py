@@ -410,6 +410,8 @@ class _DrizzleProject(TsProject):
                 index = {'name': name, 'columns': names, 'unique': item.name != 'index' and plain}
                 if index['unique'] and item.get('where') is not None:
                     index['_partial'] = True
+                if not plain or item.get('where') is not None or item.get('on') is None and item.get('using'):
+                    index['_special'] = True
                 frag['indexes'].append(index)
 
     def read_relations(self, kind, args, scope, tables):

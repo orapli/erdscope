@@ -1583,9 +1583,13 @@ Use <code>--no-html</code> for the report alone.</p>
 <tr><td><code>missing-primary-key</code></td><td>warning</td><td>A table with neither a primary key nor a unique index on NOT NULL columns</td></tr>
 <tr><td><code>fk-without-index</code></td><td>warning</td><td>A foreign key column that is not the first column of any index</td></tr>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>A foreign key column whose type differs from the referenced primary key (e.g. <code>integer</code> → <code>bigint</code>)</td></tr>
+<tr><td><code>redundant-index</code></td><td>info</td><td>An index that another index, or the primary key, already covers: the same columns, or their first ones</td></tr>
+<tr><td><code>possible-foreign-key</code></td><td>info</td><td>A column such as <code>user_id</code> with the type of <code>users</code>' key, when no foreign key or relation is declared</td></tr>
+<tr><td><code>float-for-money</code></td><td>info</td><td>An amount (<code>price</code>, <code>fee</code>, <code>balance</code>, …) stored as a floating-point number</td></tr>
+<tr><td><code>inconsistent-naming</code></td><td>info</td><td>Columns in another style than at least 80% of the schema, e.g. <code>createdAt</code> among <code>snake_case</code> names</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>A table with no relation to any other table</td></tr>
 </table>
-<p>The two foreign-key rules need a database, <code>db/schema.rb</code>, Laravel migrations, a <code>.sql</code> file or Drizzle as the source, because
+<p>All rules except <code>missing-primary-key</code>, <code>inconsistent-naming</code> and <code>isolated-table</code> need a database, <code>db/schema.rb</code>, Laravel migrations, a <code>.sql</code> file or Drizzle as the source, because
 application code rarely states every index and exact type; the report says how many tables they
 skipped. <code>missing-primary-key</code> also skips tables known only from application code. A
 <code>schema.rb</code> does not always tell whether an implicit <code>id</code> is <code>integer</code>

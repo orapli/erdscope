@@ -385,6 +385,8 @@ def _handle_index_stmt(args, line_no, table, warn, top_level_table_name=None,
     index = {'name': name, 'columns': cols, 'unique': unique}
     if unique and opts.get('where') is not None:
         index['_partial'] = True  # same private marker as mysql_ir: never makes an FK 1:1
+    if opts.keys() & {'where', 'length', 'type', 'opclass'} or opts.get('using', 'btree') != 'btree':
+        index['_special'] = True
     table['indexes'].append(index)
 
 

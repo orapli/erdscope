@@ -253,12 +253,14 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             # selects, so it must not make an FK look 1:1. Private marker:
             # serialize_for_viewer strips it, every other output whitelists keys.
             e['_partial'] = True
+        if partial or len(row) > 6 and str(row[6]) in ('1', 'True', 't', 'true'):
+            e['_special'] = True  # private, for --lint: not a plain index on its columns
         if not col:
             # functional/expression index component (MySQL 8 reports
             # COLUMN_NAME NULL): no column to show. The index no longer covers
             # exactly its listed columns, so it can't count as unique for 1:1
             # detection.
-            e['unique'] = False
+            e['unique'], e['_special'] = False, True
             continue
         e['columns'].append((int(seq), col))
     for (tname, _), e in sorted(idx.items()):

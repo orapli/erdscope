@@ -1080,7 +1080,8 @@ class _LaravelReader:
     def add_index(self, table, t, columns, kind, name):
         name = name if isinstance(name, str) else _laravel_index_name(table, columns, kind)
         t['indexes'] = [i for i in t['indexes'] if i['name'] != name]
-        t['indexes'].append({'name': name, 'columns': list(columns), 'unique': kind == 'unique'})
+        t['indexes'].append({'name': name, 'columns': list(columns), 'unique': kind == 'unique',
+                             **({'_special': True} if kind in ('fulltext', 'spatialindex') else {})})
 
     def do_index(self, bp, t, op):
         columns, kind = op.data['columns'], op.data['kind']

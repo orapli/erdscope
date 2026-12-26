@@ -1575,9 +1575,13 @@ PNG と SVG は通常どおり使えます。</p>
 <tr><td><code>missing-primary-key</code></td><td>warning</td><td>主キーも、NOT NULL カラムだけのユニークインデックスもないテーブル</td></tr>
 <tr><td><code>fk-without-index</code></td><td>warning</td><td>どのインデックスの先頭カラムにもなっていない外部キーカラム</td></tr>
 <tr><td><code>fk-type-mismatch</code></td><td>warning</td><td>参照先の主キーと型が違う外部キーカラム（例: <code>integer</code> → <code>bigint</code>）</td></tr>
+<tr><td><code>redundant-index</code></td><td>info</td><td>別のインデックスか主キーが兼ねているインデックス（カラムが同じ、または先頭部分が同じ）</td></tr>
+<tr><td><code>possible-foreign-key</code></td><td>info</td><td><code>user_id</code> のように <code>users</code> の主キーと型が一致するのに、外部キーも関連も宣言されていないカラム</td></tr>
+<tr><td><code>float-for-money</code></td><td>info</td><td>浮動小数点数で保存している金額（<code>price</code>、<code>fee</code>、<code>balance</code> など）</td></tr>
+<tr><td><code>inconsistent-naming</code></td><td>info</td><td>スキーマの 80% 以上と違う書き方のカラム名（例: <code>snake_case</code> の中の <code>createdAt</code>）</td></tr>
 <tr><td><code>isolated-table</code></td><td>info</td><td>ほかのどのテーブルとも関連がないテーブル</td></tr>
 </table>
-<p>外部キーの2つのルールには、データベース、<code>db/schema.rb</code>、Laravel のマイグレーション、<code>.sql</code> ファイル、Drizzle のいずれかの入力が必要です。アプリケーション
+<p><code>missing-primary-key</code>、<code>inconsistent-naming</code>、<code>isolated-table</code> 以外のルールには、データベース、<code>db/schema.rb</code>、Laravel のマイグレーション、<code>.sql</code> ファイル、Drizzle のいずれかの入力が必要です。アプリケーション
 コードには、すべてのインデックスや正確な型が書かれているとは限らないためです。対象外にしたテーブル数は報告に
 表示されます。<code>missing-primary-key</code> も、アプリケーションコードにしか現れないテーブルは対象外です。
 <code>schema.rb</code> では、省略された <code>id</code> が <code>integer</code>（SQLite や古い Rails）か

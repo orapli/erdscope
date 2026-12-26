@@ -46,6 +46,55 @@ class TestRules(unittest.TestCase):
     def posts(self, *cols, **kw):
         return {'users': table(ID), 'posts': table(ID, *cols, **kw)}
 
+    def of(self, rule, tables, **kw):
+        return [(t, c) for r, t, c in lint(tables, **kw) if r == rule]
+
+    def messages(self, rule, tables):
+        return [f['message'] for f in erd.lint_tables(
+            tables, {'physical': dict.fromkeys(tables, 'postgres'), 'keyed': set(tables)}) if f['rule'] == rule]
+
+    def test_redundant_index(self):
+        def found(*indexes):
+            return self.messages('redundant-index', {'t': table(
+                ID, col('a'), col('b'), indexes=[{**i, 'name': f'i{n}'} for n, i in enumerate(indexes)])})
+        self.assertEqual(found(ix('a'), ix('a', 'b')), ['i0 (a): i1 (a, b) covers it'])
+        self.assertEqual(found(ix('a'), ix('a')), ['i1 (a): i0 (a) covers it'])
+        self.assertEqual(found(ix('a'), ix('a', unique=True)), ['i0 (a): i1 (a) covers it'])
+        self.assertEqual(found(ix('a', unique=True), ix('a', unique=True)), ['i1 (a): i0 is the same index'])
+        self.assertEqual(found(ix('id')), ['i0 (id): the primary key covers it'])
+        # these do a job of their own
+        self.assertEqual(found(ix('b'), ix('a', 'b')), [])
+        self.assertEqual(found(ix('a', unique=True), ix('a', 'b')), [])
+        self.assertEqual(found(ix('a', _special=True), ix('a', 'b')), [])
+        self.assertEqual(found(ix('a'), ix('a', 'b', _special=True)), [])
+
+    def test_possible_foreign_key(self):
+        self.assertEqual(self.of('possible-foreign-key', self.posts(col('user_id'))), [('posts', 'user_id')])
+        for quiet in (self.posts(col('user_id'), associations=[fk('user_id', 'users')]),
+                      self.posts(col('user_id', 'string')), self.posts(col('member_id'))):
+            self.assertEqual(self.of('possible-foreign-key', quiet), [])
+        inferred = self.posts(col('user_id'), associations=[fk('user_id', 'users', provenance='inferred')])
+        self.assertEqual(self.of('possible-foreign-key', inferred), [('posts', 'user_id')])
+        self.assertEqual(self.of('possible-foreign-key', self.posts(col('user_id')), physical=set()), [])
+
+    def test_float_for_money(self):
+        t = {'t': table(ID, col('unit_price', 'float'), col('taxRate', 'float'), col('fee', 'decimal'),
+                        col('taxonomy', 'float'))}
+        self.assertEqual(self.of('float-for-money', t), [('t', 'taxRate'), ('t', 'unit_price')])
+
+    def test_inconsistent_naming(self):
+        names = [col(n) for n in ('a_b', 'c_d', 'e_f', 'g_h', 'plain')]
+        self.assertEqual(self.messages('inconsistent-naming', {'t': table(*names, col('iJ'))}),
+                         ['iJ: other columns use snake_case'])
+        self.assertEqual(self.messages('inconsistent-naming', {'t': table(*names, col('iJ'), col('kL'))}), [])
+
+    def test_special_indexes_are_marked_by_the_sql_reader(self):
+        tables, _ = erd.parse_sql_ddl('''CREATE TABLE t (id int PRIMARY KEY, a text, b int);
+            CREATE INDEX plain ON t USING btree (a); CREATE INDEX part ON t (a) WHERE b > 0;
+            CREATE INDEX words ON t USING gin (a); CREATE INDEX mixed ON t (a, lower(a));''')
+        self.assertEqual([i['name'] for i in tables['t']['indexes'] if i.get('_special')],
+                         ['part', 'words', 'mixed'])
+
     def test_clean_schema(self):
         self.assertEqual(lint(self.posts(col('user_id'), indexes=[ix('user_id')],
                                          associations=[fk('user_id', 'users')])), [])
