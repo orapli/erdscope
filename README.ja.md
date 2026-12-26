@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: orapli/erdscope@v0.16.0
+      - uses: orapli/erdscope@v0.17.0
 ```
 
 Rails、Prisma、Django、SQLAlchemy、Laravel、SQLite、erdscopeの設定ファイルがリポジトリにあれば、データベースも
