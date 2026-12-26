@@ -91,6 +91,30 @@ def postgres_index_sql(schema, scope=None):
         f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
         f"ORDER BY {_pg_order(schema)}, i.relname, k.ord")
 
+def _pg_columns_sql(home, scope, kinds="'r', 'p'"):
+    """Column query for mysql_ir, over the relations `scope` and `kinds` select."""
+    return (
+        f"SELECT {_pg_label(home)}, a.attname, "
+        f"format_type(a.atttypid, NULL), "
+        f"format_type(a.atttypid, a.atttypmod), "
+        f"CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        f"CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid "
+        f"AND i.indisprimary AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END, "
+        f"CASE WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN '' "
+        f"ELSE COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') END, "
+        f"CASE WHEN a.attidentity <> '' THEN 'identity' "
+        f"WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN 'serial' "
+        f"ELSE '' END, "
+        f"COALESCE(col_description(c.oid, a.attnum), ''), "
+        f"(SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e "
+        f"WHERE e.enumtypid IN (a.atttypid, (SELECT typelem FROM pg_type y WHERE y.oid = a.atttypid)))::text "
+        f"FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
+        f"WHERE {scope} AND c.relkind IN ({kinds}) "
+        f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
+        f"ORDER BY {_pg_order(home)}, a.attnum")
+
 def _pg_schemas(url, query):
     """The schemas `?schema=` asks for, first one first: a name, a comma-separated
     list, or `*` for every schema that holds tables (`public` first)."""
@@ -177,27 +201,34 @@ def parse_postgres(url):
     if len(schemas) > 1:
         for s in sorted(set(schemas) - {r[2] for r in table_rows}):
             print(f'Warning: schema {s!r} has no tables', file=sys.stderr)
-    col_rows = postgres_query_rows(url,
-        f"SELECT {label}, a.attname, "
-        f"format_type(a.atttypid, NULL), "
-        f"format_type(a.atttypid, a.atttypmod), "
-        f"CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
-        f"CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid "
-        f"AND i.indisprimary AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END, "
-        f"CASE WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN '' "
-        f"ELSE COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') END, "
-        f"CASE WHEN a.attidentity <> '' THEN 'identity' "
-        f"WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN 'serial' "
-        f"ELSE '' END, "
-        f"COALESCE(col_description(c.oid, a.attnum), '') "
-        f"FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
-        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
-        f"LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
-        f"WHERE {scope} AND c.relkind IN ('r', 'p') "
-        f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
-        f"ORDER BY {order}, a.attnum")
+    col_rows = postgres_query_rows(url, _pg_columns_sql(home, scope))
     index_rows = postgres_query_rows(url, postgres_index_sql(home, scope))
     return mysql_ir([r[:2] for r in table_rows], col_rows, [r[:6] for r in fk_rows], index_rows)
+
+def parse_postgres_views(url):
+    """Views and materialized views of the chosen schemas, for --views. Those an
+    extension brought along are left out."""
+    schemas = _pg_schemas(url, urlparse(url).query)
+    home, listed = schemas[0], ', '.join(_pg_literal(s) for s in schemas)
+    scope = (f"n.nspname IN ({listed}) AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = c.oid "
+             f"AND x.classid = 'pg_class'::regclass AND x.deptype = 'e')")
+    names = postgres_query_rows(url,
+        f"SELECT {_pg_label(home)}, COALESCE(obj_description(c.oid, 'pg_class'), '') "
+        f"FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"WHERE {scope} AND c.relkind IN ('v', 'm') ORDER BY {_pg_order(home)}")
+    if not names:
+        return {}
+    reads = postgres_query_rows(url,
+        f"SELECT DISTINCT {_pg_label(home)}, {_pg_label(home, 'sn', 's')} "
+        f"FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"JOIN pg_depend d ON d.objid = r.oid AND d.classid = 'pg_rewrite'::regclass "
+        f"AND d.refclassid = 'pg_class'::regclass "
+        f"JOIN pg_class s ON s.oid = d.refobjid JOIN pg_namespace sn ON sn.oid = s.relnamespace "
+        f"WHERE {scope} AND c.relkind IN ('v', 'm') AND s.oid <> c.oid "
+        f"AND s.relkind IN ('r', 'p', 'v', 'm', 'f')")
+    return views_ir(names, postgres_query_rows(url, _pg_columns_sql(home, scope, "'v', 'm'")), reads)
+
 
 @register_adapter
 class PostgresAdapter(DBAdapter):
@@ -209,3 +240,6 @@ class PostgresAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_postgres(url)
+
+    def fetch_views(self, url):
+        return parse_postgres_views(url)

@@ -248,6 +248,7 @@ explicit CLI argument wins.
 | `--only 'user*,order*'` | Generate only matching tables |
 | `--exclude '*_logs'` | Leave matching tables out |
 | `--infer-fk` | Add clearly marked relation guesses from `*_id` columns |
+| `--views` | Also draw database views, linked to the tables they read |
 | `--lang ja` | Open the diagram page in this language instead of the reader's browser language |
 | `--no-open` | Do not open the browser after `demo` |
 

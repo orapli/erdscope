@@ -33,6 +33,8 @@ def _canonical_column(c):
         val = c.get(key)
         if val:
             out[key] = val
+    if c.get('values'):
+        out['values'] = list(c['values'])
     if c.get('primary'):
         out['primary'] = True
     return out
@@ -131,6 +133,14 @@ def _canonical_associations(associations, survivors):
     return out
 
 
+def _canonical_view(t, survivors):
+    """`view: true` and the tables it reads; nothing for a table."""
+    if not t.get('view'):
+        return {}
+    reads = sorted(set(t.get('reads') or []) & set(survivors))
+    return {'view': True, **({'reads': reads} if reads else {})}
+
+
 def _canonical_table(t, survivors):
     """One merged-IR table -> its canonical projection: ONLY comment?/
     columns/indexes/associations survive (fk_columns, schema_missing, and any
@@ -140,6 +150,7 @@ def _canonical_table(t, survivors):
     comment = t.get('comment')
     if comment:
         out['comment'] = comment
+    out.update(_canonical_view(t, survivors))
     out['columns'] = [_canonical_column(c) for c in t.get('columns', [])]
     out['indexes'] = _canonical_indexes(t.get('indexes'))
     out['associations'] = _canonical_associations(t.get('associations'), survivors)
@@ -273,6 +284,7 @@ def _config_table(t, survivors):
     comment = t.get('comment')
     if comment:
         out['comment'] = comment
+    out.update(_canonical_view(t, survivors))
     columns = t.get('columns', [])
     # Composite-PK detection is column-primary-FLAG based, NOT primary_key-
     # FIELD based (P1/E-2) — see the module-level comment above.

@@ -653,6 +653,14 @@ def rails_schema_provider(path, given=None):
     if current is not None:
         warn(len(lines), 'unterminated create_table block at end of file — skipped')
 
+    enums = {}
+    for m in re.finditer(r'^\s*create_enum\s*\(?\s*["\':]([\w.]+)["\']?\s*,\s*\[([^\]]*)\]', text, re.M):
+        enums[m.group(1).split('.')[-1]] = re.findall(r'"([^"]*)"', m.group(2)) or re.findall(r"'([^']*)'", m.group(2))
+    for t in tables.values():
+        for c in t['columns']:
+            values = enum_values(c.get('sql_type')) or enums.get(c.get('sql_type', '').split('[')[0].split('.')[-1])
+            if values:
+                c['values'] = values
     _resolve_pending_fks(tables, pending_fks, warn)
     if _pk_type_is_known(text, tables):
         for t in tables.values():

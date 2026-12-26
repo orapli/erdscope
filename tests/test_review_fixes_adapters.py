@@ -262,16 +262,14 @@ class LaravelFixes(unittest.TestCase):
         targets = [a['target'] for a in res['tables']['posts']['associations']]
         self.assertEqual(sorted(targets), ['comments', 'reals'])
 
-    def test_unsupported_relations_warn(self):
+    def test_through_relations_are_read(self):
         res = self._run({
             'Country.php': '<?php\nclass Country extends Model {\n'
                            'public function posts() { return $this->hasManyThrough(Post::class, User::class); }\n'
                            'public function owner() { return $this->hasOneThrough(Owner::class, Car::class); }\n'
                            'public function tags() { return $this->morphedByMany(Tag::class, "taggable"); }\n}\n',
         })
-        text = '\n'.join(res['warnings'])
-        for m in ('hasManyThrough', 'hasOneThrough', 'morphedByMany'):
-            self.assertIn(m, text)
+        self.assertEqual({a['name'] for a in res['tables']['countries']['associations']}, {'posts', 'owner', 'tags'})
 
 
 # 8. Single _split_top_level -------------------------------------------------

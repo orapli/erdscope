@@ -1011,6 +1011,7 @@ def dbml_provider(path, given=None):
         warnings.append(f'{display}:{line_no}: {msg}')
 
     tables = {}
+    enums = {}  # lower-case name -> values
     pending_refs = []
     i = 0
     while i < n:
@@ -1047,8 +1048,12 @@ def dbml_provider(path, given=None):
                     pending_refs.append(parsed)
                 i = end + 1
                 continue
-            if re.match(r'^[Ee]num\s+\S+$', head, re.I):
-                i = _dbml_find_block_end(lines, i) + 1
+            m = re.match(r'^enum\s+(\S+)$', head, re.I)
+            if m:
+                end = _dbml_find_block_end(lines, i)
+                rows = [_dbml_split_settings(_dbml_strip_line_comment(x).strip())[0].strip() for x in lines[i + 1:end]]
+                enums[_dbml_table_name(m.group(1)).lower()] = [r.strip('"') for r in rows if r]
+                i = end + 1
                 continue
             if re.match(r'^[Pp]roject\s+\S+$', head, re.I):
                 i = _dbml_find_block_end(lines, i) + 1
@@ -1081,6 +1086,11 @@ def dbml_provider(path, given=None):
         warn(i + 1, f'unknown statement {stripped!r} — skipped')
         i += 1
 
+    for t in tables.values():
+        for c in t['columns']:
+            values = enums.get(c['sql_type'].replace('"', '').lower())
+            if values:
+                c['values'] = values
     for pr in pending_refs:
         _dbml_resolve_pending_ref(pr, tables, warn)
 

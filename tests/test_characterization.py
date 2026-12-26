@@ -226,7 +226,8 @@ class TestPrismaIRSnapshot(unittest.TestCase):
                     {'name': 'id', 'type': 'integer', 'nullable': False, 'primary': True},
                     {'name': 'email', 'type': 'string', 'nullable': False, 'primary': False},
                     {'name': 'name', 'type': 'string', 'nullable': True, 'primary': False},
-                    {'name': 'role', 'type': 'Role', 'nullable': False, 'primary': False},
+                    {'name': 'role', 'type': 'Role', 'nullable': False, 'primary': False,
+                     'values': ['USER', 'ADMIN']},
                     {'name': 'created_at', 'type': 'datetime', 'nullable': False, 'primary': False},
                 ],
                 'associations': [
@@ -878,7 +879,8 @@ class TestFrameworkProviders(unittest.TestCase):
             {'name': 'name', 'type': 'string', 'nullable': True, 'primary': False},
             # enum field type surfaces as the enum NAME ('Role'), not a
             # normalized scalar — a shape Step-6 merge should expect
-            {'name': 'role', 'type': 'Role', 'nullable': False, 'primary': False},
+            {'name': 'role', 'type': 'Role', 'nullable': False, 'primary': False,
+                     'values': ['USER', 'ADMIN']},
             {'name': 'created_at', 'type': 'datetime', 'nullable': False, 'primary': False},
         ])
         self.assertEqual([c['name'] for c in tables['Post']['columns']],

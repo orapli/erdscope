@@ -96,6 +96,26 @@ def parse_mysql(url):
         f"ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
+def parse_mysql_views(url):
+    """Views for --views. What a view reads comes from its definition, which
+    MySQL shows only to accounts with the SHOW VIEW privilege."""
+    db = _url_unquote(urlparse(url).path.lstrip('/'))  # checked by parse_mysql
+    views = mysql_query_rows(url,
+        f"SELECT TABLE_NAME, VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA='{db}'")
+    if not views:
+        return {}
+    col_rows = mysql_query_rows(url,
+        f"SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE, "
+        f"'', c.COLUMN_DEFAULT, '', c.COLUMN_COMMENT "
+        f"FROM information_schema.COLUMNS c JOIN information_schema.VIEWS v "
+        f"ON v.TABLE_SCHEMA = c.TABLE_SCHEMA AND v.TABLE_NAME = c.TABLE_NAME "
+        f"WHERE c.TABLE_SCHEMA='{db}' ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION")
+    # the stored definition always names tables as `db`.`table`
+    named = re.compile(rf'(?<!\.)`{re.escape(db)}`\.`((?:[^`]|``)+)`(?!\.)', re.I)
+    reads = [(name, table.replace('``', '`')) for name, sql in views for table in named.findall(sql)]
+    return views_ir([(name, '') for name, _ in views], col_rows, reads)
+
+
 @register_adapter
 class MySQLAdapter(DBAdapter):
     """MySQL / MariaDB, read from information_schema (PyMySQL, or the mysql CLI
@@ -106,3 +126,6 @@ class MySQLAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_mysql(url)
+
+    def fetch_views(self, url):
+        return parse_mysql_views(url)

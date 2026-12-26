@@ -59,6 +59,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                         'association/FK backs them (off by default: unbacked guesses '
                         'can be wrong, and both the FK badge and the "PK/FK" column '
                         'view only ever show columns from real associations)')
+    g.add_argument('--views', action='store_true', default=argparse.SUPPRESS,
+                   help='Also draw the views of the database, linked to the tables they read')
     g.add_argument('--table-map', action='append', metavar='Class=table', default=argparse.SUPPRESS,
                    help="Rails / Laravel only: override a model's table when static analysis "
                         "can't determine it (e.g. table_name set inside a concern "
@@ -165,9 +167,10 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g.add_argument('--lint', action='store_true',
                    help='Also review the schema and print the findings to stdout: tables '
                         'without a primary key, foreign keys without an index, foreign '
-                        'keys whose type differs from the referenced key, isolated tables. '
+                        'keys whose type differs from the referenced key, redundant indexes, '
+                        'undeclared relations, isolated tables and more. '
                         'Affected tables are marked in the HTML. Index and type checks '
-                        'need a database, db/schema.rb or a .sql file as the source')
+                        'need a source that states them, such as a database or a .sql file')
     g.add_argument('--lint-fail', action='store_true',
                    help='With --lint, exit 1 when there is at least one warning (after '
                         'writing all outputs)')
@@ -341,7 +344,7 @@ def _run_pipeline(args):
     db_result = None
     if url:  # only build/connect the DB layer when a url is present (no
              # connection and no password prompt otherwise — §10)
-        db_result = db_provider(url)
+        db_result = db_provider(url, views=getattr(args, 'views', False))
         print(f'Fetched {len(db_result["tables"])} tables from {engine_name}', file=sys.stderr)
         layers.append(db_result)
 
@@ -423,6 +426,8 @@ def serialize_for_viewer(tables):
     out = copy.deepcopy(tables)
     for t in out.values():
         t.pop('_fks', None)  # constraint details for --lint, never output
+        if 'reads' in t:  # only what is in the diagram can be linked
+            t['reads'] = [name for name in t['reads'] if name in out]
         for ix in t.get('indexes', []):
             ix.pop('_partial', None)  # internal markers, never output
             ix.pop('_special', None)

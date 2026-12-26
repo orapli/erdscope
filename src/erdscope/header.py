@@ -22,8 +22,9 @@ consumes this shape:
         "primary_key": "id" | ["order_id","item_id"] | None,   # list = composite PK
         "comment"?: str,
         "schema_missing"?: bool,        # model exists but no DB table
+        "view"?: bool, "reads"?: [str], # a view, and the tables it reads
         "columns": [{"name","type","nullable","primary",
-                     "sql_type"?, "default"?, "extra"?, "comment"?}],
+                     "sql_type"?, "default"?, "extra"?, "values"?, "comment"?}],
         "indexes": [{"name","columns":[...],"unique":bool}],
         "associations": [{"type": has_many|belongs_to|has_one|has_and_belongs_to_many,
                           "name", "target",
@@ -45,7 +46,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     ColumnIR = {"name": str,                        # required — identity key
                 "type"?: str, "sql_type"?: str, "nullable"?: bool,
                 "primary"?: bool,                   # composite PKs: several cols true
-                "default"?: str, "extra"?: str, "comment"?: str|None}
+                "default"?: str, "extra"?: str, "values"?: [str], "comment"?: str|None}
     IndexIR  = {"name"?: str, "columns": list[str], "unique"?: bool}
     AssociationFragment = {"type": ..., "name": str, "target": str,
                            "foreign_key"?: str,     # single-column FK only (§4.2)

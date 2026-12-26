@@ -442,6 +442,10 @@ body.dark .grp-label-text{fill:#f1f5f9}
    so the two dashed states never look identical side by side */
 .er-node.kept .n-hdr{fill:#52606d}
 .er-node.kept .n-bg{stroke-dasharray:2 2}
+/* views (--views); EXPORT_CSS has the same rules */
+.er-node.view .n-hdr{fill:#0f766e}
+.er-edge.view path{stroke-dasharray:2 4}
+.view-tag{background:#0f766e}
 /* ✓ badge on expansion roots (checked tables) */
 .er-node .n-root{fill:#4ade80;font-size:11px;font-weight:700}
 .er-node.sel .n-hdr,.er-node.center .n-hdr{fill:#1d4ed8}
@@ -561,6 +565,7 @@ body.dark .er-node.auto .n-hdr{fill:#334155}
 /* kept: distinct from both the plain dark header and 'auto' — same finer
    dash pattern carries over from the light-mode rule above */
 body.dark .er-node.kept .n-hdr{fill:#3f4b5c}
+body.dark .er-node.view .n-hdr{fill:#115e59}
 body.dark .er-node.ring-1 .n-hdr{fill:#2952cc}
 body.dark .er-node.ring-2 .n-hdr{fill:#4a5f8f}
 body.dark .er-node.ring-3 .n-hdr{fill:#525f78}
@@ -1536,6 +1541,9 @@ const LINT_MESSAGES = [
   KEY`no primary key`, KEY`no relation to any other table`, KEY`{0} is {1}, but {2}.{3} is {4}`,
   KEY`{0} (references {1}) is not the first column of any index`,
   KEY`({0}) (references {1}): no index starts with these columns`, KEY`{0} (polymorphic) is not in any index`,
+  KEY`{0} ({1}): the primary key covers it`, KEY`{0} ({1}): {2} is the same index`, KEY`{0} ({1}): {2} ({3}) covers it`,
+  KEY`{0} looks like a key to {1}, but nothing declares that relation`,
+  KEY`{0} is {1}, which rounds amounts; decimal is exact`, KEY`{0}: other columns use {1}`,
 ].map(key => [key, new RegExp('^' + key.replace(/[().]/g, '\\$&').replace(/\{\d\}/g, '(.+?)') + '$')]);
 function KEY(parts){ return parts[0]; } // marks a key for translation without looking it up
 function lintMessage(message){
@@ -1854,18 +1862,18 @@ function allTables() { return Object.keys(DATA.tables).sort(); }
 // through/habtm are mutual and follow in every mode. Polymorphic is skipped.
 function stepNeighbors(name, dir) {
   const out = new Set();
-  (DATA.tables[name]?.associations || []).forEach(a => {
+  relationsOf(name).forEach(a => {
     if (a.polymorphic || !DATA.tables[a.target]) return;
     const mutual = !!a.through || a.type === 'has_and_belongs_to_many';
-    const dep = a.type === 'belongs_to'; // name depends on target
+    const dep = a.type === 'belongs_to' || a.type === 'reads'; // name depends on target
     if (mutual || dir === 'both' || (dir === 'out' && dep) || (dir === 'in' && !dep)) out.add(a.target);
   });
-  for (const [n, t] of Object.entries(DATA.tables)) {
+  for (const n of Object.keys(DATA.tables)) {
     if (n === name) continue;
-    for (const a of t.associations) {
+    for (const a of relationsOf(n)) {
       if (a.target !== name || a.polymorphic) continue;
       const mutual = !!a.through || a.type === 'has_and_belongs_to_many';
-      const nDep = a.type === 'belongs_to'; // n depends on name
+      const nDep = a.type === 'belongs_to' || a.type === 'reads'; // n depends on name
       if (mutual || dir === 'both' || (dir === 'out' && !nDep) || (dir === 'in' && nDep)) { out.add(n); break; }
     }
   }
@@ -1955,11 +1963,17 @@ function addTables(names, label){
   showToast(label ? T`Added ${add.length} table(s) related to ${label}` : T`Added ${add.length} table(s)`);
 }
 
+// A view reads tables; that is drawn like a relation, but has no cardinality.
+function relationsOf(name) {
+  const t = DATA.tables[name];
+  return [...(t?.associations || []), ...(t?.reads || []).map(target => ({type:'reads', name:'', target}))];
+}
+
 function getDisplayEdges(tables) {
   const tset = new Set(tables);
   const map  = new Map();
   tables.forEach(name => {
-    (DATA.tables[name]?.associations || []).forEach(a => {
+    relationsOf(name).forEach(a => {
       if (a.polymorphic || !tset.has(a.target)) return;
       // when the join table itself is on screen, the A–join–B chain
       // represents the relation — drop the direct many-to-many edge
@@ -1994,6 +2008,10 @@ function visibleCols(name) {
 }
 
 // ── Schema diff / lint helpers ─────────────────────────────────────────────
+// allowed values, unless the type spells them out (MySQL's enum('a','b'))
+function valuesText(c){
+  return c.values?.length && !/^(enum|set)\(/i.test(c.sql_type||'') ? c.values.join(' | ') : '';
+}
 function diffFieldsText(x){
   const show=v=>v===''||v==null ? '(none)' : String(v);
   return Object.entries(x.diff_fields||{}).map(([k,v])=>`${k}: ${show(v.old)} → ${show(v.new)}`).join('\n');
@@ -2473,9 +2491,9 @@ function gridLayout(tables, preferredHub, adaptive) {
   const orientMode = forceVertical ? 'vertical' : layoutOrientation; // auto|vertical|horizontal
 
   const adj=new Map(tables.map(t=>[t,new Set()]));
-  for(const [n,t] of Object.entries(DATA.tables)){
+  for(const n of Object.keys(DATA.tables)){
     if(!tset.has(n)) continue;
-    (t.associations||[]).forEach(a=>{
+    relationsOf(n).forEach(a=>{
       if(a.polymorphic||a.target===n||!tset.has(a.target)) return;
       adj.get(n).add(a.target); adj.get(a.target).add(n);
     });
@@ -2879,14 +2897,14 @@ function gridLayout(tables, preferredHub, adaptive) {
     // root depends on hub → root is a dependent (prefer right)
     function branchRole(root){
       let preferLeft=false, preferRight=false;
-      (DATA.tables[hub]?.associations||[]).forEach(a=>{
+      relationsOf(hub).forEach(a=>{
         if(a.polymorphic||a.target!==root) return;
-        if(a.type==='belongs_to') preferLeft=true;
+        if(a.type==='belongs_to'||a.type==='reads') preferLeft=true;
         if(a.type==='has_many'||a.type==='has_one') preferRight=true;
       });
-      (DATA.tables[root]?.associations||[]).forEach(a=>{
+      relationsOf(root).forEach(a=>{
         if(a.polymorphic||a.target!==hub) return;
-        if(a.type==='belongs_to') preferRight=true;
+        if(a.type==='belongs_to'||a.type==='reads') preferRight=true;
         if(a.type==='has_many'||a.type==='has_one') preferLeft=true;
       });
       if(preferLeft && !preferRight) return 'dep';
@@ -3737,7 +3755,7 @@ function drawNode(parent, name, displaySet) {
   const hasLogical = !!logicalName(name);
   const g = svgEl('g', {
     class: 'er-node' + (selectedTables.has(name)?' sel':'') + (name===focusedTable?' center':'')
-      + (isAuto?' auto':'') + (isKept?' kept':'') + ringCls
+      + (isAuto?' auto':'') + (isKept?' kept':'') + (t?.view?' view':'') + ringCls
       + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':'') + diffCls(t),
     transform: `translate(${lx},${ty})`,
     'data-name': name,
@@ -3904,7 +3922,7 @@ function drawNode(parent, name, displaySet) {
     }
     const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'+diffCls(col)});
     cn.textContent=col.name;
-    const tip=[diffFieldsText(col), col.comment].filter(Boolean).join('\n');
+    const tip=[diffFieldsText(col), col.comment, valuesText(col)].filter(Boolean).join('\n');
     if(tip){
       const ct2=svgEl('title',{}); ct2.textContent=tip; cn.appendChild(ct2);
     }
@@ -4007,7 +4025,8 @@ function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
   // on a diff page the current relations decide; removed ones only if all are
-  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  if(edge.assocs.every(x=>x.type==='reads')) return {kind:'view'};
+  const now=edge.assocs.filter(x=>x.diff!=='removed'&&x.type!=='reads');
   const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
@@ -4671,7 +4690,10 @@ function drawEdge(parent, edge, planned) {
     card.kind==='nn' ? 'm-many' :
     card.kind==='11' ? 'm-one'  :
     side===card.many ? 'm-many' : 'm-one';
-  const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':'')
+  // a view reads its tables: no cardinality to mark
+  const marks=card.kind==='view' ? {} :
+    {'marker-start':`url(#${mk(edge.source)})`, 'marker-end':`url(#${mk(edge.target)})`};
+  const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':card.kind==='view'?' view':'')
     +(edge.assocs.every(a=>a.inferred)?' inf':'')+(edgeDiff(edge)?' d-'+edgeDiff(edge):''),
     'data-source':edge.source, 'data-target':edge.target});
 
@@ -4681,8 +4703,7 @@ function drawEdge(parent, edge, planned) {
     const rx=sp.x+s.w/2, ty=sp.y-s.h/2, c=SELF_LOOP_W/.75; // a cubic reaches 3/4 of its control offset
     g.appendChild(svgEl('path',{
       d:`M ${rx} ${ty+34} C ${rx+c} ${ty+34}, ${rx+c} ${ty-20}, ${rx} ${ty+6}`,
-      'marker-start':`url(#${mk(edge.source)})`,
-      'marker-end':`url(#${mk(edge.target)})`,
+      ...marks,
     }));
     parent.appendChild(g);
     return;
@@ -4691,8 +4712,7 @@ function drawEdge(parent, edge, planned) {
   const route=planned||routeEdge(edge);
   g.appendChild(svgEl('path',{
     d:route.d,
-    'marker-start':`url(#${mk(edge.source)})`,
-    'marker-end':`url(#${mk(edge.target)})`,
+    ...marks,
   }));
   // label: intermediate (through) table names only, capped to avoid clutter
   const thrAll=[...new Set(edge.assocs.filter(x=>x.through).map(x=>`⇢${x.through}`))];
@@ -5051,6 +5071,11 @@ function renderTableList(){
         }[kind];
         lbl.appendChild(kt);
       }
+      if(t.view){
+        const vt=document.createElement('span');
+        vt.className='diff-tag view-tag'; vt.textContent=T`view`;
+        lbl.appendChild(vt);
+      }
       if(t.diff||t.lint){
         const dt=document.createElement('span');
         dt.className='diff-tag '+(t.diff ? 'd-'+t.diff : 'lint-'+lintLevel(t));
@@ -5072,7 +5097,7 @@ function renderTableList(){
       // row's right edge (margin-left:auto) so their position doesn't drift
       // with the table name's length or whether a logical name is present.
       const tail=document.createElement('span'); tail.className='tail';
-      const ac=(t?.associations||[]).length;
+      const ac=relationsOf(name).length;
       if(ac>0){const b=document.createElement('span');b.className='rel-badge';b.textContent=ac;tail.appendChild(b);}
       const hb=document.createElement('button');
       hb.className='hide-btn'; hb.type='button'; hb.textContent='🚫';
@@ -5209,7 +5234,7 @@ function showDetails(){
   // via the legend.
   const anchorVisible = getDisplayTables().includes(name);
   const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
-  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}</div>`+was(t);
+  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}${t.view?` <span class="diff-tag view-tag">${T`view`}</span>`:''}</div>`+was(t);
   if(t.lint) h+='<div class="sec-title">'+T`Lint`+'</div>'+t.lint.map(f=>
     `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${f.severity==='warning' ? T`warning` : T`info`}</span> ${esc(f.rule)}: ${esc(lintMessage(f.message))}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
@@ -5226,7 +5251,7 @@ function showDetails(){
       const bt=isPK?'PK':isFK?'FK':'';
       const nullEl=c.nullable?'<span class="col-null">NULL</span>':'';
       const cmtEl=c.comment?`<div class="col-comment">${esc(c.comment)}</div>`:'';
-      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}</div>`;
+      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}${valuesText(c)?`<div class="col-comment">${T`Values`}: ${esc(valuesText(c))}</div>`:''}</div>`;
     });
     h+='</div>';
   }
@@ -5239,6 +5264,13 @@ function showDetails(){
         +`<div class="idx-cols">${ix.columns.map(escMark).join(', ')}</div></div>`;
     });
     h+='</div>';
+  }
+  if(t.reads?.length){
+    const shown=new Set(getDisplayTables());
+    h+='<div class="sec-title">'+T`Reads from`+'</div><div class="assoc-list">'+t.reads.map(r=>
+      `<div class="assoc-entry"><div class="atarget">→ ${shown.has(r)
+        ? `<a data-goto="${esc(r)}">${escMark(r)}</a>` : hiddenTables.has(r) ? `<span class="not-in-view">${escMark(r)} 🚫</span>`
+        : `<a class="add-target" data-add="${esc(r)}">${escMark(r)} ＋</a>`}</div></div>`).join('')+'</div>';
   }
   if(assocs.length>0){
     const dispTables=new Set(getDisplayTables());
@@ -5642,6 +5674,8 @@ const EXPORT_CSS = `
 .er-node.auto .n-bg{stroke-dasharray:5 3}
 .er-node.kept .n-hdr{fill:#52606d}
 .er-node.kept .n-bg{stroke-dasharray:2 2}
+.er-node.view .n-hdr{fill:#0f766e}
+.er-edge.view path{stroke-dasharray:2 4}
 .er-node .n-root{fill:#4ade80;font-size:11px;font-weight:bold}
 .er-node .n-sctrack{fill:#e2e8f0}
 .er-node .n-scthumb{fill:#94a3b8}
@@ -5776,6 +5810,7 @@ function buildMermaidText(){
   const lines=['erDiagram'];
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
+    if(card.kind==='view') return; // no notation without a cardinality
     let a=e.source, b=e.target, rel;
     if(card.kind==='nn'){ rel='}o--o{'; }
     else if(card.kind==='11'){ rel='||--||'; }
@@ -5839,6 +5874,7 @@ function buildPlantUMLText(){
   });
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
+    if(card.kind==='view') return; // no notation without a cardinality
     let a=e.source, b=e.target, rel;
     if(card.kind==='nn'){ rel='}o--o{'; }
     else if(card.kind==='11'){ rel='||--||'; }

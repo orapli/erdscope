@@ -117,16 +117,16 @@ def _lint_redundant(t):
             same = next((o for o in plain[:i] if o.get('unique') and o['columns'] == cols
                          and o['name'].upper() != 'PRIMARY'), None)
             if same and cols != pk:
-                yield ix, f'{same["name"]} is the same index'
+                yield ix, same
             continue
         # a composite key's column order isn't always known; its first column alone is not claimed
         if cols == pk:
-            yield ix, 'the primary key covers it'
+            yield ix, None
             continue
         for j, other in enumerate(plain):
             longer = len(other['columns']) > len(cols) and other['columns'][:len(cols)] == cols
             if other is not ix and (longer or other['columns'] == cols and (other.get('unique') or j < i)):
-                yield ix, f'{other["name"]} ({", ".join(other["columns"])}) covers it'
+                yield ix, other
                 break
 
 
@@ -156,6 +156,7 @@ def _lint_naming(tables):
 
 def lint_tables(tables, scope):
     """Findings as [{rule, severity, table, column?, message}], sorted."""
+    tables = {n: t for n, t in tables.items() if not t.get('view')}
     physical, keyed = scope['physical'], scope['keyed']
     found = {}
 
@@ -223,8 +224,15 @@ def lint_tables(tables, scope):
             add('isolated-table', tname, 'no relation to any other table')
         if tname not in physical:
             continue
-        for ix, why in _lint_redundant(t):
-            add('redundant-index', tname, f'{ix["name"]} ({", ".join(ix["columns"])}): {why}')
+        for ix, other in _lint_redundant(t):
+            cols = ', '.join(ix['columns'])
+            if other is None:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): the primary key covers it')
+            elif ix.get('unique'):
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} is the same index')
+            else:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} '
+                    f'({", ".join(other["columns"])}) covers it')
         for c in t.get('columns', []):
             if c.get('type') == 'float' and _LINT_MONEY & set(to_snake(c['name']).split('_')):
                 add('float-for-money', tname, f'{c["name"]} is {c["type"]}, which rounds amounts; '

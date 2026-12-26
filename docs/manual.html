@@ -498,7 +498,7 @@ verified against:</p>
 <tr><td>Prisma</td><td>the schema language as of Prisma <strong>5 / 6</strong> — <code>@map</code>/<code>@@map</code>, enums, named relations, implicit and explicit m2m, self-relations, composite <code>@@id</code>/<code>@@unique</code>, <code>@@schema</code></td></tr>
 <tr><td>Drizzle ORM (<code>sources[].type: drizzle.models</code>)</td><td>tables of <code>pg-core</code>, <code>mysql-core</code> and <code>sqlite-core</code>, including <code>pgSchema</code>, <code>pgTableCreator</code>, shared column helpers, enums, custom types, <code>references</code>, <code>foreignKey</code>, indexes, and both <code>relations()</code> and <code>defineRelations()</code>. The TypeScript is read, never run; a value that only exists at run time is skipped with a warning. Compared with the committed migration snapshot of LobeChat (266 tables)</td></tr>
 <tr><td>TypeORM (<code>sources[].type: typeorm.models</code>)</td><td><code>@Entity</code> classes with their columns, relations, <code>@Index</code> and <code>@Unique</code>; base classes and mixins, embedded columns, single-table inheritance and <code>SnakeNamingStrategy</code>. <code>EntitySchema</code> objects, views and custom naming strategies are out of scope. Tried on the entities of n8n and Twenty</td></tr>
-<tr><td>Django</td><td>models as of Django <strong>4.2 / 5.x</strong> — FK / OneToOne / M2M (incl. <code>through=</code>), abstract bases, <code>db_table</code>/<code>db_column</code>, <code>GenericForeignKey</code> (kept as a polymorphic marker); a swappable <code>AUTH_USER_MODEL</code> FK keeps its column and skips the edge</td></tr>
+<tr><td>Django</td><td>models as of Django <strong>4.2 / 5.x</strong> — FK / OneToOne / M2M (incl. <code>through=</code>), abstract bases, multi-table inheritance, <code>db_table</code>/<code>db_column</code>, <code>GenericForeignKey</code> (kept as a polymorphic marker); a swappable <code>AUTH_USER_MODEL</code> FK keeps its column and skips the edge</td></tr>
 <tr><td>SQL files (<code>schema.sql</code>, <code>sources[].type: sql</code>)</td><td><code>CREATE TABLE</code>, <code>ALTER TABLE</code>, <code>CREATE INDEX</code> and <code>COMMENT ON</code> as written by <code>pg_dump</code> 16, <code>mysqldump</code> (MariaDB) and <code>sqlite3 .schema</code>, plus SQL Server scripts and hand-written DDL</td></tr>
 <tr><td>DBML (<code>sources[].type: dbml</code>)</td><td>the syntax documented at <a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> — <code>Table</code>/column settings (<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/inline <code>ref</code>), composite PK via <code>indexes { (a, b) [pk] }</code>, standalone and block <code>Ref</code> (all four symbols), <code>Enum</code> (recognized, consumed). <code>TableGroup</code>, a standalone <code>Note</code> object, and a composite (multi-column) <code>Ref</code> are out of scope this round — see <a href="#input-sources">Typed input sources</a></td></tr>
 <tr><td>Mermaid <code>erDiagram</code> (<code>sources[].type: mermaid.er</code>)</td><td>the <a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram syntax</a> — entity blocks (<code>PK</code>/<code>FK</code>/<code>UK</code>, quoted comments) and relationship lines (all crow's-foot cardinality combinations, solid or dotted line). A single standalone <code>.mmd</code>/<code>.mermaid</code> file only — no Markdown-fence extraction yet</td></tr>
@@ -542,6 +542,7 @@ must be omitted:
   "models": "../myapp",
   "max_rows": 15,
   "infer_fk": true,
+  "views": true,
   "only": ["user*", "post*"],
   "table_map": { "Widget": "crm_widgets" },
 
@@ -662,9 +663,9 @@ ordering applies, and a <code>Ref</code>-derived foreign key carries the same
 <strong>schema FK</strong> provenance a <code>rails.schema</code> one does. Out of scope this
 round: <code>TableGroup</code>, a standalone <code>Note</code> object, and a composite
 (multi-column) <code>Ref</code> — each recognized and skipped with a warning naming the file and
-line, never silently dropped. <code>Enum</code> and <code>Project</code> blocks are recognized and
-consumed with no effect (there's nowhere in erdscope's schema to hang an enum's member list, and
-nothing yet reads a source-supplied title).
+line, never silently dropped. An <code>Enum</code> block gives its columns their
+<a href="#enum-values">values</a>. A <code>Project</code> block has no effect, as nothing yet reads a
+source-supplied title.
 </p>
 <p>
 <strong><code>mermaid.er</code></strong> statically parses a Mermaid <code>erDiagram</code> —
@@ -740,6 +741,15 @@ Precedence is the same as a code-parsed association: applied before <code>--infe
 real DB FK constraint for the same column. An unknown table/column/target in <code>relations</code>
 is always a typo, so it's a hard error, not a silent no-op.
 </p>
+
+<h3 id="enum-values">Enum values</h3>
+<p>Where a source states which values a column accepts, the Details pane and the column's tooltip list
+them, and so do <code>--emit-json</code>, <code>--emit-digest</code>, the Excel file and <code>--diff</code>.
+They are read from PostgreSQL enum types and MySQL <code>enum</code>/<code>set</code> columns, <code>.sql</code>
+files, <code>db/schema.rb</code>, DBML, Laravel migrations, Prisma, Drizzle and TypeORM enums, Rails
+<code>enum</code>, Django <code>choices</code> and SQLAlchemy <code>Enum</code>. A number is shown with its
+meaning, such as <code>0 = draft</code>. <code>CHECK</code> constraints are not read. In a config, write
+<code>values: [draft, live]</code> on the column.</p>
 
 <h3 id="config-schema">Config as a schema source (<code>tables:</code>)</h3>
 <p>
@@ -1002,6 +1012,7 @@ each table's membership — see <a href="#excel-template">Excel workbook</a> for
 <tr><td><code>--only 'user*,post*'</code></td><td>Include only tables matching the glob pattern(s). Repeatable; comma-separated lists accepted</td></tr>
 <tr><td><code>--exclude '*_logs'</code></td><td>Exclude tables matching the glob pattern(s). Same syntax as <code>--only</code></td></tr>
 <tr><td><code>--infer-fk</code></td><td>Guess relations from <code>*_id</code> column names when no real association/FK backs them. Off by default — see <a href="#faq-infer-fk">Troubleshooting</a></td></tr>
+<tr><td><code>--views</code></td><td>Also draw the views of the database, with a line to each table they read. Off by default — see <a href="#faq-views">Troubleshooting</a></td></tr>
 <tr><td><code>--table-map 'Widget=crm_widgets'</code></td><td>Rails / Laravel only: override a model's table when static analysis can't determine it. Repeatable; comma-separated lists accepted — see <a href="#faq-table-map">Troubleshooting</a></td></tr>
 <tr><td><code>--config PATH</code></td><td>Load defaults from a config file. Auto-discovered as <code>.erdscope.json</code>/<code>.yml</code>/<code>.yaml</code> in the current directory if not given. Relative paths inside the config (<code>sources[].path</code>, a SQLite <code>database</code>, <code>output</code>, <code>excel</code>, <code>adapters</code>) are resolved against the directory you run the command from, not the config file's own directory</td></tr>
 <tr><td><code>--no-config</code></td><td>Skip config auto-discovery even if <code>.erdscope.*</code> exists in the cwd</td></tr>
@@ -1177,6 +1188,7 @@ styles on the canvas, plus badges in the Details pane:</p>
 <li><strong>Solid line</strong> — the default: a declared association (from <code>--models</code>), a real DB FK constraint, or a foreign key statically parsed from a Rails <code>db/schema.rb</code> (<a href="#input-sources"><code>sources[].type: rails.schema</code></a>) or a <code>.sql</code> file. On the canvas these all look the same; the Details pane's association list distinguishes them with a <span class="badge badge-dbfk">DB FK</span> badge for constraint-backed edges, a <span class="badge badge-schemafk">schema FK</span> badge for an edge from <code>schema.rb</code> or a <code>.sql</code> file, or no badge for a plain declared association.</li>
 <li><strong>Dashed line</strong> — a many-to-many relation (only reachable via a join table / <code>has_and_belongs_to_many</code> / <code>through</code>, no direct <code>belongs_to</code>/<code>has_one</code>).</li>
 <li><strong>Faint dotted line</strong> — a name-based guess from <code>--infer-fk</code>, shown only when every association backing that edge is inferred. Marked with a <span class="badge badge-inf">inferred</span> badge in the Details pane. The column-list "FK" badge is <em>never</em> granted by inference alone — only a real association earns it.</li>
+<li><strong>Dotted line without end marks</strong> — a view and a table it reads (<a href="#faq-views"><code>--views</code></a>).</li>
 </ul>
 <p>A <span class="badge badge-manual">manual</span> badge marks an association that came from the
 config file's <code>relations</code> list. A dashed <em>node border</em> (as opposed to a dashed
@@ -1725,10 +1737,16 @@ escaped text format keeps free-text comments from corrupting the output). It mus
 byte-identical HTML. If <em>neither</em> the driver <em>nor</em> the CLI is available, you get
 a clear error telling you to install one or the other — erdscope never fails silently here.</p>
 
-<h3>Why don't I see any VIEWs in the diagram?</h3>
-<p>By design — erdscope only reads real, storage-backed tables: <code>TABLE_TYPE = 'BASE TABLE'</code>
-on MySQL; ordinary and partitioned parent tables (never views or individual partitions) on PostgreSQL,
-which excludes VIEWs. This keeps the diagram focused on real, storage-backed schema.</p>
+<h3 id="faq-views">Why don't I see any VIEWs in the diagram?</h3>
+<p>Views are left out unless you ask for them with <code>--views</code> (config: <code>views: true</code>).
+They then get a green header, and a dotted line to every table they read; the Details pane lists
+those under <strong>Reads from</strong>. <code>--lint</code> ignores views. This works with a
+PostgreSQL (including materialized views), MySQL or SQLite connection. Views in <code>.sql</code>
+files and model code are not read; describe them in the config with <code>view: true</code> and
+<code>reads: [orders, users]</code>. MySQL shows a view's definition only to accounts with the
+<code>SHOW VIEW</code> privilege; without it, the view has no lines. For SQLite, the tables are
+found in the view's SQL text. The DBML, Mermaid and PlantUML exports write a view as an ordinary
+table without lines. Individual partitions are never shown, only their parent table.</p>
 
 <h3 id="faq-infer-fk">Why is <code>--infer-fk</code> off by default?</h3>
 <p>Because a bare <code>*_id</code> column name is a guess, and guesses can be wrong when nothing
@@ -1790,8 +1808,9 @@ one intermediate representation (IR), documented in <code>erd.py</code>'s own mo
                                     # composite PKs use the list form; member columns also carry primary=True
     "comment"?: str,
     "schema_missing"?: bool,        # model exists but no DB table
+    "view"?: bool, "reads"?: [str], # a view, and the tables it reads
     "columns": [{"name","type","nullable","primary",
-                 "sql_type"?, "default"?, "extra"?, "comment"?}],
+                 "sql_type"?, "default"?, "extra"?, "values"?, "comment"?}],
     "indexes": [{"name","columns":[...],"unique":bool}],
     "associations": [{"type": has_many|belongs_to|has_one|has_and_belongs_to_many,
                       "name", "target",
@@ -1836,6 +1855,7 @@ class DuckDBAdapter(DBAdapter):
         # ...read the schema for `url` and return the IR (the `tables` dict).
         # mysql_ir() builds it from information_schema-shaped rows for you.
         return mysql_ir(table_rows, col_rows, fk_rows, index_rows)</code></pre>
+<p>An adapter can also support <code>--views</code> with a <code>fetch_views(url)</code> method; <code>views_ir()</code> builds its result.</p>
 <pre><code>python3 erd.py duckdb:///app.duckdb --adapter my_duckdb.py -o erd.html</code></pre>
 <p>
 A framework overlay is the same idea against a <code>--models</code> path — implement

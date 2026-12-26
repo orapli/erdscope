@@ -198,6 +198,26 @@ def _parse_rails_models(models_dir, fragment, table_map):
                 # private, for --lint: this column doesn't reference the primary key
                 frag.setdefault('_other_key_fks', []).append(assoc['foreign_key'])
             frag['associations'].append(assoc)
+        for column, values in _rails_enums(body):
+            frag.setdefault('_values', {}).setdefault(column, values)
+
+def _rails_enums(body):
+    """(column, values) of `enum :status, { draft: 0 }`, `enum status: %i[a b]` and
+    the like. A value reads `0 = draft`: what the column holds, then its name."""
+    for m in re.finditer(r'^[ \t]*enum\s*\(?\s*(?::(\w+)\s*(?:,|=>)|(\w+):)\s*'
+                         r'(\{[^}]*\}|\[[^\]]*\]|%[iIwW][\[({][^\])}]*[\])}]|(?=\w+:))(.*)', body, re.M):
+        column, inside = m.group(1) or m.group(2), m.group(3) or m.group(4)
+        if inside[:1] == '%':
+            names = [(w, i) for i, w in enumerate(inside[3:-1].split())]
+        elif inside[:1] == '[':
+            names = [(w, i) for i, w in enumerate(re.findall(r'[:\'"](\w+)', inside))]
+        else:
+            names = [(a or b, v) for a, b, v in re.findall(
+                r'(?:[\'"]?(\w+)[\'"]?:|[:\'"](\w+)[\'"]?\s*=>)\s*(-?\d+|[\'"][^\'"]*[\'"])', inside)]
+        values = [v[1:-1] if isinstance(v, str) and v[:1] in '\'"' else f'{v} = {name}' for name, v in names]
+        if values:
+            yield column, values
+
 
 @register_overlay
 class RailsOverlay(FrameworkOverlay):

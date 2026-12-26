@@ -88,6 +88,21 @@ class DBAdapter(abc.ABC):
         """Return complete DB tables IR for ``url``. Called once, then validated."""
         raise NotImplementedError
 
+    def fetch_views(self, url):
+        """Views in the same form, each with ``view: True`` and ``reads``, the names
+        of the tables it selects from. Optional; called after ``fetch`` for --views."""
+        return {}
+
+
+def views_ir(names, col_rows, reads):
+    """Views from (name, comment) rows, column rows as for mysql_ir, and
+    (view, table it reads) pairs."""
+    views = mysql_ir(names, col_rows, [], [])
+    for name, view in views.items():
+        view['view'] = True
+        view['reads'] = sorted({table for v, table in reads if v == name and table != name})
+    return views
+
 
 def db_adapter_for(scheme):
     """The registered DBAdapter subclass for a URL scheme (case-insensitive),
@@ -199,7 +214,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 
     table_rows: (TABLE_NAME, TABLE_COMMENT)
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
-                 COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
+                 COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
+                 [, ENUM_VALUES]) — the optional field is a JSON list
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME
                  [, CONSTRAINT, SEQ, REFERENCED_COLUMN]) — the optional fields
                  group a composite key and name the referenced column ('' = the
@@ -215,7 +231,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
                          'primary_key': None}
         if tcomment:
             tables[tname]['comment'] = tcomment
-    for tname, col, dtype, ctype, is_null, key, default, extra, comment in col_rows:
+    for row in col_rows:
+        tname, col, dtype, ctype, is_null, key, default, extra, comment = row[:9]
         t = tables.get(tname)
         if t is None:
             continue  # views etc. — not in table_rows
@@ -226,6 +243,9 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['default'] = default
         if extra:
             c['extra'] = extra
+        values = json.loads(row[9]) if len(row) > 9 and row[9] else enum_values(ctype)
+        if values:
+            c['values'] = values
         if comment:
             c['comment'] = comment
         if key == 'PRI':

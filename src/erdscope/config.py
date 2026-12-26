@@ -1,6 +1,6 @@
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
-    'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
+    'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'views': False, 'table_map': {},
     'lint_ignore': None, 'lang': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
@@ -28,9 +28,9 @@ _CONFIG_MODE_KEYS = ('columns_mode', 'indexes_mode', 'associations_mode')
 # the Step-2 contract types — so the accepted surface is explicit and stable
 # regardless of how the internal IR shape evolves.
 _CONFIG_TABLE_KEYS = {'comment', 'primary_key', 'columns', 'indexes', 'associations',
-                      'drop', 'columns_mode', 'indexes_mode', 'associations_mode'}
+                      'drop', 'columns_mode', 'indexes_mode', 'associations_mode', 'view', 'reads'}
 _CONFIG_COLUMN_KEYS = {'name', 'type', 'sql_type', 'nullable', 'primary',
-                       'default', 'extra', 'comment', 'drop'}
+                       'default', 'extra', 'values', 'comment', 'drop'}
 _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
@@ -71,7 +71,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 # — multiple frameworks (§18 #3 / §10), e.g. a Rails app AND a schema.prisma.
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
-    'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
+    'only': list, 'exclude': list, 'infer_fk': bool, 'views': bool, 'table_map': dict,
     'relations': list, 'title': str, 'lint_ignore': list, 'lang': str,
 }
 
@@ -426,6 +426,10 @@ def _check_config_tables(tables, path):
         _reject_unknown_keys(tdef, _CONFIG_TABLE_KEYS, path, where)
         _check_bool(tdef.get('drop'), 'drop' in tdef, path, f'{where}.drop')
         # comment: str | null (null/"" = explicit delete, a valid Config op)
+        _check_bool(tdef.get('view'), 'view' in tdef, path, f'{where}.view')
+        if 'reads' in tdef and not (isinstance(tdef['reads'], list) and all(
+                isinstance(x, str) for x in tdef['reads'])):
+            sys.exit(f'Error: {path} `{where}.reads` must be a list of table names')
         if 'comment' in tdef and tdef['comment'] is not None and not isinstance(tdef['comment'], str):
             sys.exit(f'Error: {path} `{where}.comment` must be a string or null')
         # primary_key: str | list[str] | null (list = composite PK, §4.2/§6.9)
@@ -474,6 +478,9 @@ def _check_config_columns(columns, path, where):
         for k in ('type', 'sql_type', 'default', 'extra'):
             if k in col and not isinstance(col[k], str):
                 sys.exit(f'Error: {path} `{cw}.{k}` must be a string')
+        if 'values' in col and not (isinstance(col['values'], list) and all(
+                isinstance(v, str) for v in col['values'])):
+            sys.exit(f'Error: {path} `{cw}.values` must be a list of strings')
         for k in ('nullable', 'primary'):
             _check_bool(col.get(k), k in col, path, f'{cw}.{k}')
         if 'comment' in col and col['comment'] is not None and not isinstance(col['comment'], str):

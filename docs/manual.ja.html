@@ -495,7 +495,7 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
 <tr><td>Prisma</td><td>Prisma <strong>5 / 6</strong> 時点のスキーマ言語 — <code>@map</code>/<code>@@map</code>、enum、名前付きリレーション、暗黙・明示の多対多、自己参照、複合 <code>@@id</code>/<code>@@unique</code>、<code>@@schema</code></td></tr>
 <tr><td>Drizzle ORM（<code>sources[].type: drizzle.models</code>）</td><td><code>pg-core</code>、<code>mysql-core</code>、<code>sqlite-core</code> のテーブル。<code>pgSchema</code>、<code>pgTableCreator</code>、共通カラムの関数、enum、独自型、<code>references</code>、<code>foreignKey</code>、インデックス、<code>relations()</code> と <code>defineRelations()</code> の両方に対応。TypeScript は読むだけで実行しません。実行時にしか決まらない値は警告を出して飛ばします。LobeChat のマイグレーションのスナップショット（266 テーブル）と照合済み</td></tr>
 <tr><td>TypeORM（<code>sources[].type: typeorm.models</code>）</td><td><code>@Entity</code> クラスのカラム、関連、<code>@Index</code>、<code>@Unique</code>。基底クラスとミックスイン、埋め込みカラム、単一テーブル継承、<code>SnakeNamingStrategy</code> に対応。<code>EntitySchema</code>、ビュー、独自の命名規則は対象外。n8n と Twenty のエンティティで確認</td></tr>
-<tr><td>Django</td><td>Django <strong>4.2 / 5.x</strong> 時点のモデル — FK / OneToOne / M2M（<code>through=</code> 含む）、抽象基底、<code>db_table</code>/<code>db_column</code>、<code>GenericForeignKey</code>（ポリモーフィックのマーカーとして保持）。swappable な <code>AUTH_USER_MODEL</code> への FK はカラムを保持しエッジのみスキップ</td></tr>
+<tr><td>Django</td><td>Django <strong>4.2 / 5.x</strong> 時点のモデル — FK / OneToOne / M2M（<code>through=</code> 含む）、抽象基底、複数テーブル継承、<code>db_table</code>/<code>db_column</code>、<code>GenericForeignKey</code>（ポリモーフィックのマーカーとして保持）。swappable な <code>AUTH_USER_MODEL</code> への FK はカラムを保持しエッジのみスキップ</td></tr>
 <tr><td>SQL ファイル（<code>schema.sql</code>、<code>sources[].type: sql</code>）</td><td><code>pg_dump</code> 16、<code>mysqldump</code>（MariaDB）、<code>sqlite3 .schema</code> が出力する <code>CREATE TABLE</code>・<code>ALTER TABLE</code>・<code>CREATE INDEX</code>・<code>COMMENT ON</code>、および SQL Server のスクリプトと手書きの DDL</td></tr>
 <tr><td>DBML（<code>sources[].type: dbml</code>）</td><td><a href="https://dbml.dbdiagram.io/docs/" target="_blank" rel="noopener">dbml.dbdiagram.io</a> に記載の構文 — <code>Table</code>/カラム設定（<code>pk</code>/<code>not null</code>/<code>unique</code>/<code>increment</code>/<code>default</code>/<code>note</code>/インライン <code>ref</code>）、<code>indexes { (a, b) [pk] }</code> による複合主キー、独立文・ブロック双方の <code>Ref</code>（4種類のシンボルすべて）、<code>Enum</code>（認識はするが素通り）。<code>TableGroup</code>・独立した <code>Note</code> オブジェクト・複合（複数カラム）<code>Ref</code> は今回のスコープ外 — <a href="#input-sources">型付き入力ソース</a>参照</td></tr>
 <tr><td>Mermaid <code>erDiagram</code>（<code>sources[].type: mermaid.er</code>）</td><td><a href="https://mermaid.js.org/syntax/entityRelationshipDiagram.html" target="_blank" rel="noopener">erDiagram 構文</a> — エンティティブロック（<code>PK</code>/<code>FK</code>/<code>UK</code>、クォート付きコメント）とリレーション行（実線・破線を問わずcrow's-foot記法の全組み合わせ）。単体の <code>.mmd</code>/<code>.mermaid</code> ファイルのみ対応 — Markdown フェンス抽出は未対応</td></tr>
@@ -538,6 +538,7 @@ Python 標準ライブラリの <code>zipfile</code>/XML 処理を使って直�
   "models": "../myapp",
   "max_rows": 15,
   "infer_fk": true,
+  "views": true,
   "only": ["user*", "post*"],
   "table_map": { "Widget": "crm_widgets" },
 
@@ -655,9 +656,9 @@ sources:
 <code>Ref</code> から解析された外部キーは <code>rails.schema</code> と同じ <strong>schema FK</strong>
 という来歴を持ちます。今回のスコープ外: <code>TableGroup</code>、独立した <code>Note</code>
 オブジェクト、複合（複数カラム）<code>Ref</code> — いずれも認識はしますが、ファイル名と行番号付きの
-警告とともにスキップされ、サイレントに無視されることはありません。<code>Enum</code> と
-<code>Project</code> ブロックは認識・消費されますが効果はありません（enum のメンバー一覧を保持する
-場所が erdscope のスキーマにはなく、ソース側が示唆するタイトルを読む仕組みもまだないためです）。
+警告とともにスキップされ、サイレントに無視されることはありません。<code>Enum</code> ブロックは、
+カラムの<a href="#enum-values">値の一覧</a>になります。<code>Project</code> ブロックは効果がありません（ソース側の
+タイトルを読む仕組みがまだないためです）。
 </p>
 <p>
 <strong><code>mermaid.er</code></strong> は Mermaid の <code>erDiagram</code> をテキスト解析だけで
@@ -730,6 +731,15 @@ gem 提供の concern・動的な association によって静的解析から隠�
 対する実際の DB FK 制約よりも優先されます。<code>relations</code> 内の未知のテーブル/カラム/参照先は
 常にタイプミスとみなされ、サイレントに無視されるのではなく、必ずハードエラーになります。
 </p>
+
+<h3 id="enum-values">列挙型の値</h3>
+<p>カラムに入る値がソースに書かれていれば、Details ペインとカラムのツールチップに一覧が出ます。
+<code>--emit-json</code>、<code>--emit-digest</code>、Excel、<code>--diff</code> にも含まれます。
+読み取るのは、PostgreSQL の列挙型、MySQL の <code>enum</code>/<code>set</code>、<code>.sql</code> ファイル、
+<code>db/schema.rb</code>、DBML、Laravel のマイグレーション、Prisma・Drizzle・TypeORM の enum、Rails の
+<code>enum</code>、Django の <code>choices</code>、SQLAlchemy の <code>Enum</code> です。数値は
+<code>0 = draft</code> のように意味を添えて表示します。<code>CHECK</code> 制約は読みません。設定ファイルでは、
+カラムに <code>values: [draft, live]</code> と書きます。</p>
 
 <h3 id="config-schema">スキーマ入力ソースとしての設定（<code>tables:</code>）</h3>
 <p>
@@ -984,6 +994,7 @@ groups が1つでも設定されていれば、<code>--excel</code> ワークブ
 <tr><td><code>--only 'user*,post*'</code></td><td>指定した glob パターンに一致するテーブルのみを含める。繰り返し指定可、カンマ区切りリストも可</td></tr>
 <tr><td><code>--exclude '*_logs'</code></td><td>指定した glob パターンに一致するテーブルを除外。<code>--only</code> と同じ構文</td></tr>
 <tr><td><code>--infer-fk</code></td><td>実際の association/FK による裏付けがない場合に、<code>*_id</code> というカラム名から関連を推測する。デフォルトはオフ — <a href="#faq-infer-fk">トラブルシューティング</a>参照</td></tr>
+<tr><td><code>--views</code></td><td>データベースのビューも表示し、読み取っているテーブルへ線を引く。デフォルトはオフ — <a href="#faq-views">トラブルシューティング</a>参照</td></tr>
 <tr><td><code>--table-map 'Widget=crm_widgets'</code></td><td>Rails / Laravel 専用: 静的解析でテーブルを特定できないモデルのテーブルを上書き。繰り返し指定可、カンマ区切りリストも可 — <a href="#faq-table-map">トラブルシューティング</a>参照</td></tr>
 <tr><td><code>--config PATH</code></td><td>設定ファイルからデフォルト値を読み込む。指定がない場合はカレントディレクトリの <code>.erdscope.json</code>/<code>.yml</code>/<code>.yaml</code> が自動検出されます。設定ファイル内の相対パス（<code>sources[].path</code>、SQLite の <code>database</code>、<code>output</code>、<code>excel</code>、<code>adapters</code>）は、設定ファイルの場所ではなく、コマンドを実行したディレクトリを基準に解決されます</td></tr>
 <tr><td><code>--no-config</code></td><td>カレントディレクトリに <code>.erdscope.*</code> があっても自動検出をスキップする</td></tr>
@@ -1191,6 +1202,7 @@ Auto-expand をオフにした後も画面に残っている（KEPT）テーブ�
 <li><strong>実線</strong> — デフォルト: <code>--models</code> による宣言済みの association、実際の DB FK 制約、または Rails の <code>db/schema.rb</code> （<a href="#input-sources"><code>sources[].type: rails.schema</code></a>）や <code>.sql</code> ファイルから静的に解析された外部キー。キャンバス上ではこの3つとも同じ見た目です。Details ペインの関連一覧では、制約に基づくエッジには <span class="badge badge-dbfk">DB FK</span> バッジ、<code>schema.rb</code> や <code>.sql</code> ファイル由来のエッジには <span class="badge badge-schemafk">schema FK</span> バッジが付き、単なる宣言済み association にはバッジが付きません。</li>
 <li><strong>破線</strong> — 多対多の関連（join テーブル経由でしか到達できないもの / <code>has_and_belongs_to_many</code> / <code>through</code>。直接の <code>belongs_to</code>/<code>has_one</code> がない場合）。</li>
 <li><strong>薄い点線</strong> — <code>--infer-fk</code> による名前ベースの推測。そのエッジを支える association がすべて推測によるものである場合のみ表示されます。Details ペインには <span class="badge badge-inf">inferred</span> バッジが付きます。カラム一覧の「FK」バッジは、推測だけでは<em>決して</em>付与されません — 実際の association がある場合のみです。</li>
+<li><strong>両端に記号のない点線</strong> — ビューと、そのビューが読むテーブル（<a href="#faq-views"><code>--views</code></a>）。</li>
 </ul>
 <p><span class="badge badge-manual">manual</span> バッジは、設定ファイルの <code>relations</code>
 から来た association を示します。（破線のエッジとは別に）破線の<em>ノードの枠</em>は、そのテーブルが
@@ -1720,11 +1732,15 @@ PostgreSQL なら <code>psql</code>（クエリを <code>COPY … TO STDOUT</cod
 します。ドライバと CLI の<em>どちらも</em>利用できない場合は、どちらかをインストールするよう促す明確な
 エラーが表示されます — erdscope がここでサイレントに失敗することはありません。</p>
 
-<h3>VIEW が図に表示されないのはなぜですか？</h3>
-<p>これは仕様です — erdscope は実際にストレージに裏付けられたテーブルのみを読み込みます: MySQL では
-<code>TABLE_TYPE = 'BASE TABLE'</code>、PostgreSQL では通常のテーブルとパーティション親テーブルのみ
-（VIEW も個々のパーティションも対象外）です。これにより、図は実際にストレージに裏付けられたスキーマに
-絞り込まれます。</p>
+<h3 id="faq-views">VIEW が図に表示されないのはなぜですか？</h3>
+<p>ビューは、<code>--views</code>（設定ファイルでは <code>views: true</code>）を付けたときだけ表示します。
+見出しが緑色になり、読み取っているテーブルへ点線が引かれ、Details ペインの <strong>Reads from</strong>（日本語表示では
+「参照するテーブル」）に一覧が出ます。<code>--lint</code> はビューを点検しません。対応しているのは PostgreSQL
+（マテリアライズドビューを含む）、MySQL、SQLite への接続です。<code>.sql</code> ファイルとモデルコードのビューは
+読みません。設定ファイルに <code>view: true</code> と <code>reads: [orders, users]</code> を書けば表示できます。
+MySQL は <code>SHOW VIEW</code> 権限のあるアカウントにしか定義を見せないため、権限がなければ線は引かれません。
+SQLite では、ビューの SQL 文からテーブル名を探します。DBML、Mermaid、PlantUML への出力では、ビューは線のない普通の
+テーブルになります。個々のパーティションは表示せず、親テーブルだけを表示します。</p>
 
 <h3 id="faq-infer-fk"><code>--infer-fk</code> がデフォルトでオフなのはなぜですか？</h3>
 <p>単なる <code>*_id</code> というカラム名は推測にすぎず、それを裏付けるもの（実際の association や
@@ -1784,8 +1800,9 @@ association だけに基づいており、推測によるエッジは常に見�
                                     # 複合PKはリスト形式。各カラム側の primary=True も立つ
     "comment"?: str,
     "schema_missing"?: bool,        # model exists but no DB table
+    "view"?: bool, "reads"?: [str], # ビューと、それが読むテーブル
     "columns": [{"name","type","nullable","primary",
-                 "sql_type"?, "default"?, "extra"?, "comment"?}],
+                 "sql_type"?, "default"?, "extra"?, "values"?, "comment"?}],
     "indexes": [{"name","columns":[...],"unique":bool}],
     "associations": [{"type": has_many|belongs_to|has_one|has_and_belongs_to_many,
                       "name", "target",
@@ -1830,6 +1847,7 @@ class DuckDBAdapter(DBAdapter):
         # ...`url` のスキーマを読み取り、IR（`tables` dict）を返す。
         # mysql_ir() が information_schema 形式の行から IR を組み立ててくれます。
         return mysql_ir(table_rows, col_rows, fk_rows, index_rows)</code></pre>
+<p><code>fetch_views(url)</code> メソッドを書けば <code>--views</code> にも対応できます。結果は <code>views_ir()</code> で組み立てられます。</p>
 <pre><code>python3 erd.py duckdb:///app.duckdb --adapter my_duckdb.py -o erd.html</code></pre>
 <p>
 フレームワークオーバーレイも <code>--models</code> のパスに対する同じ仕組みです —

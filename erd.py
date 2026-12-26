@@ -22,8 +22,9 @@ consumes this shape:
         "primary_key": "id" | ["order_id","item_id"] | None,   # list = composite PK
         "comment"?: str,
         "schema_missing"?: bool,        # model exists but no DB table
+        "view"?: bool, "reads"?: [str], # a view, and the tables it reads
         "columns": [{"name","type","nullable","primary",
-                     "sql_type"?, "default"?, "extra"?, "comment"?}],
+                     "sql_type"?, "default"?, "extra"?, "values"?, "comment"?}],
         "indexes": [{"name","columns":[...],"unique":bool}],
         "associations": [{"type": has_many|belongs_to|has_one|has_and_belongs_to_many,
                           "name", "target",
@@ -45,7 +46,7 @@ serialization time, so the DATA_JSON output stays byte-identical.
     ColumnIR = {"name": str,                        # required — identity key
                 "type"?: str, "sql_type"?: str, "nullable"?: bool,
                 "primary"?: bool,                   # composite PKs: several cols true
-                "default"?: str, "extra"?: str, "comment"?: str|None}
+                "default"?: str, "extra"?: str, "values"?: [str], "comment"?: str|None}
     IndexIR  = {"name"?: str, "columns": list[str], "unique"?: bool}
     AssociationFragment = {"type": ..., "name": str, "target": str,
                            "foreign_key"?: str,     # single-column FK only (§4.2)
@@ -146,6 +147,11 @@ def validate_tables_ir(tables, provider='provider', require_complete=False):
             raise ValueError(f'{where}.comment must be a string or null')
         if 'schema_missing' in table and not isinstance(table['schema_missing'], bool):
             raise ValueError(f'{where}.schema_missing must be a boolean')
+        if 'view' in table and not isinstance(table['view'], bool):
+            raise ValueError(f'{where}.view must be a boolean')
+        if 'reads' in table and not (isinstance(table['reads'], list) and all(
+                isinstance(x, str) for x in table['reads'])):
+            raise ValueError(f'{where}.reads must be a list of strings')
         pk = table.get('primary_key')
         if 'primary_key' in table and not (
                 pk is None or isinstance(pk, str)
@@ -163,6 +169,9 @@ def validate_tables_ir(tables, provider='provider', require_complete=False):
             if 'comment' in col and col['comment'] is not None \
                     and not isinstance(col['comment'], str):
                 raise ValueError(f'{cwhere}.comment must be a string or null')
+            if 'values' in col and not (isinstance(col['values'], list) and all(
+                    isinstance(v, str) for v in col['values'])):
+                raise ValueError(f'{cwhere}.values must be a list of strings')
             for field in ('nullable', 'primary'):
                 if field in col and not isinstance(col[field], bool):
                     raise ValueError(f'{cwhere}.{field} must be a boolean')
@@ -256,6 +265,16 @@ def _assoc_provenance(assoc):
     flags. Prefer the explicit provenance, else derive it from the flags. Lets
     the internals (reconcile_db_fks) treat both shapes uniformly."""
     return assoc.get('provenance') or provenance_of(assoc)
+
+def enum_values(sql_type):
+    """The values of an inline MySQL enum('a','b') or set(...), else []."""
+    m = re.match(r'(?:enum|set)\s*\((.*)\)', sql_type or '', re.I | re.S)
+    return [v.replace("''", "'") for v in re.findall(r"'((?:[^']|'')*)'", m.group(1))] if m else []
+
+
+def values_not_in_type(column):
+    """A column's allowed values, unless its SQL type spells them out already."""
+    return [] if enum_values(column.get('sql_type')) else column.get('values') or []
 
 # ---------------------------------------------------------------------------
 # SQL type shorthand (information_schema DATA_TYPE -> display type)
@@ -362,6 +381,21 @@ class DBAdapter(abc.ABC):
     def fetch(self, url):
         """Return complete DB tables IR for ``url``. Called once, then validated."""
         raise NotImplementedError
+
+    def fetch_views(self, url):
+        """Views in the same form, each with ``view: True`` and ``reads``, the names
+        of the tables it selects from. Optional; called after ``fetch`` for --views."""
+        return {}
+
+
+def views_ir(names, col_rows, reads):
+    """Views from (name, comment) rows, column rows as for mysql_ir, and
+    (view, table it reads) pairs."""
+    views = mysql_ir(names, col_rows, [], [])
+    for name, view in views.items():
+        view['view'] = True
+        view['reads'] = sorted({table for v, table in reads if v == name and table != name})
+    return views
 
 
 def db_adapter_for(scheme):
@@ -474,7 +508,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
 
     table_rows: (TABLE_NAME, TABLE_COMMENT)
     col_rows:   (TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
-                 COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT)
+                 COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
+                 [, ENUM_VALUES]) — the optional field is a JSON list
     fk_rows:    (TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME
                  [, CONSTRAINT, SEQ, REFERENCED_COLUMN]) — the optional fields
                  group a composite key and name the referenced column ('' = the
@@ -490,7 +525,8 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
                          'primary_key': None}
         if tcomment:
             tables[tname]['comment'] = tcomment
-    for tname, col, dtype, ctype, is_null, key, default, extra, comment in col_rows:
+    for row in col_rows:
+        tname, col, dtype, ctype, is_null, key, default, extra, comment = row[:9]
         t = tables.get(tname)
         if t is None:
             continue  # views etc. — not in table_rows
@@ -501,6 +537,9 @@ def mysql_ir(table_rows, col_rows, fk_rows, index_rows):
             c['default'] = default
         if extra:
             c['extra'] = extra
+        values = json.loads(row[9]) if len(row) > 9 and row[9] else enum_values(ctype)
+        if values:
+            c['values'] = values
         if comment:
             c['comment'] = comment
         if key == 'PRI':
@@ -669,6 +708,26 @@ def parse_mysql(url):
         f"ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX")
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
+def parse_mysql_views(url):
+    """Views for --views. What a view reads comes from its definition, which
+    MySQL shows only to accounts with the SHOW VIEW privilege."""
+    db = _url_unquote(urlparse(url).path.lstrip('/'))  # checked by parse_mysql
+    views = mysql_query_rows(url,
+        f"SELECT TABLE_NAME, VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA='{db}'")
+    if not views:
+        return {}
+    col_rows = mysql_query_rows(url,
+        f"SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE, "
+        f"'', c.COLUMN_DEFAULT, '', c.COLUMN_COMMENT "
+        f"FROM information_schema.COLUMNS c JOIN information_schema.VIEWS v "
+        f"ON v.TABLE_SCHEMA = c.TABLE_SCHEMA AND v.TABLE_NAME = c.TABLE_NAME "
+        f"WHERE c.TABLE_SCHEMA='{db}' ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION")
+    # the stored definition always names tables as `db`.`table`
+    named = re.compile(rf'(?<!\.)`{re.escape(db)}`\.`((?:[^`]|``)+)`(?!\.)', re.I)
+    reads = [(name, table.replace('``', '`')) for name, sql in views for table in named.findall(sql)]
+    return views_ir([(name, '') for name, _ in views], col_rows, reads)
+
+
 @register_adapter
 class MySQLAdapter(DBAdapter):
     """MySQL / MariaDB, read from information_schema (PyMySQL, or the mysql CLI
@@ -679,6 +738,9 @@ class MySQLAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_mysql(url)
+
+    def fetch_views(self, url):
+        return parse_mysql_views(url)
 # ---------------------------------------------------------------------------
 # PostgreSQL adapter (pg_catalog via psycopg/psycopg2 or the psql CLI)
 # ---------------------------------------------------------------------------
@@ -772,6 +834,30 @@ def postgres_index_sql(schema, scope=None):
         f"AND k.ord <= COALESCE((to_jsonb(ix) ->> 'indnkeyatts')::int, ix.indnatts) "
         f"ORDER BY {_pg_order(schema)}, i.relname, k.ord")
 
+def _pg_columns_sql(home, scope, kinds="'r', 'p'"):
+    """Column query for mysql_ir, over the relations `scope` and `kinds` select."""
+    return (
+        f"SELECT {_pg_label(home)}, a.attname, "
+        f"format_type(a.atttypid, NULL), "
+        f"format_type(a.atttypid, a.atttypmod), "
+        f"CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        f"CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid "
+        f"AND i.indisprimary AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END, "
+        f"CASE WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN '' "
+        f"ELSE COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') END, "
+        f"CASE WHEN a.attidentity <> '' THEN 'identity' "
+        f"WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN 'serial' "
+        f"ELSE '' END, "
+        f"COALESCE(col_description(c.oid, a.attnum), ''), "
+        f"(SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e "
+        f"WHERE e.enumtypid IN (a.atttypid, (SELECT typelem FROM pg_type y WHERE y.oid = a.atttypid)))::text "
+        f"FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
+        f"WHERE {scope} AND c.relkind IN ({kinds}) "
+        f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
+        f"ORDER BY {_pg_order(home)}, a.attnum")
+
 def _pg_schemas(url, query):
     """The schemas `?schema=` asks for, first one first: a name, a comma-separated
     list, or `*` for every schema that holds tables (`public` first)."""
@@ -858,27 +944,34 @@ def parse_postgres(url):
     if len(schemas) > 1:
         for s in sorted(set(schemas) - {r[2] for r in table_rows}):
             print(f'Warning: schema {s!r} has no tables', file=sys.stderr)
-    col_rows = postgres_query_rows(url,
-        f"SELECT {label}, a.attname, "
-        f"format_type(a.atttypid, NULL), "
-        f"format_type(a.atttypid, a.atttypmod), "
-        f"CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
-        f"CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid "
-        f"AND i.indisprimary AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END, "
-        f"CASE WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN '' "
-        f"ELSE COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') END, "
-        f"CASE WHEN a.attidentity <> '' THEN 'identity' "
-        f"WHEN pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' THEN 'serial' "
-        f"ELSE '' END, "
-        f"COALESCE(col_description(c.oid, a.attnum), '') "
-        f"FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
-        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
-        f"LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
-        f"WHERE {scope} AND c.relkind IN ('r', 'p') "
-        f"AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped "
-        f"ORDER BY {order}, a.attnum")
+    col_rows = postgres_query_rows(url, _pg_columns_sql(home, scope))
     index_rows = postgres_query_rows(url, postgres_index_sql(home, scope))
     return mysql_ir([r[:2] for r in table_rows], col_rows, [r[:6] for r in fk_rows], index_rows)
+
+def parse_postgres_views(url):
+    """Views and materialized views of the chosen schemas, for --views. Those an
+    extension brought along are left out."""
+    schemas = _pg_schemas(url, urlparse(url).query)
+    home, listed = schemas[0], ', '.join(_pg_literal(s) for s in schemas)
+    scope = (f"n.nspname IN ({listed}) AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = c.oid "
+             f"AND x.classid = 'pg_class'::regclass AND x.deptype = 'e')")
+    names = postgres_query_rows(url,
+        f"SELECT {_pg_label(home)}, COALESCE(obj_description(c.oid, 'pg_class'), '') "
+        f"FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"WHERE {scope} AND c.relkind IN ('v', 'm') ORDER BY {_pg_order(home)}")
+    if not names:
+        return {}
+    reads = postgres_query_rows(url,
+        f"SELECT DISTINCT {_pg_label(home)}, {_pg_label(home, 'sn', 's')} "
+        f"FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class "
+        f"JOIN pg_namespace n ON n.oid = c.relnamespace "
+        f"JOIN pg_depend d ON d.objid = r.oid AND d.classid = 'pg_rewrite'::regclass "
+        f"AND d.refclassid = 'pg_class'::regclass "
+        f"JOIN pg_class s ON s.oid = d.refobjid JOIN pg_namespace sn ON sn.oid = s.relnamespace "
+        f"WHERE {scope} AND c.relkind IN ('v', 'm') AND s.oid <> c.oid "
+        f"AND s.relkind IN ('r', 'p', 'v', 'm', 'f')")
+    return views_ir(names, postgres_query_rows(url, _pg_columns_sql(home, scope, "'v', 'm'")), reads)
+
 
 @register_adapter
 class PostgresAdapter(DBAdapter):
@@ -890,6 +983,9 @@ class PostgresAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_postgres(url)
+
+    def fetch_views(self, url):
+        return parse_postgres_views(url)
 # ---------------------------------------------------------------------------
 # SQLite adapter (the sqlite3 stdlib module — always available, zero dependency)
 # ---------------------------------------------------------------------------
@@ -974,6 +1070,39 @@ def parse_sqlite(url):
         conn.close()
     return mysql_ir(table_rows, col_rows, fk_rows, index_rows)
 
+def parse_sqlite_views(url):
+    """Views for --views. SQLite keeps only their SQL, so the tables they read are
+    the known names after FROM, JOIN and commas."""
+    import sqlite3
+    conn = sqlite3.connect(f'{Path(sqlite_path_from_url(url)).resolve().as_uri()}?mode=ro', uri=True)
+    try:
+        cur = conn.cursor()
+        known = {row[0].lower(): row[0] for row in cur.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+        col_rows, reads, names = [], [], []
+        for name, sql in cur.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name").fetchall():
+            quoted = name.replace('"', '""')
+            try:
+                columns = cur.execute(f'PRAGMA table_info("{quoted}")').fetchall()
+            except sqlite3.Error as e:
+                print(f'Warning: view {name!r} is broken ({e}) — skipped', file=sys.stderr)
+                continue
+            names.append((name, ''))
+            for _, column, ctype, *_ in columns:
+                col_rows.append((name, column, (ctype or '').split('(')[0].strip().lower(), ctype or '',
+                                 'YES', '', '', '', ''))
+            sql = re.sub(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'", ' ', sql or '', flags=re.S)
+            for m in re.finditer(r'(?:\b(?:from|join)\b|,)\s*\(*\s*(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))',
+                                 sql, re.I):
+                table = known.get(next(filter(None, m.groups())).lower())
+                if table:
+                    reads.append((name, table))
+    finally:
+        conn.close()
+    return views_ir(names, col_rows, reads)
+
+
 @register_adapter
 class SQLiteAdapter(DBAdapter):
     """SQLite, read from a database file via the sqlite3 stdlib module
@@ -984,6 +1113,9 @@ class SQLiteAdapter(DBAdapter):
 
     def fetch(self, url):
         return parse_sqlite(url)
+
+    def fetch_views(self, url):
+        return parse_sqlite_views(url)
 # ---------------------------------------------------------------------------
 # Layered IR merge — Phase A (identity merge) + Phase B (reconcile_db_fks)
 # REFACTOR_PLAN.md §7 (field rules), §8 (association identity), §9 (provenance).
@@ -1017,10 +1149,10 @@ _PHYSICAL_RANK = {'config': 4, 'db': 3, 'schema': 2, 'framework': 1, 'sketch': 0
 _LOGICAL_RANK = {'config': 4, 'framework': 3, 'schema': 2, 'db': 1, 'sketch': 0}
 # Column attributes split by authority kind (§7.2). Everything not physical
 # (i.e. `comment`) is logical.
-_PHYSICAL_COL_ATTRS = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra')
+_PHYSICAL_COL_ATTRS = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values')
 # Deterministic column-attribute emit order (str-set iteration is hash-seed
 # dependent, so never iterate a set for output order).
-_COL_ATTR_ORDER = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment')
+_COL_ATTR_ORDER = ('type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values', 'comment')
 # Representative-provenance precedence (§9.1): manual > declared > db_fk >
 # schema_fk > inferred — a live DB FK is more authoritative than the same edge
 # parsed statically out of schema.rb.
@@ -1252,6 +1384,19 @@ def _merge_table(tname, contribs, layer_sources):
             col_contribs.setdefault(nm, []).append((kind, order, c))
     merged['columns'] = [_merge_column(tname, nm, col_contribs[nm])
                          for nm in col_order if nm not in col_drops]
+    # what model code says about a column it doesn't declare itself (Rails enums):
+    # private, and only for a column some other layer has
+    known = {}
+    for _, _, frag in contribs:
+        known.update(frag.get('_values', {}))
+    for c in merged['columns']:
+        if c['name'] in known:
+            c.setdefault('values', known[c['name']])
+    # ── views: present-only, from a database or the config ──
+    for key in ('view', 'reads'):
+        said = [(_PHYSICAL_RANK[kind], order, frag[key]) for kind, order, frag in contribs if key in frag]
+        if said:
+            merged[key] = _pick_by_authority_warned(said, f'{tname}.{key}')
     # ── primary_key: physical authority, present-only (§7.3) ──
     pk = [(_PHYSICAL_RANK[kind], order, frag['primary_key'])
           for kind, order, frag in contribs if 'primary_key' in frag]
@@ -2700,6 +2845,39 @@ DJANGO_REL_FIELDS = {'ForeignKey', 'OneToOneField', 'ManyToManyField'}
 _DJANGO_SKIP_DIRS = {'venv', '.venv', 'env', 'site-packages', 'node_modules',
                      'migrations', '.git', 'tests', 'staticfiles'}
 
+def _django_pairs(node):
+    """Values of a literal choices list; a number reads `1 = Draft`."""
+    out = []
+    for item in node.elts:
+        pair = item.elts if isinstance(item, (ast.List, ast.Tuple)) else []
+        if len(pair) != 2 or not isinstance(pair[0], ast.Constant):
+            return None
+        value = pair[0].value
+        label = pair[1].args[0] if isinstance(pair[1], ast.Call) and pair[1].args else pair[1]
+        label = label.value if isinstance(label, ast.Constant) else ''
+        out.append(str(value) if isinstance(value, str) or not label else f'{value} = {label}')
+    return out
+
+
+def _django_choices(stmt):
+    """(name, values) for a choices list or a TextChoices/IntegerChoices class."""
+    if isinstance(stmt, ast.ClassDef):
+        bases = {b.attr if isinstance(b, ast.Attribute) else getattr(b, 'id', '') for b in stmt.bases}
+        if not bases & {'TextChoices', 'IntegerChoices', 'Choices'}:
+            return None, None
+        out = []
+        for s in stmt.body:
+            if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name):
+                v = s.value.elts[0] if isinstance(s.value, ast.Tuple) and s.value.elts else s.value
+                if isinstance(v, ast.Constant):
+                    out.append(v.value if isinstance(v.value, str) else f'{v.value} = {s.targets[0].id}')
+        return stmt.name, out
+    if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name) \
+            and isinstance(stmt.value, (ast.List, ast.Tuple)) and stmt.value.elts:
+        return stmt.targets[0].id, _django_pairs(stmt.value)
+    return None, None
+
+
 def parse_django(root):
     # collect model files: <app>/models.py and <app>/models/*.py
     files = []
@@ -2717,11 +2895,18 @@ def parse_django(root):
     # the last one parsed. by_name indexes the keys for base/reference
     # resolution, which still happens by bare class name.
     classes = {}  # (app, class name) -> {bases, fields, meta}
+    consts = {}   # (app, name) or (app, class, name) -> choices, from any class or list
     for app, path in files:
         try:
             tree = ast.parse(path.read_text(encoding='utf-8', errors='replace'))
         except SyntaxError:
             continue
+        for scope, body in [((app,), tree.body)] + [
+                ((app, n.name), n.body) for n in tree.body if isinstance(n, ast.ClassDef)]:
+            for stmt in body:
+                name, values = _django_choices(stmt)
+                if values:
+                    consts.setdefault((*scope, name), values)
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -2744,7 +2929,7 @@ def parse_django(root):
                     if ftype and (ftype in DJANGO_TYPES or ftype in DJANGO_REL_FIELDS
                                   or ftype == 'GenericForeignKey'):
                         fields.append({
-                            'name': stmt.targets[0].id, 'ftype': ftype,
+                            'name': stmt.targets[0].id, 'ftype': ftype, 'owner': (app, node.name),
                             'args': stmt.value.args,
                             'kw': {k.arg: k.value for k in stmt.value.keywords if k.arg},
                         })
@@ -2777,17 +2962,35 @@ def parse_django(root):
     def const(v):
         return v.value if isinstance(v, ast.Constant) else None
 
-    def merged_fields(key, seen=None):
-        # inherit fields from abstract base classes
-        seen = seen or set()
+    def choices_of(node, owner):
+        # choices=[(...)], choices=STATUS, choices=Status / Status.choices
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return _django_pairs(node)
+        if isinstance(node, ast.Attribute):
+            node = node.value if node.attr == 'choices' else ast.Name(id=node.attr)
+        if isinstance(node, ast.Attribute):
+            node = ast.Name(id=node.attr)
+        if not isinstance(node, ast.Name):
+            return None
+        near = [(*owner, node.id), (owner[0], node.id)]
+        return next((consts[k] for k in near if k in consts), None) \
+            or next((v for k, v in consts.items() if k[-1] == node.id), None)
+
+    def merged_fields(key, seen, parents):
+        # Fields of the class and its abstract bases. A base with a table of its
+        # own keeps its columns there (multi-table inheritance): it is added to
+        # `parents` instead.
         if key not in classes or key in seen:
             return []
         seen.add(key)
         out = []
         for b in classes[key]['bases']:
             bk = base_key(key, b)
-            if bk in model_keys:
-                out.extend(merged_fields(bk, seen))
+            if bk in table_of and bk not in seen:
+                seen.add(bk)
+                parents.append(bk)
+            elif bk in model_keys:
+                out.extend(merged_fields(bk, seen, parents))
         out.extend(classes[key]['fields'])
         return out
 
@@ -2828,8 +3031,8 @@ def parse_django(root):
     tables = {}
     for n in concrete:
         tname = table_of[n]
-        cols, assocs, pk = [], [], None
-        for f in merged_fields(n):
+        cols, assocs, pk, parents = [], [], None, []
+        for f in merged_fields(n, set(), parents):
             fname, ftype, kw = f['name'], f['ftype'], f['kw']
             if ftype == 'GenericForeignKey':
                 # the Django spelling of a polymorphic belongs_to; like the
@@ -2858,8 +3061,11 @@ def parse_django(root):
                     # contenttypes' ContentType, ...) — keep the column,
                     # skip only the edge
                     col = const(kw.get('db_column')) or f'{fname}_id'
+                    primary = bool(const(kw.get('primary_key')) or const(kw.get('parent_link')))
+                    if primary:
+                        pk = col
                     cols.append({'name': col, 'type': 'bigint',
-                                 'nullable': bool(const(kw.get('null'))), 'primary': False})
+                                 'nullable': bool(const(kw.get('null'))) and not primary, 'primary': primary})
                     if target:
                         # OneToOneField: the declaring side holds the FK, but
                         # we emit has_one so the edge renders as 1:1
@@ -2873,6 +3079,20 @@ def parse_django(root):
             cols.append({'name': col, 'type': DJANGO_TYPES[ftype],
                          'nullable': bool(const(kw.get('null'))) and not primary,
                          'primary': primary})
+            values = choices_of(kw.get('choices'), f['owner'])
+            if values:
+                cols[-1]['values'] = values
+        # Django links a child table to each parent's with a one-to-one key; the
+        # first is the primary key unless the model declares another
+        linked = {a['target'] for a in assocs if a['type'] == 'has_one'
+                  and a.get('foreign_key') == pk}
+        for i, parent in enumerate(p for p in parents if table_of[p] not in linked):
+            name = f'{parent[1].lower()}_ptr'
+            cols.insert(i, {'name': f'{name}_id', 'type': 'bigint',
+                            'nullable': False, 'primary': pk is None})
+            assocs.insert(i, {'type': 'has_one', 'name': name, 'target': table_of[parent],
+                              'foreign_key': f'{name}_id'})
+            pk = pk or f'{name}_id'
         if pk is None:  # Django creates an implicit id (BigAutoField)
             pk = 'id'
             cols.insert(0, {'name': 'id', 'type': 'bigint',
@@ -3847,7 +4067,10 @@ def parse_prisma(schema_path):
     text = _prisma_strip_comments(text)
 
     blocks = _prisma_model_blocks(text)
-    enums = set(re.findall(r'enum\s+(\w+)\s*\{', text))
+    enums = {}  # name -> the values as the database has them (@map)
+    for name, body in re.findall(r'\benum\s+(\w+)\s*\{([^}]*)\}', text):
+        enums[name] = [m.group(2) or m.group(1) for m in re.finditer(
+            r'^\s*(\w+)(?:[ \t]*@map\("([^"]+)"\))?', body, re.M)]
 
     def table_of(model):
         mm = re.search(r'@@map\("([^"]+)"\)', blocks[model])
@@ -3917,6 +4140,8 @@ def parse_prisma(schema_path):
                 'nullable': bool(optional) and not primary,
                 'primary': primary,
             })
+            if enums.get(ftype):
+                cols[-1]['values'] = enums[ftype]
 
         # block-level attributes (the @@ lines pass 1 skips), read from the
         # raw block: @@id([a, b]) is a composite PK (primary_key becomes the
@@ -4221,6 +4446,26 @@ def _parse_rails_models(models_dir, fragment, table_map):
                 # private, for --lint: this column doesn't reference the primary key
                 frag.setdefault('_other_key_fks', []).append(assoc['foreign_key'])
             frag['associations'].append(assoc)
+        for column, values in _rails_enums(body):
+            frag.setdefault('_values', {}).setdefault(column, values)
+
+def _rails_enums(body):
+    """(column, values) of `enum :status, { draft: 0 }`, `enum status: %i[a b]` and
+    the like. A value reads `0 = draft`: what the column holds, then its name."""
+    for m in re.finditer(r'^[ \t]*enum\s*\(?\s*(?::(\w+)\s*(?:,|=>)|(\w+):)\s*'
+                         r'(\{[^}]*\}|\[[^\]]*\]|%[iIwW][\[({][^\])}]*[\])}]|(?=\w+:))(.*)', body, re.M):
+        column, inside = m.group(1) or m.group(2), m.group(3) or m.group(4)
+        if inside[:1] == '%':
+            names = [(w, i) for i, w in enumerate(inside[3:-1].split())]
+        elif inside[:1] == '[':
+            names = [(w, i) for i, w in enumerate(re.findall(r'[:\'"](\w+)', inside))]
+        else:
+            names = [(a or b, v) for a, b, v in re.findall(
+                r'(?:[\'"]?(\w+)[\'"]?:|[:\'"](\w+)[\'"]?\s*=>)\s*(-?\d+|[\'"][^\'"]*[\'"])', inside)]
+        values = [v[1:-1] if isinstance(v, str) and v[:1] in '\'"' else f'{v} = {name}' for name, v in names]
+        if values:
+            yield column, values
+
 
 @register_overlay
 class RailsOverlay(FrameworkOverlay):
@@ -4398,6 +4643,7 @@ def parse_sqlalchemy(root):
     warnings = []
     classes = {}       # class name -> {bases, tablename, abstract, fields, file, lineno}
     table_vars = {}    # variable name -> table name, from `x = Table('name', ...)`
+    enums = {}         # Python enum class -> (member names, their values)
     root_bases = {'DeclarativeBase'}  # + every declarative_base() variable found below
 
     def const(v):
@@ -4438,6 +4684,11 @@ def parse_sqlalchemy(root):
                 continue
             bases = [b.attr if isinstance(b, ast.Attribute) else
                      b.id if isinstance(b, ast.Name) else '' for b in node.bases]
+            if {'Enum', 'StrEnum', 'IntEnum'} & set(bases):
+                members = [(s.targets[0].id, const(s.value)) for s in node.body
+                           if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name)]
+                enums.setdefault(node.name, ([n for n, _ in members], [str(n if v is None else v) for n, v in members]))
+                continue
             tablename, abstract, fields, table_args_fks = None, False, [], []
             for stmt in node.body:
                 fname_, value, annotation = assign_target_value(stmt)
@@ -4571,6 +4822,16 @@ def parse_sqlalchemy(root):
         name = call_type_name(node)
         return None if name is None else SQLALCHEMY_TYPES.get(name, name.lower())
 
+    def enum_of(type_node, annotation):
+        # Enum('a', 'b') or Enum(Status), which stores the member names
+        if isinstance(type_node, ast.Call) and _sqlalchemy_call_name(type_node) in ('Enum', 'ENUM'):
+            texts = [a.value for a in type_node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            if texts:
+                return texts
+            by_value = any(k.arg == 'values_callable' for k in type_node.keywords)
+            return next((enums[n][by_value] for n in map(call_type_name, type_node.args) if n in enums), None)
+        return enums[annotation][0] if type_node is None and annotation in enums else None
+
     def parse_col_call(call):
         # Column/mapped_column's positional args: an optional leading string
         # (physical column name override), an optional type (Name/Call/
@@ -4668,6 +4929,9 @@ def parse_sqlalchemy(root):
                 # other) and gets '' rather than a guess
                 ctype = 'bigint' if fk_call is not None else ''
             cols.append({'name': col_name, 'type': ctype, 'nullable': nullable, 'primary': primary})
+            values = enum_of(type_node, ann_name)
+            if values:
+                cols[-1]['values'] = values
             if fk_call is not None:
                 target = fk_target_table(fk_call)
                 if target:
@@ -5784,6 +6048,14 @@ def rails_schema_provider(path, given=None):
     if current is not None:
         warn(len(lines), 'unterminated create_table block at end of file — skipped')
 
+    enums = {}
+    for m in re.finditer(r'^\s*create_enum\s*\(?\s*["\':]([\w.]+)["\']?\s*,\s*\[([^\]]*)\]', text, re.M):
+        enums[m.group(1).split('.')[-1]] = re.findall(r'"([^"]*)"', m.group(2)) or re.findall(r"'([^']*)'", m.group(2))
+    for t in tables.values():
+        for c in t['columns']:
+            values = enum_values(c.get('sql_type')) or enums.get(c.get('sql_type', '').split('[')[0].split('.')[-1])
+            if values:
+                c['values'] = values
     _resolve_pending_fks(tables, pending_fks, warn)
     if _pk_type_is_known(text, tables):
         for t in tables.values():
@@ -6073,6 +6345,7 @@ class _SqlReader:
         self.tables = []      # in file order
         self.by_name = {}     # lower-case name -> tables, across schemas
         self.ignored = set()  # names known not to be diagram tables (partitions, temp tables)
+        self.enums = {}       # CREATE TYPE ... AS ENUM: lower-case name -> values
         self.warnings = []    # (line, message id, args)
 
     def warn(self, tok, code, *args):
@@ -6118,10 +6391,15 @@ class _SqlReader:
     def create(self, toks):
         i, seen = 1, set()
         while i < len(toks) and i < 8 and toks[i]['up'] not in (
-                'TABLE', 'INDEX', 'VIEW', '(', 'ON', 'AS'):
+                'TABLE', 'INDEX', 'VIEW', 'TYPE', '(', 'ON', 'AS'):
             seen.add(toks[i]['up'])
             i += 1
-        if _sql_up(toks, i) == 'INDEX':
+        if _sql_up(toks, i) == 'TYPE':
+            name, i = _sql_name(toks, i + 1)
+            if name and [_sql_up(toks, i + k) for k in range(3)] == ['AS', 'ENUM', '(']:
+                self.enums[name[1].lower()] = [t['value'] for t in toks[i + 3:_sql_close(toks, i + 2)]
+                                               if t['kind'] == 'str']
+        elif _sql_up(toks, i) == 'INDEX':
             self.create_index(toks, i + 1, 'UNIQUE' in seen)
         elif _sql_up(toks, i) == 'TABLE' and not seen - {
                 'OR', 'REPLACE', 'GLOBAL', 'LOCAL', 'TEMPORARY', 'TEMP', 'UNLOGGED', 'FOREIGN',
@@ -6504,6 +6782,10 @@ class _SqlReader:
                 for key in ('default', 'extra', 'comment'):
                     if c[key]:
                         col[key] = c[key]
+                values = enum_values(c['sql_type']) or self.enums.get(
+                    c['sql_type'].lower().split('[')[0])
+                if values:
+                    col['values'] = values
                 columns.append(col)
             indexes, seen = [], set()
             for ix in t['indexes']:
@@ -8212,7 +8494,7 @@ def _password_free_url(url):
     out = f'{u.scheme}://{netloc}{u.path}'
     return f'{out}?{u.query}' if u.query else out
 
-def db_provider(url):
+def db_provider(url, views=False):
     """DB ProviderResult (§5). Dispatches on the URL scheme to the registered
     DBAdapter (built-in MySQL/PostgreSQL, or a user adapter loaded via
     --adapter) and packages the IR with a password-free location. The built-in
@@ -8226,6 +8508,8 @@ def db_provider(url):
                  f'(known schemes: {known})')
     adapter = adapter_cls()
     tables = adapter.fetch(url)
+    if views:
+        tables.update((name, view) for name, view in adapter.fetch_views(url).items() if name not in tables)
     try:
         tables = validate_tables_ir(tables, f'database adapter {adapter.name!r}',
                                     require_complete=True)
@@ -8785,7 +9069,9 @@ def write_excel(tables, path, title, template_path=None, notes=None, groups=None
             rows.append([(i, s), (c['name'], s), (c.get('sql_type', c['type']), s),
                          ('YES' if c['nullable'] else 'NO', s),
                          (c.get('default', ''), s), (key, s), (c.get('extra', ''), s),
-                         (c.get('comment', ''), s)])
+                         ('\n'.join(filter(None, [
+                             c.get('comment', ''), 'Values: ' + ', '.join(values_not_in_type(c))
+                             if values_not_in_type(c) else ''])), s)])
         if t.get('indexes'):
             rows += [[], [('Indexes', S_SECTION)],
                      [('Name', S_HEADER), ('Columns', S_HEADER), ('Unique', S_HEADER)]]
@@ -9355,6 +9641,10 @@ body.dark .grp-label-text{fill:#f1f5f9}
    so the two dashed states never look identical side by side */
 .er-node.kept .n-hdr{fill:#52606d}
 .er-node.kept .n-bg{stroke-dasharray:2 2}
+/* views (--views); EXPORT_CSS has the same rules */
+.er-node.view .n-hdr{fill:#0f766e}
+.er-edge.view path{stroke-dasharray:2 4}
+.view-tag{background:#0f766e}
 /* ✓ badge on expansion roots (checked tables) */
 .er-node .n-root{fill:#4ade80;font-size:11px;font-weight:700}
 .er-node.sel .n-hdr,.er-node.center .n-hdr{fill:#1d4ed8}
@@ -9474,6 +9764,7 @@ body.dark .er-node.auto .n-hdr{fill:#334155}
 /* kept: distinct from both the plain dark header and 'auto' — same finer
    dash pattern carries over from the light-mode rule above */
 body.dark .er-node.kept .n-hdr{fill:#3f4b5c}
+body.dark .er-node.view .n-hdr{fill:#115e59}
 body.dark .er-node.ring-1 .n-hdr{fill:#2952cc}
 body.dark .er-node.ring-2 .n-hdr{fill:#4a5f8f}
 body.dark .er-node.ring-3 .n-hdr{fill:#525f78}
@@ -10405,7 +10696,7 @@ const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
 // The English text in this file is the source and the lookup key. Translations
 // come from src/erdscope/locales/<code>.json, inlined by the build; text that
 // has none stays English. See "Translations" in CONTRIBUTING.md.
-const LOCALES = {"ja":{"name":"日本語","manual":"https://orapli.github.io/erdscope/manual.ja.html","strings":{"Save the current view, or go back to a saved one":"今の表示を保存、または保存した表示に戻す","Views ▾":"ビュー ▾","Load a saved view":"保存したビューを開く","Views...":"ビューを選択...","Save the current view (checks, bans, positions, expansion settings) under a name":"今の表示（チェック、除外、配置、展開の設定）に名前を付けて保存","💾 Save this view":"💾 今の表示を保存","Delete the selected view":"選んだビューを削除","🗑 Delete the selected view":"🗑 選んだビューを削除","Copy a share link with the current view embedded (opening it reproduces this view)":"今の表示を埋め込んだリンクをコピー（開くと同じ表示になります）","🔗 Share":"🔗 共有","Export the diagram":"図を書き出す","⬇ Export":"⬇ 書き出し","Unexported proposed changes exist (auto-saved locally). Click to export Config JSON or Updated HTML.":"書き出していない変更案があります（このブラウザに自動保存済み）。クリックすると設定JSONまたは更新後のHTMLを書き出せます。","⚠️ Unexported changes":"⚠️ 未書き出しの変更","Image options":"画像の設定","Join-table labels (⇢)":"中間テーブルのラベル（⇢）","✓ root badges":"起点の ✓ 印","Independent of the live view's own Both/Physical/Logical toggle in the toolbar":"画面側の「両方・物理名・論理名」の設定とは別に選べます","Names":"名前","Both":"両方","Phys.":"物理名","Log.":"論理名","Diagram":"図","Falls back to a file download if the browser can't write images to the clipboard":"ブラウザが画像のコピーに対応していない場合は、ファイルとしてダウンロードします","Copy":"コピー","Download":"保存","Schema markup":"スキーマのテキスト形式","Covers displayed tables; paste into READMEs/PRs":"表示中のテーブルが対象です。READMEやPRに貼り付けられます","Covers displayed tables; paste into PlantUML renderers":"表示中のテーブルが対象です。PlantUMLに貼り付けられます","Covers displayed tables; paste into dbdiagram.io":"表示中のテーブルが対象です。dbdiagram.ioに貼り付けられます","Save proposed changes":"変更案を保存","Config JSON":"設定JSON","Copy current schema config (with notes and groups) as JSON":"今のスキーマ設定（ノートとグループを含む）をJSONでコピー","Download current schema config as JSON file":"今のスキーマ設定をJSONファイルで保存","Updated HTML":"更新後のHTML","Copy updated self-contained HTML source code to clipboard":"変更を反映した単体HTMLのソースをコピー","Download updated self-contained HTML file with all changes embedded":"すべての変更を反映した単体HTMLファイルを保存","Shortcuts & help":"ショートカットとヘルプ","Mouse":"マウス","Pan / zoom":"移動・拡大縮小","drag bg / Ctrl+wheel":"背景をドラッグ / Ctrl+ホイール","Focus a table (again to exit)":"テーブルにフォーカス（もう一度で解除）","double-click":"ダブルクリック","Move (hold Alt: no snap)":"移動（Altで吸着なし）","drag table":"テーブルをドラッグ","Multi-select":"複数選択","Shift+click / Shift+drag":"Shift+クリック / Shift+ドラッグ","Move a whole group":"グループごと移動","drag its title":"グループ名をドラッグ","Touch":"タッチ操作","drag / pinch":"ドラッグ / ピンチ","Details / focus a table":"詳細 / フォーカス","tap / double-tap":"タップ / ダブルタップ","Move":"移動","tap, then drag table":"タップしてからドラッグ","Keyboard":"キーボード","Close menu / clear search / exit focus / deselect":"メニューを閉じる・検索を消す・フォーカス解除・選択解除","Undo / redo layout":"配置を元に戻す・やり直す","Ctrl/Cmd+Z / +Shift+Z":"Ctrl/Cmd+Z / +Shift+Z","Next / prev search hit":"次・前の検索結果","Enter / Shift+Enter":"Enter / Shift+Enter","Full manual ↗":"マニュアル ↗","Tables":"テーブル","Collapse left pane":"左の欄を閉じる","All":"すべて","None":"なし","Exit focus":"解除","Open Data Dictionary (Schema Grid)":"データ辞書（一覧表）を開く","📋 Grid":"📋 一覧表","Search tables / columns…":"テーブル・カラムを検索…","Match case":"大文字と小文字を区別","Use regular expression":"正規表現を使う","Unban all":"除外をすべて解除","Only added, removed and changed tables":"追加・削除・変更されたテーブルだけ","Changes only":"変更のみ","Changed tables and the tables directly related to them":"変更されたテーブルと、直接関連するテーブル","+ Neighbors":"＋関連テーブル","The whole schema":"スキーマ全体","All tables":"全テーブル","Checkboxes control the overview only (they do not affect this view)":"チェックは全体図用です（この表示には影響しません）","Re-check exactly the tables shown here so the overview matches this view":"ここに表示中のテーブルだけをチェックし、全体図をこの表示に合わせます","Apply to checks":"チェックに反映","Exit focus and return to the overview (Esc)":"フォーカスを解除して全体図に戻る（Esc）","✕ Back to overview":"✕ 全体図に戻る","Legend / Controls":"凡例・操作方法","Collapse/expand the legend":"凡例を開く・閉じる","one to many":"1対多","one to one":"1対1","many to many (via join table)":"多対多（中間テーブル経由）","⇢name: join-table label (switch it off with Labels)":"⇢名前: 中間テーブルのラベル（「ラベル」で消せます）","◎ in list / ✓ on node = expansion root (checked) dashed AUTO = shown live by auto-expand finer-dashed KEPT = left on screen after auto-expand was turned off":"一覧の ◎・図の ✓ = 展開の起点（チェック済み）　破線の「自動」= 関連の自動表示によるもの　細かい破線の「保持」= 自動表示を切ったあとも残したもの","faint dotted = relation inferred from FK column name":"薄い点線 = FKのカラム名から推測した関連","Framework association names (has_many etc.) appear in the right pane":"フレームワークの関連名（has_many など）は右の欄に表示します","Diagram: click = select, shift/ctrl-click = multi-select, double-click = focus, drag = move (whole selection if multi-selected)":"図: クリック = 選択、Shift/Ctrl+クリック = 複数選択、ダブルクリック = フォーカス、ドラッグ = 移動（複数選択中はまとめて移動）","shift-drag on empty canvas = rubber-band select":"背景でShift+ドラッグ = 範囲選択","2+ selected: align/distribute buttons appear in the right pane":"2つ以上選択すると、右の欄に整列・等間隔のボタンが出ます","List: click = locate in diagram, double-click = focus":"一覧: クリック = 図の中で表示、ダブルクリック = フォーカス","🔍 (bottom left): marks matches everywhere (doesn't filter), survives exports":"🔍（左下）: 一致した箇所に印を付けます（絞り込みはしません）。書き出した図にも残ります","Enter = next match, Shift+Enter = previous match":"Enter = 次の結果、Shift+Enter = 前の結果","Esc: exit focus":"Esc: フォーカス解除","Open left pane":"左の欄を開く","Open right pane":"右の欄を開く","No tables are displayed":"表示中のテーブルはありません","Check tables in the list on the left, or press \"All\"":"左の一覧でテーブルにチェックを付けるか、「すべて」を押してください","Highlight matching tables/columns in the diagram (does not filter). Enter = next match, Shift+Enter = previous":"一致したテーブル・カラムを図の中で目立たせます（絞り込みはしません）。Enter = 次、Shift+Enter = 前","Highlight…":"図の中を検索…","Clear highlight":"検索を消す","Highlight matching tables/columns in the diagram (does not filter)":"一致したテーブル・カラムを図の中で目立たせます（絞り込みはしません）","Undo layout change (Ctrl/Cmd+Z)":"配置を元に戻す（Ctrl/Cmd+Z）","Redo layout change (Ctrl/Cmd+Shift+Z)":"配置をやり直す（Ctrl/Cmd+Shift+Z）","Zoom out":"縮小","Zoom in":"拡大","Fit all":"全体を表示","What tables show, how they are arranged, theme and language":"テーブルの表示内容、並べ方、配色、言語","⚙ View settings":"⚙ 表示設定","Columns":"カラム","Column display (all tables)":"カラムの表示（全テーブル）","Name":"名前だけ","Rows per table":"表示行数","Max column rows per table (scroll with the wheel for the rest)":"1テーブルに表示するカラムの最大行数（残りはホイールで送れます）","Table names":"テーブル名","Table name display (physical vs. logical/comment name)":"テーブル名の表示（物理名と論理名）","Physical":"物理名","Logical":"論理名","Also show":"追加表示","Show/hide join-table labels (⇢) in this view — exports have their own toggle in the Export menu":"中間テーブルのラベル（⇢）を画面に表示。書き出す図には「書き出し」メニューの設定を使います","Labels":"ラベル","Show/hide group frames around related tables":"関連するテーブルを囲むグループ枠の表示","Groups":"グループ","Arrangement":"並べ方","Layout":"レイアウト","Auto":"自動","↕ Vertical":"↕ 縦","↔ Horizontal":"↔ 横","Re-layout now (repack to fill the screen)":"今すぐ並べ直して画面に収める","↺ Rearrange":"↺ 並べ直す","Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change":"自動整列: 表示するテーブルや大きさが変わるたびに、手で動かした位置も含めて全体図を並べ直します","Auto-tidy":"自動整列","Zoom to 100% (text at natural size)":"等倍で表示（文字が本来の大きさ）","Related tables":"関連テーブル","ON: automatically shows tables related to every checked root. OFF: stops expanding further — tables it already showed stay on screen (dashed KEPT) until you promote or remove them individually.":"オン: チェックしたテーブルに関連するテーブルを自動で表示します。オフ: 新たな表示を止めます。すでに表示したものは、個別にチェックするか外すまで「保持」（破線）として残ります。","Auto-expand":"関連を自動表示","Depth":"深さ","Also used by each table's ⊕ button, regardless of Auto-expand":"各テーブルの ⊕ ボタンにも使います（自動表示の設定とは無関係）","Direction":"方向","Follow relations in both directions":"両方向の関連をたどる","Follow what this table depends on (parents it references via FK)":"このテーブルが参照する側（FKの参照先）をたどる","Deps":"参照先","Follow what depends on this table (children referencing it via FK)":"このテーブルを参照している側（FKの参照元）をたどる","Dependents":"参照元","Page":"画面","Dark mode":"ダークモード","Toggle dark mode (exports always use the light palette)":"ダークモードの切り替え（書き出しは常に明るい配色）","Language":"言語","Collapse right pane":"右の欄を閉じる","Details":"詳細","Data Dictionary":"データ辞書","Compact view with badges":"バッジだけの簡潔な表示","Compact":"簡潔","Detailed view with expanded Keys and Note text":"キーとノートの本文まで表示","Detailed":"詳細","Filter target scope":"絞り込みの対象","All Fields":"全項目","Table Name":"テーブル名","Column Name":"カラム名","Search filter...":"絞り込み...","Clear filter":"絞り込みを消す","Exact match mode":"完全一致で絞り込む","Exact":"完全一致","Add a proposed ToBe table to the schema":"新しいテーブルの案をスキーマに追加","+ Proposed Table":"＋テーブル案","Add a proposed ToBe column to a table":"新しいカラムの案をテーブルに追加","+ Proposed Column":"＋カラム案","Copy active view data to clipboard as TSV for Excel":"表示中の内容をExcel用のTSVでコピー","Download active view data as TSV file":"表示中の内容をTSVファイルで保存","Copy active view data to clipboard as CSV":"表示中の内容をCSVでコピー","Download active view data as CSV file":"表示中の内容をCSVファイルで保存","Open standalone read-only Data Dictionary view in a new browser tab":"読み取り専用のデータ辞書を新しいタブで開く","Open read-only view ↗":"読み取り専用で開く ↗","Close modal (Esc)":"閉じる（Esc）","⚠️ Unexported Proposed Changes":"⚠️ 書き出していない変更案","Close modal":"閉じる","Proposed changes are auto-saved in your browser. Export Config JSON or Download Updated HTML to share or use with the command line (--config, --diff).":"変更案はこのブラウザに自動保存されています。共有したりコマンドライン（--config、--diff）で使ったりするには、設定JSONか更新後のHTMLを書き出してください。","⬇ Download Config JSON":"⬇ 設定JSONを保存","📄 Download Updated HTML":"📄 更新後のHTMLを保存","📋 Copy Config JSON":"📋 設定JSONをコピー","Discard & Reset Changes":"変更を破棄して元に戻す","Older draft found":"以前の下書きがあります","Ignore (keeps the draft)":"今は使わない（下書きは残ります）","Add notes, groups and proposed items that do not exist here yet; nothing is overwritten":"ここにないノート、グループ、変更案だけを追加します。上書きはしません","Merge additions only":"追加分だけ取り込む","Save as Config JSON":"設定JSONで保存","Discard":"破棄","Ignore":"今は使わない","+ Add Proposed Table":"＋テーブル案を追加","Table Name (Physical)":"テーブル名（物理名）","e.g. proposed_orders":"例: proposed_orders","Logical Name (Optional)":"論理名（任意）","e.g. Proposed orders":"例: 注文提案","Comment (Optional)":"コメント（任意）","Proposed table comment...":"テーブル案の説明...","Group Name (Optional)":"グループ名（任意）","e.g. Core Domain":"例: 基幹業務","Cancel":"キャンセル","Add Table":"テーブルを追加","+ Add Proposed Column":"＋カラム案を追加","Target Table":"対象テーブル","e.g. status_code":"例: status_code","e.g. Status code":"例: ステータスコード","Data Type":"データ型","e.g. varchar(255)":"例: varchar(255)","Nullable":"NULL許可","e.g. ToBe proposed status":"例: 追加予定のステータス","Add Column":"カラムを追加","Edit Note":"ノートを編集","Scope":"対象の種類","Table Note":"テーブルのノート","Relation Note":"関連のノート","Global Note":"全体のノート","e.g. users":"例: users","Source Table":"参照元テーブル","e.g. posts":"例: posts","Foreign Key Column (Optional)":"外部キーのカラム（任意）","e.g. user_id":"例: user_id","Title (Optional)":"タイトル（任意）","Note Title":"ノートのタイトル","Note Content (Text)":"ノートの本文","Write note text...":"本文を入力...","Save Note":"ノートを保存","no primary key":"主キーがありません","no relation to any other table":"ほかのテーブルとの関連がありません","{0} is {1}, but {2}.{3} is {4}":"{0} は {1} ですが、{2}.{3} は {4} です","{0} (references {1}) is not the first column of any index":"{0}（{1} を参照）が先頭のインデックスがありません","({0}) (references {1}): no index starts with these columns":"({0})（{1} を参照）で始まるインデックスがありません","{0} (polymorphic) is not in any index":"{0}（ポリモーフィック）を含むインデックスがありません","added":"追加","removed":"削除","changed":"変更","Table added":"追加されたテーブル","Table removed":"削除されたテーブル","Table changed":"変更されたテーブル","No related tables to add":"追加できる関連テーブルはありません","Added {0} table(s) related to {1}":"{1} に関連するテーブルを{0}件追加しました","Added {0} table(s)":"テーブルを{0}件追加しました","tables vs {0}":"テーブル（{0} との比較）","No table differences vs {0}":"{0} とのテーブルの差分はありません","{0} note/group difference(s), see the text report":"ノート・グループの差分{0}件（テキストの報告を参照）","({0} table(s) banned with 🚫 stay hidden)":"（🚫 で除外した{0}件は表示されません）","{0} tables":"{0}テーブル","{0} / {1} tables":"{0} / {1} テーブル","Focused: {0}":"フォーカス中: {0}","Checked (expansion root)":"チェック済み（展開の起点）","Kept after Auto-expand was turned off — click to check it (stays shown even if Auto-expand changes again)":"自動表示を切ったあとも残しています。クリックするとチェックが付き、以後の自動表示に関係なく表示し続けます","Click to check this table (stays shown even if Auto-expand changes)":"クリックするとチェックが付き、自動表示に関係なく表示し続けます","Remove this table from the diagram":"このテーブルを図から外す","Add this table’s related tables to the view (deep dive)":"このテーブルに関連するテーブルを図に追加","Columns: {0} (click to cycle for this table only)":"カラム: {0}（クリックでこのテーブルだけ切り替え）","{0} more changed":"ほか{0}件の変更","cols":"カラム","+{0} cols":"+{0}カラム","(no schema info)":"（スキーマ情報なし）","{0} is banned (click 🚫 to unban)":"{0} は除外されています（🚫 をクリックで解除）","{0} is not displayed (check it in the list to show)":"{0} は表示されていません（一覧でチェックすると表示します）","Focused: {0} — double-click or Esc to exit":"{0} にフォーカスしました。ダブルクリックまたはEscで解除できます","Focus cleared — back to the overview":"フォーカスを解除し、全体図に戻りました","{0}: checked — stays shown even if Auto-expand is turned off":"{0} にチェックを付けました。自動表示を切っても表示し続けます","📝 global note: {0}":"📝 全体のノート: {0}","Click to open the legend and view the global note(s)":"クリックすると凡例を開き、全体のノートを表示します","Kept after Auto-expand was turned off — check it to keep it shown even if Auto-expand changes again":"自動表示を切ったあとも残しています。チェックすると、以後の自動表示に関係なく表示し続けます","Shown by auto-expansion — check it to keep it shown even if Auto-expand changes":"関連の自動表示によるものです。チェックすると、自動表示に関係なく表示し続けます","Shown by auto-expansion (checkbox locked while focused)":"関連の自動表示によるものです（フォーカス中はチェックを変更できません）","ROOT — checked expansion root":"展開の起点（チェック済み）","AUTO":"自動","KEPT":"保持","Shown live by auto-expansion":"関連の自動表示で表示中","Kept on screen after Auto-expand was turned off":"自動表示を切ったあとも残しています","📝 note: {0}":"📝 ノート: {0}","Unban":"除外を解除","Ban completely (never shown, even by auto-expand)":"完全に除外（自動表示でも出しません）","🚫 banned: {0} table(s)":"🚫 除外中: {0}件","Schema overview":"スキーマの概要","tables":"テーブル","columns":"カラム","related pairs":"関連","tables with a comment":"コメントのあるテーブル","Most connected tables":"関連の多いテーブル","Lint findings (1 table)":"設計チェックの指摘（1テーブル）","Lint findings ({0} tables)":"設計チェックの指摘（{0}テーブル）","Design notes":"設計ノート","Click a table to see its details. Double-click it to show only the tables related to it.":"テーブルをクリックすると詳細を、ダブルクリックすると関連するテーブルだけを表示します。","Made with erdscope":"erdscopeで作成","Lint":"設計チェック","warning":"警告","info":"情報","No column info — this table is not in schema.rb / structure.sql (likely managed by a gem or another database).":"カラムの情報がありません。schema.rb / structure.sql にないテーブルです（gemや別のデータベースが管理している可能性があります）。","Indexes":"インデックス","one-to-many — one row here owns many rows there":"1対多。こちらの1行が、相手の複数行を持ちます","many-to-one — belongs to one row there (this side holds the FK)":"多対1。相手の1行に属します（こちらがFKを持ちます）","one-to-one — one row here owns exactly one row there":"1対1。こちらの1行が、相手の1行を持ちます","many-to-many — both sides own many, via a join table":"多対多。中間テーブルを介して互いに複数行を持ちます","Associations":"関連","many-to-many (through) — reached via the join table \"{0}\"":"多対多（through）。中間テーブル「{0}」を経由します","(inferred from the FK column name; no association is declared)":"（FKのカラム名からの推測。関連の宣言はありません）","(from a database foreign-key constraint)":"（データベースの外部キー制約より）","(from a foreign-key definition in the schema file)":"（スキーマファイルの外部キー定義より）","(manually declared in the config file)":"（設定ファイルで手動指定）","Polymorphic association (target table is decided at runtime)":"ポリモーフィック関連（対象のテーブルは実行時に決まります）","(polymorphic)":"（ポリモーフィック）","Banned with 🚫":"🚫 で除外中","Not displayed — click to add to the diagram":"非表示。クリックすると図に追加します","inferred":"推測","schema FK":"スキーマFK","manual":"手動","Notes":"ノート","Add Note":"ノートを追加","No table notes attached":"このテーブルのノートはありません","Edit":"編集","Delete":"削除","{0} tables selected":"{0}テーブルを選択中","Align":"整列","Align left edges":"左端をそろえる","Left":"左","Align right edges":"右端をそろえる","Right":"右","Align top edges":"上端をそろえる","Top":"上","Align bottom edges":"下端をそろえる","Bottom":"下","Align horizontal centers":"左右の中央をそろえる","Center":"左右中央","Align vertical centers":"上下の中央をそろえる","Middle":"上下中央","Distribute":"等間隔","Distribute horizontally — equalize the gaps":"横方向の間隔を均等にする","Horiz.":"横","Distribute vertically — equalize the gaps":"縦方向の間隔を均等にする","Vert.":"縦","Selected":"選択中","Remove from selection":"選択から外す","Nothing to undo":"元に戻す操作はありません","Undid layout change":"配置を元に戻しました","Nothing to redo":"やり直す操作はありません","Redid layout change":"配置をやり直しました","{0} — {1} now overlap (Undo to revert)":"{0}。{1}件が重なりました（元に戻せます）","Aligned {0} tables":"{0}テーブルを整列しました","Not enough space to distribute without overlap":"重ねずに等間隔にするだけの広さがありません","Distributed {0} tables":"{0}テーブルを等間隔に並べました","Export failed":"書き出せませんでした","Downloaded {0} ✓":"{0} を保存しました ✓","Copied SVG markup ✓":"SVGをコピーしました ✓","Copied {0} markup ✓ ({1} tables)":"{0}形式でコピーしました ✓（{1}テーブル）","Export failed: diagram too large to rasterize — try SVG export instead":"図が大きすぎて画像にできませんでした。SVGで書き出してください","Copied to clipboard ✓":"コピーしました ✓","Auto-tidy ON — rearranges the overview and replaces manual positions when displayed tables or sizes change":"自動整列をオンにしました。表示するテーブルや大きさが変わると、手で動かした位置も含めて並べ直します","Auto-tidy OFF":"自動整列をオフにしました","Applied the focused view to the checkboxes":"表示中のテーブルをチェックに反映しました","both":"両方向","deps":"参照先","dependents":"参照元","🔍 Focused: {0} (depth {1}, {2})":"🔍 {0} にフォーカス中（深さ {1}、{2}）","Auto: pick Vertical or Horizontal for the current viewport on overview full layouts (near-ties keep Vertical)":"自動: 画面の形に合わせて縦か横を選びます（差が小さければ縦）","Horizontal: hub-centered left/right branches (overview full layouts only)":"横: 中心のテーブルから左右に広げます（全体図のみ）","Vertical: top/bottom depth rows (compatibility default)":"縦: 関連の深さごとに上下へ並べます（標準）","Layout applies to the overview only (disabled while focused). Use ↺ inside Focus for the hub-spoke layout.":"レイアウトは全体図だけの設定です（フォーカス中は変更できません）。フォーカス中は ↺ で中心から並べ直せます。","Layout orientation for the overview (Auto / Vertical / Horizontal). Independent of Direction (Both/Deps/Dependents). Applies to overview Auto-tidy and ↺ only.":"全体図を並べる向き（自動・縦・横）。関連をたどる「方向」とは別の設定で、全体図の自動整列と ↺ に使います。","View name (existing name overwrites)":"ビューの名前（同じ名前は上書きします）","My view":"マイビュー","Saved view \"{0}\"":"ビュー「{0}」を保存しました","Applied view \"{0}\"":"ビュー「{0}」を表示しました","Deleted view \"{0}\"":"ビュー「{0}」を削除しました","State embedded in the URL (copy it from the address bar)":"表示の状態をURLに埋め込みました（アドレスバーからコピーしてください）","Copied share link ✓":"共有リンクをコピーしました ✓","Group":"グループ","Logical Name":"論理名","Comment":"コメント","Cols":"カラム数","Primary Keys":"主キー","Foreign Keys":"外部キー","Idx":"索引","No matching tables found for scope \"{0}\" matching \"{1}\"":"「{0}」が「{1}」に一致するテーブルはありません","No matching tables found":"テーブルはありません","Note":"ノート","Click to edit inline":"クリックしてその場で編集","Edit inline":"その場で編集","Advanced edit in modal":"詳しく編集","PROPOSED":"案","Table":"テーブル","Type":"型","Key":"キー","Default":"初期値","No matching columns found for scope \"{0}\" matching \"{1}\"":"「{0}」が「{1}」に一致するカラムはありません","No matching columns found":"カラムはありません","Type note text...":"本文を入力...","Save":"保存","Modal...":"詳しく...","Clipboard unavailable — downloaded {0} file instead ✓":"コピーできなかったため、{0}ファイルとして保存しました ✓","Copied {0} to clipboard ✓":"{0}をコピーしました ✓","Reset to base schema — please reload the page to restore original state ✓":"元のスキーマに戻しました。ページを再読み込みすると元の状態になります ✓","unknown date":"日時不明","A draft saved by an older viewer exists ({0} notes, {1} proposed items). It is not applied automatically.":"以前の版で保存した下書きがあります（ノート{0}件、変更案{1}件）。自動では反映しません。","A draft based on an older version of this diagram exists (saved {0}, {1} notes, {2} proposed items). It is not applied automatically.":"この図の以前の版に対する下書きがあります（{0} 保存、ノート{1}件、変更案{2}件）。自動では反映しません。","Discarded the old draft ✓":"以前の下書きを破棄しました ✓","Downloaded the old draft as Config JSON ✓":"以前の下書きを設定JSONで保存しました ✓","Could not convert the draft":"下書きを変換できませんでした","Merged {0} additions from the old draft ✓":"以前の下書きから{0}件を取り込みました ✓","✓ Changes exported":"✓ 変更を書き出しました","Config JSON ready":"設定JSONができました","Copied config JSON to clipboard ✓":"設定JSONをコピーしました ✓","Downloaded config JSON ✓":"設定JSONを保存しました ✓","Downloaded Updated HTML ✓":"更新後のHTMLを保存しました ✓","Clipboard unavailable — downloaded Updated HTML file instead ✓":"コピーできなかったため、更新後のHTMLをファイルとして保存しました ✓","Copied Updated HTML source to clipboard ✓":"更新後のHTMLのソースをコピーしました ✓","Note text is required":"本文を入力してください","Table name is required for Table Note":"テーブルのノートにはテーブル名が必要です","Unknown table: \"{0}\"":"テーブル「{0}」はありません","Source table is required for Relation Note":"関連のノートには参照元テーブルが必要です","Unknown source table: \"{0}\"":"参照元テーブル「{0}」はありません","Target table is required for Relation Note":"関連のノートには対象テーブルが必要です","Unknown target table: \"{0}\"":"対象テーブル「{0}」はありません","Saved note ✓":"ノートを保存しました ✓","Deleted note ✓":"ノートを削除しました ✓","Table name is required":"テーブル名を入力してください","Table \"{0}\" already exists":"テーブル「{0}」はすでにあります","Added proposed table \"{0}\" ✓":"テーブル案「{0}」を追加しました ✓","Column name is required":"カラム名を入力してください","Column \"{0}\" already exists in table \"{1}\"":"テーブル「{1}」にカラム「{0}」はすでにあります","Added proposed column \"{0}\" to \"{1}\" ✓":"「{1}」にカラム案「{0}」を追加しました ✓","Pop-up blocked. Please allow pop-ups for this site.":"ポップアップがブロックされました。このサイトのポップアップを許可してください。","Compact view":"簡潔な表示","Detailed view":"詳細な表示","Copy TSV":"TSVをコピー","Copied grid data to clipboard ✓":"一覧表をコピーしました ✓","Failed to copy TSV to clipboard.":"TSVをコピーできませんでした。","Clipboard API not available. TSV printed to browser console.":"このブラウザではコピーできません。TSVをコンソールに出力しました。","Applied the shared view":"共有された表示を開きました"}}};
+const LOCALES = {"ja":{"name":"日本語","manual":"https://orapli.github.io/erdscope/manual.ja.html","strings":{"Save the current view, or go back to a saved one":"今の表示を保存、または保存した表示に戻す","Views ▾":"ビュー ▾","Load a saved view":"保存したビューを開く","Views...":"ビューを選択...","Save the current view (checks, bans, positions, expansion settings) under a name":"今の表示（チェック、除外、配置、展開の設定）に名前を付けて保存","💾 Save this view":"💾 今の表示を保存","Delete the selected view":"選んだビューを削除","🗑 Delete the selected view":"🗑 選んだビューを削除","Copy a share link with the current view embedded (opening it reproduces this view)":"今の表示を埋め込んだリンクをコピー（開くと同じ表示になります）","🔗 Share":"🔗 共有","Export the diagram":"図を書き出す","⬇ Export":"⬇ 書き出し","Unexported proposed changes exist (auto-saved locally). Click to export Config JSON or Updated HTML.":"書き出していない変更案があります（このブラウザに自動保存済み）。クリックすると設定JSONまたは更新後のHTMLを書き出せます。","⚠️ Unexported changes":"⚠️ 未書き出しの変更","Image options":"画像の設定","Join-table labels (⇢)":"中間テーブルのラベル（⇢）","✓ root badges":"起点の ✓ 印","Independent of the live view's own Both/Physical/Logical toggle in the toolbar":"画面側の「両方・物理名・論理名」の設定とは別に選べます","Names":"名前","Both":"両方","Phys.":"物理名","Log.":"論理名","Diagram":"図","Falls back to a file download if the browser can't write images to the clipboard":"ブラウザが画像のコピーに対応していない場合は、ファイルとしてダウンロードします","Copy":"コピー","Download":"保存","Schema markup":"スキーマのテキスト形式","Covers displayed tables; paste into READMEs/PRs":"表示中のテーブルが対象です。READMEやPRに貼り付けられます","Covers displayed tables; paste into PlantUML renderers":"表示中のテーブルが対象です。PlantUMLに貼り付けられます","Covers displayed tables; paste into dbdiagram.io":"表示中のテーブルが対象です。dbdiagram.ioに貼り付けられます","Save proposed changes":"変更案を保存","Config JSON":"設定JSON","Copy current schema config (with notes and groups) as JSON":"今のスキーマ設定（ノートとグループを含む）をJSONでコピー","Download current schema config as JSON file":"今のスキーマ設定をJSONファイルで保存","Updated HTML":"更新後のHTML","Copy updated self-contained HTML source code to clipboard":"変更を反映した単体HTMLのソースをコピー","Download updated self-contained HTML file with all changes embedded":"すべての変更を反映した単体HTMLファイルを保存","Shortcuts & help":"ショートカットとヘルプ","Mouse":"マウス","Pan / zoom":"移動・拡大縮小","drag bg / Ctrl+wheel":"背景をドラッグ / Ctrl+ホイール","Focus a table (again to exit)":"テーブルにフォーカス（もう一度で解除）","double-click":"ダブルクリック","Move (hold Alt: no snap)":"移動（Altで吸着なし）","drag table":"テーブルをドラッグ","Multi-select":"複数選択","Shift+click / Shift+drag":"Shift+クリック / Shift+ドラッグ","Move a whole group":"グループごと移動","drag its title":"グループ名をドラッグ","Touch":"タッチ操作","drag / pinch":"ドラッグ / ピンチ","Details / focus a table":"詳細 / フォーカス","tap / double-tap":"タップ / ダブルタップ","Move":"移動","tap, then drag table":"タップしてからドラッグ","Keyboard":"キーボード","Close menu / clear search / exit focus / deselect":"メニューを閉じる・検索を消す・フォーカス解除・選択解除","Undo / redo layout":"配置を元に戻す・やり直す","Ctrl/Cmd+Z / +Shift+Z":"Ctrl/Cmd+Z / +Shift+Z","Next / prev search hit":"次・前の検索結果","Enter / Shift+Enter":"Enter / Shift+Enter","Full manual ↗":"マニュアル ↗","Tables":"テーブル","Collapse left pane":"左の欄を閉じる","All":"すべて","None":"なし","Exit focus":"解除","Open Data Dictionary (Schema Grid)":"データ辞書（一覧表）を開く","📋 Grid":"📋 一覧表","Search tables / columns…":"テーブル・カラムを検索…","Match case":"大文字と小文字を区別","Use regular expression":"正規表現を使う","Unban all":"除外をすべて解除","Only added, removed and changed tables":"追加・削除・変更されたテーブルだけ","Changes only":"変更のみ","Changed tables and the tables directly related to them":"変更されたテーブルと、直接関連するテーブル","+ Neighbors":"＋関連テーブル","The whole schema":"スキーマ全体","All tables":"全テーブル","Checkboxes control the overview only (they do not affect this view)":"チェックは全体図用です（この表示には影響しません）","Re-check exactly the tables shown here so the overview matches this view":"ここに表示中のテーブルだけをチェックし、全体図をこの表示に合わせます","Apply to checks":"チェックに反映","Exit focus and return to the overview (Esc)":"フォーカスを解除して全体図に戻る（Esc）","✕ Back to overview":"✕ 全体図に戻る","Legend / Controls":"凡例・操作方法","Collapse/expand the legend":"凡例を開く・閉じる","one to many":"1対多","one to one":"1対1","many to many (via join table)":"多対多（中間テーブル経由）","⇢name: join-table label (switch it off with Labels)":"⇢名前: 中間テーブルのラベル（「ラベル」で消せます）","◎ in list / ✓ on node = expansion root (checked) dashed AUTO = shown live by auto-expand finer-dashed KEPT = left on screen after auto-expand was turned off":"一覧の ◎・図の ✓ = 展開の起点（チェック済み）　破線の「自動」= 関連の自動表示によるもの　細かい破線の「保持」= 自動表示を切ったあとも残したもの","faint dotted = relation inferred from FK column name":"薄い点線 = FKのカラム名から推測した関連","Framework association names (has_many etc.) appear in the right pane":"フレームワークの関連名（has_many など）は右の欄に表示します","Diagram: click = select, shift/ctrl-click = multi-select, double-click = focus, drag = move (whole selection if multi-selected)":"図: クリック = 選択、Shift/Ctrl+クリック = 複数選択、ダブルクリック = フォーカス、ドラッグ = 移動（複数選択中はまとめて移動）","shift-drag on empty canvas = rubber-band select":"背景でShift+ドラッグ = 範囲選択","2+ selected: align/distribute buttons appear in the right pane":"2つ以上選択すると、右の欄に整列・等間隔のボタンが出ます","List: click = locate in diagram, double-click = focus":"一覧: クリック = 図の中で表示、ダブルクリック = フォーカス","🔍 (bottom left): marks matches everywhere (doesn't filter), survives exports":"🔍（左下）: 一致した箇所に印を付けます（絞り込みはしません）。書き出した図にも残ります","Enter = next match, Shift+Enter = previous match":"Enter = 次の結果、Shift+Enter = 前の結果","Esc: exit focus":"Esc: フォーカス解除","Open left pane":"左の欄を開く","Open right pane":"右の欄を開く","No tables are displayed":"表示中のテーブルはありません","Check tables in the list on the left, or press \"All\"":"左の一覧でテーブルにチェックを付けるか、「すべて」を押してください","Highlight matching tables/columns in the diagram (does not filter). Enter = next match, Shift+Enter = previous":"一致したテーブル・カラムを図の中で目立たせます（絞り込みはしません）。Enter = 次、Shift+Enter = 前","Highlight…":"図の中を検索…","Clear highlight":"検索を消す","Highlight matching tables/columns in the diagram (does not filter)":"一致したテーブル・カラムを図の中で目立たせます（絞り込みはしません）","Undo layout change (Ctrl/Cmd+Z)":"配置を元に戻す（Ctrl/Cmd+Z）","Redo layout change (Ctrl/Cmd+Shift+Z)":"配置をやり直す（Ctrl/Cmd+Shift+Z）","Zoom out":"縮小","Zoom in":"拡大","Fit all":"全体を表示","What tables show, how they are arranged, theme and language":"テーブルの表示内容、並べ方、配色、言語","⚙ View settings":"⚙ 表示設定","Columns":"カラム","Column display (all tables)":"カラムの表示（全テーブル）","Name":"名前だけ","Rows per table":"表示行数","Max column rows per table (scroll with the wheel for the rest)":"1テーブルに表示するカラムの最大行数（残りはホイールで送れます）","Table names":"テーブル名","Table name display (physical vs. logical/comment name)":"テーブル名の表示（物理名と論理名）","Physical":"物理名","Logical":"論理名","Also show":"追加表示","Show/hide join-table labels (⇢) in this view — exports have their own toggle in the Export menu":"中間テーブルのラベル（⇢）を画面に表示。書き出す図には「書き出し」メニューの設定を使います","Labels":"ラベル","Show/hide group frames around related tables":"関連するテーブルを囲むグループ枠の表示","Groups":"グループ","Arrangement":"並べ方","Layout":"レイアウト","Auto":"自動","↕ Vertical":"↕ 縦","↔ Horizontal":"↔ 横","Re-layout now (repack to fill the screen)":"今すぐ並べ直して画面に収める","↺ Rearrange":"↺ 並べ直す","Auto-tidy mode: rearranges the overview and replaces manual positions whenever the displayed tables or their sizes change":"自動整列: 表示するテーブルや大きさが変わるたびに、手で動かした位置も含めて全体図を並べ直します","Auto-tidy":"自動整列","Zoom to 100% (text at natural size)":"等倍で表示（文字が本来の大きさ）","Related tables":"関連テーブル","ON: automatically shows tables related to every checked root. OFF: stops expanding further — tables it already showed stay on screen (dashed KEPT) until you promote or remove them individually.":"オン: チェックしたテーブルに関連するテーブルを自動で表示します。オフ: 新たな表示を止めます。すでに表示したものは、個別にチェックするか外すまで「保持」（破線）として残ります。","Auto-expand":"関連を自動表示","Depth":"深さ","Also used by each table's ⊕ button, regardless of Auto-expand":"各テーブルの ⊕ ボタンにも使います（自動表示の設定とは無関係）","Direction":"方向","Follow relations in both directions":"両方向の関連をたどる","Follow what this table depends on (parents it references via FK)":"このテーブルが参照する側（FKの参照先）をたどる","Deps":"参照先","Follow what depends on this table (children referencing it via FK)":"このテーブルを参照している側（FKの参照元）をたどる","Dependents":"参照元","Page":"画面","Dark mode":"ダークモード","Toggle dark mode (exports always use the light palette)":"ダークモードの切り替え（書き出しは常に明るい配色）","Language":"言語","Collapse right pane":"右の欄を閉じる","Details":"詳細","Data Dictionary":"データ辞書","Compact view with badges":"バッジだけの簡潔な表示","Compact":"簡潔","Detailed view with expanded Keys and Note text":"キーとノートの本文まで表示","Detailed":"詳細","Filter target scope":"絞り込みの対象","All Fields":"全項目","Table Name":"テーブル名","Column Name":"カラム名","Search filter...":"絞り込み...","Clear filter":"絞り込みを消す","Exact match mode":"完全一致で絞り込む","Exact":"完全一致","Add a proposed ToBe table to the schema":"新しいテーブルの案をスキーマに追加","+ Proposed Table":"＋テーブル案","Add a proposed ToBe column to a table":"新しいカラムの案をテーブルに追加","+ Proposed Column":"＋カラム案","Copy active view data to clipboard as TSV for Excel":"表示中の内容をExcel用のTSVでコピー","Download active view data as TSV file":"表示中の内容をTSVファイルで保存","Copy active view data to clipboard as CSV":"表示中の内容をCSVでコピー","Download active view data as CSV file":"表示中の内容をCSVファイルで保存","Open standalone read-only Data Dictionary view in a new browser tab":"読み取り専用のデータ辞書を新しいタブで開く","Open read-only view ↗":"読み取り専用で開く ↗","Close modal (Esc)":"閉じる（Esc）","⚠️ Unexported Proposed Changes":"⚠️ 書き出していない変更案","Close modal":"閉じる","Proposed changes are auto-saved in your browser. Export Config JSON or Download Updated HTML to share or use with the command line (--config, --diff).":"変更案はこのブラウザに自動保存されています。共有したりコマンドライン（--config、--diff）で使ったりするには、設定JSONか更新後のHTMLを書き出してください。","⬇ Download Config JSON":"⬇ 設定JSONを保存","📄 Download Updated HTML":"📄 更新後のHTMLを保存","📋 Copy Config JSON":"📋 設定JSONをコピー","Discard & Reset Changes":"変更を破棄して元に戻す","Older draft found":"以前の下書きがあります","Ignore (keeps the draft)":"今は使わない（下書きは残ります）","Add notes, groups and proposed items that do not exist here yet; nothing is overwritten":"ここにないノート、グループ、変更案だけを追加します。上書きはしません","Merge additions only":"追加分だけ取り込む","Save as Config JSON":"設定JSONで保存","Discard":"破棄","Ignore":"今は使わない","+ Add Proposed Table":"＋テーブル案を追加","Table Name (Physical)":"テーブル名（物理名）","e.g. proposed_orders":"例: proposed_orders","Logical Name (Optional)":"論理名（任意）","e.g. Proposed orders":"例: 注文提案","Comment (Optional)":"コメント（任意）","Proposed table comment...":"テーブル案の説明...","Group Name (Optional)":"グループ名（任意）","e.g. Core Domain":"例: 基幹業務","Cancel":"キャンセル","Add Table":"テーブルを追加","+ Add Proposed Column":"＋カラム案を追加","Target Table":"対象テーブル","e.g. status_code":"例: status_code","e.g. Status code":"例: ステータスコード","Data Type":"データ型","e.g. varchar(255)":"例: varchar(255)","Nullable":"NULL許可","e.g. ToBe proposed status":"例: 追加予定のステータス","Add Column":"カラムを追加","Edit Note":"ノートを編集","Scope":"対象の種類","Table Note":"テーブルのノート","Relation Note":"関連のノート","Global Note":"全体のノート","e.g. users":"例: users","Source Table":"参照元テーブル","e.g. posts":"例: posts","Foreign Key Column (Optional)":"外部キーのカラム（任意）","e.g. user_id":"例: user_id","Title (Optional)":"タイトル（任意）","Note Title":"ノートのタイトル","Note Content (Text)":"ノートの本文","Write note text...":"本文を入力...","Save Note":"ノートを保存","no primary key":"主キーがありません","no relation to any other table":"ほかのテーブルとの関連がありません","{0} is {1}, but {2}.{3} is {4}":"{0} は {1} ですが、{2}.{3} は {4} です","{0} (references {1}) is not the first column of any index":"{0}（{1} を参照）が先頭のインデックスがありません","({0}) (references {1}): no index starts with these columns":"({0})（{1} を参照）で始まるインデックスがありません","{0} (polymorphic) is not in any index":"{0}（ポリモーフィック）を含むインデックスがありません","{0} ({1}): the primary key covers it":"{0}（{1}）は主キーが兼ねています","{0} ({1}): {2} is the same index":"{0}（{1}）は {2} と同じインデックスです","{0} ({1}): {2} ({3}) covers it":"{0}（{1}）は {2}（{3}）が兼ねています","{0} looks like a key to {1}, but nothing declares that relation":"{0} は {1} を参照しているようですが、関連が宣言されていません","{0} is {1}, which rounds amounts; decimal is exact":"{0} は {1} なので金額に誤差が出ます。decimal なら正確です","{0}: other columns use {1}":"{0}：ほかのカラムは {1} です","Values":"値","view":"ビュー","Reads from":"参照するテーブル","added":"追加","removed":"削除","changed":"変更","Table added":"追加されたテーブル","Table removed":"削除されたテーブル","Table changed":"変更されたテーブル","No related tables to add":"追加できる関連テーブルはありません","Added {0} table(s) related to {1}":"{1} に関連するテーブルを{0}件追加しました","Added {0} table(s)":"テーブルを{0}件追加しました","tables vs {0}":"テーブル（{0} との比較）","No table differences vs {0}":"{0} とのテーブルの差分はありません","{0} note/group difference(s), see the text report":"ノート・グループの差分{0}件（テキストの報告を参照）","({0} table(s) banned with 🚫 stay hidden)":"（🚫 で除外した{0}件は表示されません）","{0} tables":"{0}テーブル","{0} / {1} tables":"{0} / {1} テーブル","Focused: {0}":"フォーカス中: {0}","Checked (expansion root)":"チェック済み（展開の起点）","Kept after Auto-expand was turned off — click to check it (stays shown even if Auto-expand changes again)":"自動表示を切ったあとも残しています。クリックするとチェックが付き、以後の自動表示に関係なく表示し続けます","Click to check this table (stays shown even if Auto-expand changes)":"クリックするとチェックが付き、自動表示に関係なく表示し続けます","Remove this table from the diagram":"このテーブルを図から外す","Add this table’s related tables to the view (deep dive)":"このテーブルに関連するテーブルを図に追加","Columns: {0} (click to cycle for this table only)":"カラム: {0}（クリックでこのテーブルだけ切り替え）","{0} more changed":"ほか{0}件の変更","cols":"カラム","+{0} cols":"+{0}カラム","(no schema info)":"（スキーマ情報なし）","{0} is banned (click 🚫 to unban)":"{0} は除外されています（🚫 をクリックで解除）","{0} is not displayed (check it in the list to show)":"{0} は表示されていません（一覧でチェックすると表示します）","Focused: {0} — double-click or Esc to exit":"{0} にフォーカスしました。ダブルクリックまたはEscで解除できます","Focus cleared — back to the overview":"フォーカスを解除し、全体図に戻りました","{0}: checked — stays shown even if Auto-expand is turned off":"{0} にチェックを付けました。自動表示を切っても表示し続けます","📝 global note: {0}":"📝 全体のノート: {0}","Click to open the legend and view the global note(s)":"クリックすると凡例を開き、全体のノートを表示します","Kept after Auto-expand was turned off — check it to keep it shown even if Auto-expand changes again":"自動表示を切ったあとも残しています。チェックすると、以後の自動表示に関係なく表示し続けます","Shown by auto-expansion — check it to keep it shown even if Auto-expand changes":"関連の自動表示によるものです。チェックすると、自動表示に関係なく表示し続けます","Shown by auto-expansion (checkbox locked while focused)":"関連の自動表示によるものです（フォーカス中はチェックを変更できません）","ROOT — checked expansion root":"展開の起点（チェック済み）","AUTO":"自動","KEPT":"保持","Shown live by auto-expansion":"関連の自動表示で表示中","Kept on screen after Auto-expand was turned off":"自動表示を切ったあとも残しています","📝 note: {0}":"📝 ノート: {0}","Unban":"除外を解除","Ban completely (never shown, even by auto-expand)":"完全に除外（自動表示でも出しません）","🚫 banned: {0} table(s)":"🚫 除外中: {0}件","Schema overview":"スキーマの概要","tables":"テーブル","columns":"カラム","related pairs":"関連","tables with a comment":"コメントのあるテーブル","Most connected tables":"関連の多いテーブル","Lint findings (1 table)":"設計チェックの指摘（1テーブル）","Lint findings ({0} tables)":"設計チェックの指摘（{0}テーブル）","Design notes":"設計ノート","Click a table to see its details. Double-click it to show only the tables related to it.":"テーブルをクリックすると詳細を、ダブルクリックすると関連するテーブルだけを表示します。","Made with erdscope":"erdscopeで作成","Lint":"設計チェック","warning":"警告","info":"情報","No column info — this table is not in schema.rb / structure.sql (likely managed by a gem or another database).":"カラムの情報がありません。schema.rb / structure.sql にないテーブルです（gemや別のデータベースが管理している可能性があります）。","Indexes":"インデックス","one-to-many — one row here owns many rows there":"1対多。こちらの1行が、相手の複数行を持ちます","many-to-one — belongs to one row there (this side holds the FK)":"多対1。相手の1行に属します（こちらがFKを持ちます）","one-to-one — one row here owns exactly one row there":"1対1。こちらの1行が、相手の1行を持ちます","many-to-many — both sides own many, via a join table":"多対多。中間テーブルを介して互いに複数行を持ちます","Associations":"関連","many-to-many (through) — reached via the join table \"{0}\"":"多対多（through）。中間テーブル「{0}」を経由します","(inferred from the FK column name; no association is declared)":"（FKのカラム名からの推測。関連の宣言はありません）","(from a database foreign-key constraint)":"（データベースの外部キー制約より）","(from a foreign-key definition in the schema file)":"（スキーマファイルの外部キー定義より）","(manually declared in the config file)":"（設定ファイルで手動指定）","Polymorphic association (target table is decided at runtime)":"ポリモーフィック関連（対象のテーブルは実行時に決まります）","(polymorphic)":"（ポリモーフィック）","Banned with 🚫":"🚫 で除外中","Not displayed — click to add to the diagram":"非表示。クリックすると図に追加します","inferred":"推測","schema FK":"スキーマFK","manual":"手動","Notes":"ノート","Add Note":"ノートを追加","No table notes attached":"このテーブルのノートはありません","Edit":"編集","Delete":"削除","{0} tables selected":"{0}テーブルを選択中","Align":"整列","Align left edges":"左端をそろえる","Left":"左","Align right edges":"右端をそろえる","Right":"右","Align top edges":"上端をそろえる","Top":"上","Align bottom edges":"下端をそろえる","Bottom":"下","Align horizontal centers":"左右の中央をそろえる","Center":"左右中央","Align vertical centers":"上下の中央をそろえる","Middle":"上下中央","Distribute":"等間隔","Distribute horizontally — equalize the gaps":"横方向の間隔を均等にする","Horiz.":"横","Distribute vertically — equalize the gaps":"縦方向の間隔を均等にする","Vert.":"縦","Selected":"選択中","Remove from selection":"選択から外す","Nothing to undo":"元に戻す操作はありません","Undid layout change":"配置を元に戻しました","Nothing to redo":"やり直す操作はありません","Redid layout change":"配置をやり直しました","{0} — {1} now overlap (Undo to revert)":"{0}。{1}件が重なりました（元に戻せます）","Aligned {0} tables":"{0}テーブルを整列しました","Not enough space to distribute without overlap":"重ねずに等間隔にするだけの広さがありません","Distributed {0} tables":"{0}テーブルを等間隔に並べました","Export failed":"書き出せませんでした","Downloaded {0} ✓":"{0} を保存しました ✓","Copied SVG markup ✓":"SVGをコピーしました ✓","Copied {0} markup ✓ ({1} tables)":"{0}形式でコピーしました ✓（{1}テーブル）","Export failed: diagram too large to rasterize — try SVG export instead":"図が大きすぎて画像にできませんでした。SVGで書き出してください","Copied to clipboard ✓":"コピーしました ✓","Auto-tidy ON — rearranges the overview and replaces manual positions when displayed tables or sizes change":"自動整列をオンにしました。表示するテーブルや大きさが変わると、手で動かした位置も含めて並べ直します","Auto-tidy OFF":"自動整列をオフにしました","Applied the focused view to the checkboxes":"表示中のテーブルをチェックに反映しました","both":"両方向","deps":"参照先","dependents":"参照元","🔍 Focused: {0} (depth {1}, {2})":"🔍 {0} にフォーカス中（深さ {1}、{2}）","Auto: pick Vertical or Horizontal for the current viewport on overview full layouts (near-ties keep Vertical)":"自動: 画面の形に合わせて縦か横を選びます（差が小さければ縦）","Horizontal: hub-centered left/right branches (overview full layouts only)":"横: 中心のテーブルから左右に広げます（全体図のみ）","Vertical: top/bottom depth rows (compatibility default)":"縦: 関連の深さごとに上下へ並べます（標準）","Layout applies to the overview only (disabled while focused). Use ↺ inside Focus for the hub-spoke layout.":"レイアウトは全体図だけの設定です（フォーカス中は変更できません）。フォーカス中は ↺ で中心から並べ直せます。","Layout orientation for the overview (Auto / Vertical / Horizontal). Independent of Direction (Both/Deps/Dependents). Applies to overview Auto-tidy and ↺ only.":"全体図を並べる向き（自動・縦・横）。関連をたどる「方向」とは別の設定で、全体図の自動整列と ↺ に使います。","View name (existing name overwrites)":"ビューの名前（同じ名前は上書きします）","My view":"マイビュー","Saved view \"{0}\"":"ビュー「{0}」を保存しました","Applied view \"{0}\"":"ビュー「{0}」を表示しました","Deleted view \"{0}\"":"ビュー「{0}」を削除しました","State embedded in the URL (copy it from the address bar)":"表示の状態をURLに埋め込みました（アドレスバーからコピーしてください）","Copied share link ✓":"共有リンクをコピーしました ✓","Group":"グループ","Logical Name":"論理名","Comment":"コメント","Cols":"カラム数","Primary Keys":"主キー","Foreign Keys":"外部キー","Idx":"索引","No matching tables found for scope \"{0}\" matching \"{1}\"":"「{0}」が「{1}」に一致するテーブルはありません","No matching tables found":"テーブルはありません","Note":"ノート","Click to edit inline":"クリックしてその場で編集","Edit inline":"その場で編集","Advanced edit in modal":"詳しく編集","PROPOSED":"案","Table":"テーブル","Type":"型","Key":"キー","Default":"初期値","No matching columns found for scope \"{0}\" matching \"{1}\"":"「{0}」が「{1}」に一致するカラムはありません","No matching columns found":"カラムはありません","Type note text...":"本文を入力...","Save":"保存","Modal...":"詳しく...","Clipboard unavailable — downloaded {0} file instead ✓":"コピーできなかったため、{0}ファイルとして保存しました ✓","Copied {0} to clipboard ✓":"{0}をコピーしました ✓","Reset to base schema — please reload the page to restore original state ✓":"元のスキーマに戻しました。ページを再読み込みすると元の状態になります ✓","unknown date":"日時不明","A draft saved by an older viewer exists ({0} notes, {1} proposed items). It is not applied automatically.":"以前の版で保存した下書きがあります（ノート{0}件、変更案{1}件）。自動では反映しません。","A draft based on an older version of this diagram exists (saved {0}, {1} notes, {2} proposed items). It is not applied automatically.":"この図の以前の版に対する下書きがあります（{0} 保存、ノート{1}件、変更案{2}件）。自動では反映しません。","Discarded the old draft ✓":"以前の下書きを破棄しました ✓","Downloaded the old draft as Config JSON ✓":"以前の下書きを設定JSONで保存しました ✓","Could not convert the draft":"下書きを変換できませんでした","Merged {0} additions from the old draft ✓":"以前の下書きから{0}件を取り込みました ✓","✓ Changes exported":"✓ 変更を書き出しました","Config JSON ready":"設定JSONができました","Copied config JSON to clipboard ✓":"設定JSONをコピーしました ✓","Downloaded config JSON ✓":"設定JSONを保存しました ✓","Downloaded Updated HTML ✓":"更新後のHTMLを保存しました ✓","Clipboard unavailable — downloaded Updated HTML file instead ✓":"コピーできなかったため、更新後のHTMLをファイルとして保存しました ✓","Copied Updated HTML source to clipboard ✓":"更新後のHTMLのソースをコピーしました ✓","Note text is required":"本文を入力してください","Table name is required for Table Note":"テーブルのノートにはテーブル名が必要です","Unknown table: \"{0}\"":"テーブル「{0}」はありません","Source table is required for Relation Note":"関連のノートには参照元テーブルが必要です","Unknown source table: \"{0}\"":"参照元テーブル「{0}」はありません","Target table is required for Relation Note":"関連のノートには対象テーブルが必要です","Unknown target table: \"{0}\"":"対象テーブル「{0}」はありません","Saved note ✓":"ノートを保存しました ✓","Deleted note ✓":"ノートを削除しました ✓","Table name is required":"テーブル名を入力してください","Table \"{0}\" already exists":"テーブル「{0}」はすでにあります","Added proposed table \"{0}\" ✓":"テーブル案「{0}」を追加しました ✓","Column name is required":"カラム名を入力してください","Column \"{0}\" already exists in table \"{1}\"":"テーブル「{1}」にカラム「{0}」はすでにあります","Added proposed column \"{0}\" to \"{1}\" ✓":"「{1}」にカラム案「{0}」を追加しました ✓","Pop-up blocked. Please allow pop-ups for this site.":"ポップアップがブロックされました。このサイトのポップアップを許可してください。","Compact view":"簡潔な表示","Detailed view":"詳細な表示","Copy TSV":"TSVをコピー","Copied grid data to clipboard ✓":"一覧表をコピーしました ✓","Failed to copy TSV to clipboard.":"TSVをコピーできませんでした。","Clipboard API not available. TSV printed to browser console.":"このブラウザではコピーできません。TSVをコンソールに出力しました。","Applied the shared view":"共有された表示を開きました"}}};
 let LANG = 'en', STRINGS = {};
 // T`Added ${n} table(s)` looks up "Added {0} table(s)". A translation may be an
 // object of plural forms; the first number in the text picks one.
@@ -10449,6 +10740,9 @@ const LINT_MESSAGES = [
   KEY`no primary key`, KEY`no relation to any other table`, KEY`{0} is {1}, but {2}.{3} is {4}`,
   KEY`{0} (references {1}) is not the first column of any index`,
   KEY`({0}) (references {1}): no index starts with these columns`, KEY`{0} (polymorphic) is not in any index`,
+  KEY`{0} ({1}): the primary key covers it`, KEY`{0} ({1}): {2} is the same index`, KEY`{0} ({1}): {2} ({3}) covers it`,
+  KEY`{0} looks like a key to {1}, but nothing declares that relation`,
+  KEY`{0} is {1}, which rounds amounts; decimal is exact`, KEY`{0}: other columns use {1}`,
 ].map(key => [key, new RegExp('^' + key.replace(/[().]/g, '\\$&').replace(/\{\d\}/g, '(.+?)') + '$')]);
 function KEY(parts){ return parts[0]; } // marks a key for translation without looking it up
 function lintMessage(message){
@@ -10767,18 +11061,18 @@ function allTables() { return Object.keys(DATA.tables).sort(); }
 // through/habtm are mutual and follow in every mode. Polymorphic is skipped.
 function stepNeighbors(name, dir) {
   const out = new Set();
-  (DATA.tables[name]?.associations || []).forEach(a => {
+  relationsOf(name).forEach(a => {
     if (a.polymorphic || !DATA.tables[a.target]) return;
     const mutual = !!a.through || a.type === 'has_and_belongs_to_many';
-    const dep = a.type === 'belongs_to'; // name depends on target
+    const dep = a.type === 'belongs_to' || a.type === 'reads'; // name depends on target
     if (mutual || dir === 'both' || (dir === 'out' && dep) || (dir === 'in' && !dep)) out.add(a.target);
   });
-  for (const [n, t] of Object.entries(DATA.tables)) {
+  for (const n of Object.keys(DATA.tables)) {
     if (n === name) continue;
-    for (const a of t.associations) {
+    for (const a of relationsOf(n)) {
       if (a.target !== name || a.polymorphic) continue;
       const mutual = !!a.through || a.type === 'has_and_belongs_to_many';
-      const nDep = a.type === 'belongs_to'; // n depends on name
+      const nDep = a.type === 'belongs_to' || a.type === 'reads'; // n depends on name
       if (mutual || dir === 'both' || (dir === 'out' && !nDep) || (dir === 'in' && nDep)) { out.add(n); break; }
     }
   }
@@ -10868,11 +11162,17 @@ function addTables(names, label){
   showToast(label ? T`Added ${add.length} table(s) related to ${label}` : T`Added ${add.length} table(s)`);
 }
 
+// A view reads tables; that is drawn like a relation, but has no cardinality.
+function relationsOf(name) {
+  const t = DATA.tables[name];
+  return [...(t?.associations || []), ...(t?.reads || []).map(target => ({type:'reads', name:'', target}))];
+}
+
 function getDisplayEdges(tables) {
   const tset = new Set(tables);
   const map  = new Map();
   tables.forEach(name => {
-    (DATA.tables[name]?.associations || []).forEach(a => {
+    relationsOf(name).forEach(a => {
       if (a.polymorphic || !tset.has(a.target)) return;
       // when the join table itself is on screen, the A–join–B chain
       // represents the relation — drop the direct many-to-many edge
@@ -10907,6 +11207,10 @@ function visibleCols(name) {
 }
 
 // ── Schema diff / lint helpers ─────────────────────────────────────────────
+// allowed values, unless the type spells them out (MySQL's enum('a','b'))
+function valuesText(c){
+  return c.values?.length && !/^(enum|set)\(/i.test(c.sql_type||'') ? c.values.join(' | ') : '';
+}
 function diffFieldsText(x){
   const show=v=>v===''||v==null ? '(none)' : String(v);
   return Object.entries(x.diff_fields||{}).map(([k,v])=>`${k}: ${show(v.old)} → ${show(v.new)}`).join('\n');
@@ -11386,9 +11690,9 @@ function gridLayout(tables, preferredHub, adaptive) {
   const orientMode = forceVertical ? 'vertical' : layoutOrientation; // auto|vertical|horizontal
 
   const adj=new Map(tables.map(t=>[t,new Set()]));
-  for(const [n,t] of Object.entries(DATA.tables)){
+  for(const n of Object.keys(DATA.tables)){
     if(!tset.has(n)) continue;
-    (t.associations||[]).forEach(a=>{
+    relationsOf(n).forEach(a=>{
       if(a.polymorphic||a.target===n||!tset.has(a.target)) return;
       adj.get(n).add(a.target); adj.get(a.target).add(n);
     });
@@ -11792,14 +12096,14 @@ function gridLayout(tables, preferredHub, adaptive) {
     // root depends on hub → root is a dependent (prefer right)
     function branchRole(root){
       let preferLeft=false, preferRight=false;
-      (DATA.tables[hub]?.associations||[]).forEach(a=>{
+      relationsOf(hub).forEach(a=>{
         if(a.polymorphic||a.target!==root) return;
-        if(a.type==='belongs_to') preferLeft=true;
+        if(a.type==='belongs_to'||a.type==='reads') preferLeft=true;
         if(a.type==='has_many'||a.type==='has_one') preferRight=true;
       });
-      (DATA.tables[root]?.associations||[]).forEach(a=>{
+      relationsOf(root).forEach(a=>{
         if(a.polymorphic||a.target!==hub) return;
-        if(a.type==='belongs_to') preferRight=true;
+        if(a.type==='belongs_to'||a.type==='reads') preferRight=true;
         if(a.type==='has_many'||a.type==='has_one') preferLeft=true;
       });
       if(preferLeft && !preferRight) return 'dep';
@@ -12650,7 +12954,7 @@ function drawNode(parent, name, displaySet) {
   const hasLogical = !!logicalName(name);
   const g = svgEl('g', {
     class: 'er-node' + (selectedTables.has(name)?' sel':'') + (name===focusedTable?' center':'')
-      + (isAuto?' auto':'') + (isKept?' kept':'') + ringCls
+      + (isAuto?' auto':'') + (isKept?' kept':'') + (t?.view?' view':'') + ringCls
       + (isWordHit?' word-hit':'') + (wordMatcher&&!isWordHit?' word-dim':'') + (hasLogical?' has-logical':'') + diffCls(t),
     transform: `translate(${lx},${ty})`,
     'data-name': name,
@@ -12817,7 +13121,7 @@ function drawNode(parent, name, displaySet) {
     }
     const cn=svgEl('text',{x:28,y:ry+ROW_H/2+1,'dominant-baseline':'middle',class:'n-cn'+diffCls(col)});
     cn.textContent=col.name;
-    const tip=[diffFieldsText(col), col.comment].filter(Boolean).join('\n');
+    const tip=[diffFieldsText(col), col.comment, valuesText(col)].filter(Boolean).join('\n');
     if(tip){
       const ct2=svgEl('title',{}); ct2.textContent=tip; cn.appendChild(ct2);
     }
@@ -12920,7 +13224,8 @@ function edgeCard(edge){
   // direct (FK-backed) associations decide the cardinality; an edge is
   // many-to-many only when nothing but through/habtm links the pair
   // on a diff page the current relations decide; removed ones only if all are
-  const now=edge.assocs.filter(x=>x.diff!=='removed');
+  if(edge.assocs.every(x=>x.type==='reads')) return {kind:'view'};
+  const now=edge.assocs.filter(x=>x.diff!=='removed'&&x.type!=='reads');
   const direct=(now.length?now:edge.assocs).filter(x=>!x.through&&x.type!=='has_and_belongs_to_many');
   if(direct.length===0) return {kind:'nn'};
   const hm=direct.find(x=>x.type==='has_many');
@@ -13584,7 +13889,10 @@ function drawEdge(parent, edge, planned) {
     card.kind==='nn' ? 'm-many' :
     card.kind==='11' ? 'm-one'  :
     side===card.many ? 'm-many' : 'm-one';
-  const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':'')
+  // a view reads its tables: no cardinality to mark
+  const marks=card.kind==='view' ? {} :
+    {'marker-start':`url(#${mk(edge.source)})`, 'marker-end':`url(#${mk(edge.target)})`};
+  const g=svgEl('g',{class:'er-edge'+(card.kind==='nn'?' t-nn':card.kind==='view'?' view':'')
     +(edge.assocs.every(a=>a.inferred)?' inf':'')+(edgeDiff(edge)?' d-'+edgeDiff(edge):''),
     'data-source':edge.source, 'data-target':edge.target});
 
@@ -13594,8 +13902,7 @@ function drawEdge(parent, edge, planned) {
     const rx=sp.x+s.w/2, ty=sp.y-s.h/2, c=SELF_LOOP_W/.75; // a cubic reaches 3/4 of its control offset
     g.appendChild(svgEl('path',{
       d:`M ${rx} ${ty+34} C ${rx+c} ${ty+34}, ${rx+c} ${ty-20}, ${rx} ${ty+6}`,
-      'marker-start':`url(#${mk(edge.source)})`,
-      'marker-end':`url(#${mk(edge.target)})`,
+      ...marks,
     }));
     parent.appendChild(g);
     return;
@@ -13604,8 +13911,7 @@ function drawEdge(parent, edge, planned) {
   const route=planned||routeEdge(edge);
   g.appendChild(svgEl('path',{
     d:route.d,
-    'marker-start':`url(#${mk(edge.source)})`,
-    'marker-end':`url(#${mk(edge.target)})`,
+    ...marks,
   }));
   // label: intermediate (through) table names only, capped to avoid clutter
   const thrAll=[...new Set(edge.assocs.filter(x=>x.through).map(x=>`⇢${x.through}`))];
@@ -13964,6 +14270,11 @@ function renderTableList(){
         }[kind];
         lbl.appendChild(kt);
       }
+      if(t.view){
+        const vt=document.createElement('span');
+        vt.className='diff-tag view-tag'; vt.textContent=T`view`;
+        lbl.appendChild(vt);
+      }
       if(t.diff||t.lint){
         const dt=document.createElement('span');
         dt.className='diff-tag '+(t.diff ? 'd-'+t.diff : 'lint-'+lintLevel(t));
@@ -13985,7 +14296,7 @@ function renderTableList(){
       // row's right edge (margin-left:auto) so their position doesn't drift
       // with the table name's length or whether a logical name is present.
       const tail=document.createElement('span'); tail.className='tail';
-      const ac=(t?.associations||[]).length;
+      const ac=relationsOf(name).length;
       if(ac>0){const b=document.createElement('span');b.className='rel-badge';b.textContent=ac;tail.appendChild(b);}
       const hb=document.createElement('button');
       hb.className='hide-btn'; hb.type='button'; hb.textContent='🚫';
@@ -14122,7 +14433,7 @@ function showDetails(){
   // via the legend.
   const anchorVisible = getDisplayTables().includes(name);
   const was=x=>x.diff_fields ? diffFieldsText(x).split('\n').map(l=>`<div class="diff-was">${esc(l)}</div>`).join('') : '';
-  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}</div>`+was(t);
+  let h=`<div class="detail-name">${escMark(name)}${t.diff?` <span class="diff-tag d-${t.diff}">${diffLabel(t.diff)}</span>`:''}${t.view?` <span class="diff-tag view-tag">${T`view`}</span>`:''}</div>`+was(t);
   if(t.lint) h+='<div class="sec-title">'+T`Lint`+'</div>'+t.lint.map(f=>
     `<div class="lint-item"><span class="diff-tag lint-${esc(f.severity)}">${f.severity==='warning' ? T`warning` : T`info`}</span> ${esc(f.rule)}: ${esc(lintMessage(f.message))}</div>`).join('');
   if(t.comment) h+=`<div class="tbl-comment">${esc(t.comment)}</div>`;
@@ -14139,7 +14450,7 @@ function showDetails(){
       const bt=isPK?'PK':isFK?'FK':'';
       const nullEl=c.nullable?'<span class="col-null">NULL</span>':'';
       const cmtEl=c.comment?`<div class="col-comment">${esc(c.comment)}</div>`:'';
-      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}</div>`;
+      h+=`<div class="col-entry${diffCls(c)}"><div class="col-main"><span class="${bc}">${bt}</span><span class="col-cn">${escMark(c.name)}</span><span class="col-ct">${esc(c.sql_type||c.type)}</span>${nullEl}</div>${was(c)}${cmtEl}${valuesText(c)?`<div class="col-comment">${T`Values`}: ${esc(valuesText(c))}</div>`:''}</div>`;
     });
     h+='</div>';
   }
@@ -14152,6 +14463,13 @@ function showDetails(){
         +`<div class="idx-cols">${ix.columns.map(escMark).join(', ')}</div></div>`;
     });
     h+='</div>';
+  }
+  if(t.reads?.length){
+    const shown=new Set(getDisplayTables());
+    h+='<div class="sec-title">'+T`Reads from`+'</div><div class="assoc-list">'+t.reads.map(r=>
+      `<div class="assoc-entry"><div class="atarget">→ ${shown.has(r)
+        ? `<a data-goto="${esc(r)}">${escMark(r)}</a>` : hiddenTables.has(r) ? `<span class="not-in-view">${escMark(r)} 🚫</span>`
+        : `<a class="add-target" data-add="${esc(r)}">${escMark(r)} ＋</a>`}</div></div>`).join('')+'</div>';
   }
   if(assocs.length>0){
     const dispTables=new Set(getDisplayTables());
@@ -14555,6 +14873,8 @@ const EXPORT_CSS = `
 .er-node.auto .n-bg{stroke-dasharray:5 3}
 .er-node.kept .n-hdr{fill:#52606d}
 .er-node.kept .n-bg{stroke-dasharray:2 2}
+.er-node.view .n-hdr{fill:#0f766e}
+.er-edge.view path{stroke-dasharray:2 4}
 .er-node .n-root{fill:#4ade80;font-size:11px;font-weight:bold}
 .er-node .n-sctrack{fill:#e2e8f0}
 .er-node .n-scthumb{fill:#94a3b8}
@@ -14689,6 +15009,7 @@ function buildMermaidText(){
   const lines=['erDiagram'];
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
+    if(card.kind==='view') return; // no notation without a cardinality
     let a=e.source, b=e.target, rel;
     if(card.kind==='nn'){ rel='}o--o{'; }
     else if(card.kind==='11'){ rel='||--||'; }
@@ -14752,6 +15073,7 @@ function buildPlantUMLText(){
   });
   getDisplayEdges(tables).forEach(e=>{
     const card=edgeCard(e);
+    if(card.kind==='view') return; // no notation without a cardinality
     let a=e.source, b=e.target, rel;
     if(card.kind==='nn'){ rel='}o--o{'; }
     else if(card.kind==='11'){ rel='||--||'; }
@@ -17701,7 +18023,7 @@ if(!DIFF) showDraftBanner();
 # equivalent — a list of individual FK declarations doesn't fit a flag).
 CONFIG_DEFAULTS = {
     'output': 'erd.html', 'models': None, 'excel': None, 'excel_template': None,
-    'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'table_map': {},
+    'max_rows': 15, 'only': None, 'exclude': None, 'infer_fk': False, 'views': False, 'table_map': {},
     'lint_ignore': None, 'lang': None,
 }
 # Connection fields, broken apart rather than one mysql:// URL string —
@@ -17729,9 +18051,9 @@ _CONFIG_MODE_KEYS = ('columns_mode', 'indexes_mode', 'associations_mode')
 # the Step-2 contract types — so the accepted surface is explicit and stable
 # regardless of how the internal IR shape evolves.
 _CONFIG_TABLE_KEYS = {'comment', 'primary_key', 'columns', 'indexes', 'associations',
-                      'drop', 'columns_mode', 'indexes_mode', 'associations_mode'}
+                      'drop', 'columns_mode', 'indexes_mode', 'associations_mode', 'view', 'reads'}
 _CONFIG_COLUMN_KEYS = {'name', 'type', 'sql_type', 'nullable', 'primary',
-                       'default', 'extra', 'comment', 'drop'}
+                       'default', 'extra', 'values', 'comment', 'drop'}
 _CONFIG_INDEX_KEYS = {'name', 'columns', 'unique', 'drop'}
 _CONFIG_ASSOC_KEYS = {'type', 'name', 'target', 'foreign_key', 'through',
                       'polymorphic', 'drop'}
@@ -17772,7 +18094,7 @@ def _reject_unknown_keys(obj, allowed, path, where):
 # — multiple frameworks (§18 #3 / §10), e.g. a Rails app AND a schema.prisma.
 CONFIG_TYPES = {
     'output': str, 'excel': str, 'excel_template': str, 'max_rows': int,
-    'only': list, 'exclude': list, 'infer_fk': bool, 'table_map': dict,
+    'only': list, 'exclude': list, 'infer_fk': bool, 'views': bool, 'table_map': dict,
     'relations': list, 'title': str, 'lint_ignore': list, 'lang': str,
 }
 
@@ -18127,6 +18449,10 @@ def _check_config_tables(tables, path):
         _reject_unknown_keys(tdef, _CONFIG_TABLE_KEYS, path, where)
         _check_bool(tdef.get('drop'), 'drop' in tdef, path, f'{where}.drop')
         # comment: str | null (null/"" = explicit delete, a valid Config op)
+        _check_bool(tdef.get('view'), 'view' in tdef, path, f'{where}.view')
+        if 'reads' in tdef and not (isinstance(tdef['reads'], list) and all(
+                isinstance(x, str) for x in tdef['reads'])):
+            sys.exit(f'Error: {path} `{where}.reads` must be a list of table names')
         if 'comment' in tdef and tdef['comment'] is not None and not isinstance(tdef['comment'], str):
             sys.exit(f'Error: {path} `{where}.comment` must be a string or null')
         # primary_key: str | list[str] | null (list = composite PK, §4.2/§6.9)
@@ -18175,6 +18501,9 @@ def _check_config_columns(columns, path, where):
         for k in ('type', 'sql_type', 'default', 'extra'):
             if k in col and not isinstance(col[k], str):
                 sys.exit(f'Error: {path} `{cw}.{k}` must be a string')
+        if 'values' in col and not (isinstance(col['values'], list) and all(
+                isinstance(v, str) for v in col['values'])):
+            sys.exit(f'Error: {path} `{cw}.values` must be a list of strings')
         for k in ('nullable', 'primary'):
             _check_bool(col.get(k), k in col, path, f'{cw}.{k}')
         if 'comment' in col and col['comment'] is not None and not isinstance(col['comment'], str):
@@ -18633,6 +18962,8 @@ def _canonical_column(c):
         val = c.get(key)
         if val:
             out[key] = val
+    if c.get('values'):
+        out['values'] = list(c['values'])
     if c.get('primary'):
         out['primary'] = True
     return out
@@ -18731,6 +19062,14 @@ def _canonical_associations(associations, survivors):
     return out
 
 
+def _canonical_view(t, survivors):
+    """`view: true` and the tables it reads; nothing for a table."""
+    if not t.get('view'):
+        return {}
+    reads = sorted(set(t.get('reads') or []) & set(survivors))
+    return {'view': True, **({'reads': reads} if reads else {})}
+
+
 def _canonical_table(t, survivors):
     """One merged-IR table -> its canonical projection: ONLY comment?/
     columns/indexes/associations survive (fk_columns, schema_missing, and any
@@ -18740,6 +19079,7 @@ def _canonical_table(t, survivors):
     comment = t.get('comment')
     if comment:
         out['comment'] = comment
+    out.update(_canonical_view(t, survivors))
     out['columns'] = [_canonical_column(c) for c in t.get('columns', [])]
     out['indexes'] = _canonical_indexes(t.get('indexes'))
     out['associations'] = _canonical_associations(t.get('associations'), survivors)
@@ -18873,6 +19213,7 @@ def _config_table(t, survivors):
     comment = t.get('comment')
     if comment:
         out['comment'] = comment
+    out.update(_canonical_view(t, survivors))
     columns = t.get('columns', [])
     # Composite-PK detection is column-primary-FLAG based, NOT primary_key-
     # FIELD based (P1/E-2) — see the module-level comment above.
@@ -19062,6 +19403,9 @@ def _diff_columns(left_cols, right_cols):
             lv, rv = _column_field(l, f), _column_field(r, f)
             if lv != rv:
                 fields[f] = {'old': rv, 'new': lv}
+        # snapshots from before 0.16 have no values, and MySQL's type already shows them
+        if l.get('values') and r.get('values') and l['values'] != r['values'] and 'sql_type' not in fields:
+            fields['values'] = {'old': ', '.join(r['values']), 'new': ', '.join(l['values'])}
         if fields:
             changed[name] = {'fields': fields}
     return {'added': added, 'removed': removed, 'changed': changed}
@@ -19378,7 +19722,7 @@ def render_text(diff) -> str:
 
 
 _VIEWER_ITEM_KEYS = {
-    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'comment'),
+    'columns': ('name', 'type', 'sql_type', 'nullable', 'primary', 'default', 'extra', 'values', 'comment'),
     'indexes': ('name', 'columns', 'unique'),
     'associations': ('type', 'name', 'target', 'foreign_key', 'through', 'polymorphic',
                      'db_fk', 'schema_fk', 'manual', 'inferred'),
@@ -19390,8 +19734,9 @@ def _snapshot_table_for_viewer(t):
     knows get into the page, so it can't carry viewer-only ones such as `lint`."""
     out = {key: [{k: x[k] for k in keys if k in x} for x in t.get(key) or []]
            for key, keys in _VIEWER_ITEM_KEYS.items()}
-    if t.get('comment'):
-        out['comment'] = t['comment']
+    for key in ('comment', 'view', 'reads'):
+        if t.get(key):
+            out[key] = t[key]
     return out
 
 
@@ -19594,16 +19939,16 @@ def _lint_redundant(t):
             same = next((o for o in plain[:i] if o.get('unique') and o['columns'] == cols
                          and o['name'].upper() != 'PRIMARY'), None)
             if same and cols != pk:
-                yield ix, f'{same["name"]} is the same index'
+                yield ix, same
             continue
         # a composite key's column order isn't always known; its first column alone is not claimed
         if cols == pk:
-            yield ix, 'the primary key covers it'
+            yield ix, None
             continue
         for j, other in enumerate(plain):
             longer = len(other['columns']) > len(cols) and other['columns'][:len(cols)] == cols
             if other is not ix and (longer or other['columns'] == cols and (other.get('unique') or j < i)):
-                yield ix, f'{other["name"]} ({", ".join(other["columns"])}) covers it'
+                yield ix, other
                 break
 
 
@@ -19633,6 +19978,7 @@ def _lint_naming(tables):
 
 def lint_tables(tables, scope):
     """Findings as [{rule, severity, table, column?, message}], sorted."""
+    tables = {n: t for n, t in tables.items() if not t.get('view')}
     physical, keyed = scope['physical'], scope['keyed']
     found = {}
 
@@ -19700,8 +20046,15 @@ def lint_tables(tables, scope):
             add('isolated-table', tname, 'no relation to any other table')
         if tname not in physical:
             continue
-        for ix, why in _lint_redundant(t):
-            add('redundant-index', tname, f'{ix["name"]} ({", ".join(ix["columns"])}): {why}')
+        for ix, other in _lint_redundant(t):
+            cols = ', '.join(ix['columns'])
+            if other is None:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): the primary key covers it')
+            elif ix.get('unique'):
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} is the same index')
+            else:
+                add('redundant-index', tname, f'{ix["name"]} ({cols}): {other["name"]} '
+                    f'({", ".join(other["columns"])}) covers it')
         for c in t.get('columns', []):
             if c.get('type') == 'float' and _LINT_MONEY & set(to_snake(c['name']).split('_')):
                 add('float-for-money', tname, f'{c["name"]} is {c["type"]}, which rounds amounts; '
@@ -19852,7 +20205,9 @@ def _render_column(c, fk_targets, verbose):
     nullable/default/sql_type only show under --digest-verbose (G-1) —
     dropped by default to keep the per-column token cost to what's needed to
     reconstruct the shape of the table, not every DB-level nuance."""
-    bits = [c.get('type', '')]
+    values = values_not_in_type(c)
+    more = f'|+{len(values) - 20} more' if len(values) > 20 else ''
+    bits = [c.get('type', '') + (f' ({"|".join(map(_oneline, values[:20]))}{more})' if values else '')]
     if c.get('primary'):
         bits.append('pk')
     target = fk_targets.get(c['name'])
@@ -20978,6 +21333,7 @@ def dbml_provider(path, given=None):
         warnings.append(f'{display}:{line_no}: {msg}')
 
     tables = {}
+    enums = {}  # lower-case name -> values
     pending_refs = []
     i = 0
     while i < n:
@@ -21014,8 +21370,12 @@ def dbml_provider(path, given=None):
                     pending_refs.append(parsed)
                 i = end + 1
                 continue
-            if re.match(r'^[Ee]num\s+\S+$', head, re.I):
-                i = _dbml_find_block_end(lines, i) + 1
+            m = re.match(r'^enum\s+(\S+)$', head, re.I)
+            if m:
+                end = _dbml_find_block_end(lines, i)
+                rows = [_dbml_split_settings(_dbml_strip_line_comment(x).strip())[0].strip() for x in lines[i + 1:end]]
+                enums[_dbml_table_name(m.group(1)).lower()] = [r.strip('"') for r in rows if r]
+                i = end + 1
                 continue
             if re.match(r'^[Pp]roject\s+\S+$', head, re.I):
                 i = _dbml_find_block_end(lines, i) + 1
@@ -21048,6 +21408,11 @@ def dbml_provider(path, given=None):
         warn(i + 1, f'unknown statement {stripped!r} — skipped')
         i += 1
 
+    for t in tables.values():
+        for c in t['columns']:
+            values = enums.get(c['sql_type'].replace('"', '').lower())
+            if values:
+                c['values'] = values
     for pr in pending_refs:
         _dbml_resolve_pending_ref(pr, tables, warn)
 
@@ -21861,7 +22226,7 @@ def _column_changes(fields, show):
         out.append('now nullable' if fields['nullable']['new'] else 'now NOT NULL')
     if 'primary' in fields:
         out.append('now a primary key' if fields['primary']['new'] else 'no longer a primary key')
-    for key in ('default', 'extra', 'comment'):
+    for key in ('default', 'extra', 'values', 'comment'):
         if key in fields:
             out.append(f'{key} {value(fields[key]["old"])} → {value(fields[key]["new"])}')
     return out
@@ -22088,6 +22453,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                         'association/FK backs them (off by default: unbacked guesses '
                         'can be wrong, and both the FK badge and the "PK/FK" column '
                         'view only ever show columns from real associations)')
+    g.add_argument('--views', action='store_true', default=argparse.SUPPRESS,
+                   help='Also draw the views of the database, linked to the tables they read')
     g.add_argument('--table-map', action='append', metavar='Class=table', default=argparse.SUPPRESS,
                    help="Rails / Laravel only: override a model's table when static analysis "
                         "can't determine it (e.g. table_name set inside a concern "
@@ -22194,9 +22561,10 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
     g.add_argument('--lint', action='store_true',
                    help='Also review the schema and print the findings to stdout: tables '
                         'without a primary key, foreign keys without an index, foreign '
-                        'keys whose type differs from the referenced key, isolated tables. '
+                        'keys whose type differs from the referenced key, redundant indexes, '
+                        'undeclared relations, isolated tables and more. '
                         'Affected tables are marked in the HTML. Index and type checks '
-                        'need a database, db/schema.rb or a .sql file as the source')
+                        'need a source that states them, such as a database or a .sql file')
     g.add_argument('--lint-fail', action='store_true',
                    help='With --lint, exit 1 when there is at least one warning (after '
                         'writing all outputs)')
@@ -22370,7 +22738,7 @@ def _run_pipeline(args):
     db_result = None
     if url:  # only build/connect the DB layer when a url is present (no
              # connection and no password prompt otherwise — §10)
-        db_result = db_provider(url)
+        db_result = db_provider(url, views=getattr(args, 'views', False))
         print(f'Fetched {len(db_result["tables"])} tables from {engine_name}', file=sys.stderr)
         layers.append(db_result)
 
@@ -22452,6 +22820,8 @@ def serialize_for_viewer(tables):
     out = copy.deepcopy(tables)
     for t in out.values():
         t.pop('_fks', None)  # constraint details for --lint, never output
+        if 'reads' in t:  # only what is in the diagram can be linked
+            t['reads'] = [name for name in t['reads'] if name in out]
         for ix in t.get('indexes', []):
             ix.pop('_partial', None)  # internal markers, never output
             ix.pop('_special', None)

@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`--lint`: four more rules.** Indexes that another one already covers, `*_id` columns
   with no declared relation, amounts stored as floating point, and column names that
   break the schema's style. All are `info`, so `--lint-fail` behaves as before.
+- **Enum values.** The details pane and the column tooltip list the values a column
+  accepts, read from database enum types, `.sql` files, `db/schema.rb`, DBML and
+  model code (Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, Laravel). Also in
+  the JSON, digest and Excel outputs, and compared by `--diff` when both sides have
+  them. The fingerprint in `--emit-json` changes for schemas with enums.
+- **`--views`: database views in the diagram.** PostgreSQL (also materialized), MySQL
+  and SQLite views get their own color and a dotted line to each table they read.
+  Off by default; config keys `views`, and `view` / `reads` on a table.
 - **PostgreSQL: several schemas in one diagram.** `?schema=public,billing`, or
   `?schema=*` for all of them. Tables of the first schema keep their plain name,
   the others are shown as `schema.table`.
@@ -76,6 +84,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `public.users`, or disappeared if there was no such table. The referenced table
   is now included as `auth.users`. MySQL had the same problem with keys into another
   database; those are now skipped with a warning.
+- **Django: multi-table inheritance.** A model based on a non-abstract model repeated
+  the parent's columns and had no relation to it. It now has its own columns and the
+  `<parent>_ptr_id` key. A `OneToOneField(primary_key=True)` is now the primary key;
+  an `id` column that does not exist was added before.
 - **SQLite: every index is read.** Only one index per table reached the diagram, so
   `--lint` could report an indexed foreign key as unindexed, and a 1:1 relation could
   be shown as many-to-one.
