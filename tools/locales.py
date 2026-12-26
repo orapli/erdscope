@@ -19,8 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'src' / 'erdscope'
 LOCALES = SRC / 'locales'
 # names and symbols that read the same in every language
-SAME = {'PNG', 'SVG', 'Mermaid', 'PlantUML', 'DBML', 'PK/FK', 'NULL', 'NOT NULL', 'Esc', 'Aa',
-        '📋 TSV', '⬇ TSV', '📋 CSV', '⬇ CSV'}
+SAME = {'PNG', 'SVG', 'Mermaid', 'PlantUML', 'DBML', 'PK/FK', 'NULL', 'NOT NULL', 'Esc', 'Aa'}
 ATTRIBUTES = ('title', 'placeholder', 'aria-label')
 
 

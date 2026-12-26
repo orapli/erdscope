@@ -98,19 +98,6 @@ class TestViewerFixes(unittest.TestCase):
         self.assertTrue(res['ctl'])
         self.assertEqual(res['notes'], ['TABLE NOTE', 'fk note'])
 
-    def test_read_only_grid_renders_no_edit_controls(self):
-        res = self.run_js("(() => {" + self.SETUP + r"""
-          const out = [];
-          for (const tab of ['tables', 'columns']) {
-            const c = { innerHTML: '', querySelectorAll: () => [] };
-            const g = new SchemaGrid(c, { readOnly: true }); g.activeTab = tab; g.filterScope = 'all'; g.render();
-            out.push(c.innerHTML);
-          }
-          return { edit: out.some(h => h.includes('data-grid-act') || h.includes('grid-note-btn')), shows: out[0].includes('TABLE NOTE') };
-        })()""")
-        self.assertFalse(res['edit'])
-        self.assertTrue(res['shows'])
-
     def test_escape_in_inline_note_editor_stops_propagation(self):
         res = self.run_js("(() => {" + self.SETUP + r"""
           let click, keydown;

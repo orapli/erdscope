@@ -781,7 +781,6 @@ CLI については触れません。読みながら<a href="https://orapli.gith
 <a href="#viewer-edges">エッジの種類</a>
 <a href="#viewer-grid">データディクショナリ</a>
 <a href="#viewer-notes-live">ブラウザでのメモ編集</a>
-<a href="#viewer-tobe">提案スキーマ（ToBe）</a>
 <a href="#viewer-shortcuts">キーボードショートカット</a>
 <a href="#viewer-dark">ダークモード</a>
 <a href="#viewer-print">印刷</a>
@@ -830,8 +829,7 @@ CLI については触れません。読みながら<a href="https://orapli.gith
 <tr><td>Apply to checks</td><td>チェックに反映</td></tr>
 <tr><td>Unban all</td><td>除外をすべて解除</td></tr>
 <tr><td>📋 Grid</td><td>📋 一覧表</td></tr>
-<tr><td>+ Proposed Table</td><td>＋テーブル案</td></tr>
-<tr><td>+ Proposed Column</td><td>＋カラム案</td></tr>
+<tr><td>📋 Copy TSV / ⬇ Download CSV</td><td>📋 TSVをコピー / ⬇ CSVを保存</td></tr>
 <tr><td>Legend / Controls</td><td>凡例・操作方法</td></tr>
 <tr><td>Align / Distribute</td><td>整列 / 等間隔</td></tr>
 <tr><td>Notes</td><td>ノート</td></tr>
@@ -995,12 +993,9 @@ Fields</code> から変更されました。理由は、<code>All Fields</code> 
 選べるままなので、テーブルやカラムそのものだけでなく名前に関連するものすべてを意図的に見たいときは、
 こちらが正しい選択です。</p>
 <p>コントロール下の各エクスポートボタンは<strong>現在表示中のビュー</strong> — 今どのタブ・どの
-フィルタが表示されているか — に対して動作します: <span class="btn-example">📋 TSV</span> / <span
-class="btn-example">⬇ TSV</span> と <span class="btn-example">📋 CSV</span> / <span
-class="btn-example">⬇ CSV</span> はそれをコピーまたはダウンロードします。Excel にきれいに貼り付け
-られるのは TSV です。<span class="btn-example">Open read-only view ↗</span> は同じデータディクショナリ
-— 今この瞬間のスキーマのスナップショットで、下記で追加した内容も含みます — を、独立した読み取り専用の
-ページとして新しいタブで開きます。スキーマを編集させたくない相手に渡すのに向いています。</p>
+フィルタが表示されているか — に対して動作します: <span class="btn-example">📋 Copy TSV</span> は
+Excel にきれいに貼り付けられる形でコピーし、<span class="btn-example">⬇ Download CSV</span> は
+ファイルとして保存します。</p>
 <img class="shot" loading="lazy" src="img/grid.png" alt="Data Dictionary モーダルが Tables タブ・Detailed モードで開き、Table Name で 'order' に絞り込まれた状態。一致した3テーブル（order_coupons・order_items・orders）の Primary Keys・Foreign Keys・Indexes が完全なテキストに展開され、orders 行のテーブルメモにインラインの Edit/Advanced edit アイコンが添えられている">
 <p class="cap">データディクショナリの Tables タブ、Detailed モードで <code>Table Name</code> により
 <code>order</code> に絞り込んだ状態 — 0.12.1 以降のデフォルトスコープ。</p>
@@ -1027,34 +1022,6 @@ class="btn-example">Cancel</span> に加えて <span class="btn-example">Modal..
 ブラウザのメモエディタには、メモの <code>links</code> 用の入力欄がありません。設定ファイルで
 付けたリンクをここで編集しても消えはしませんが、設定ファイルを直接編集して erdscope を再実行しない
 限り、リンクを追加・変更することはできません。</div>
-
-<h3 id="viewer-tobe">提案スキーマ（ToBe） <a class="anchor-link" href="#viewer-tobe">#</a></h3>
-<p>ビューアの他の部分はすべて「実際にそこにあるもの」を扱います — 図もグリッドもメモも、マージ済みの
-AsIs スキーマから読まれます。データディクショナリの <span class="btn-example">+ Proposed
-Table</span> と <span class="btn-example">+ Proposed Column</span> ボタンだけは、<em>まだ
-存在しないもの</em> — 誰もマイグレーションや設定ファイルに触れる前に、ブラウザ上で直接下書きする
-ToBe の変更 — をスケッチできる唯一の場所です。</p>
-<p><span class="btn-example">+ Proposed Table</span> は物理名（必須）、任意で論理名・コメント・
-グループを尋ねます。追加されたテーブルには提案扱いの <code>id</code> 主キーカラムが1つ付き、他の
-テーブルと同じように描画されます。<span class="btn-example">+ Proposed Column</span> は対象
-テーブルとカラム名（必須）、任意で論理名・データ型（デフォルト <code>varchar(255)</code>）・
-NULL 許可・コメントを尋ねます。どちらも即座に反映されます: 新しいテーブルやカラムはすぐに図・
-テーブル一覧・グリッドに現れます — 図のキャンバス自体は提案テーブルを他のテーブルとまったく同じ
-ように描画します。今やそれは、見ている実行中のスキーマの単なる1エントリだからです。まだ実在しない
-ことを示すのはグリッドだけで、名前の隣に <code>PROPOSED</code> バッジが付きます。</p>
-<img class="shot" loading="lazy" src="img/proposed.png" alt="Data Dictionary の Columns タブ。orders テーブルに新しく追加された status_code カラムのカラム名の隣に、黄色い PROPOSED バッジが表示されている">
-<p class="cap"><span class="btn-example">+ Proposed Column</span> で追加した提案カラム — グリッドの
-<code>PROPOSED</code> バッジだけが、このスキーマの中でまだ実在しないことを示す唯一の印です。</p>
-<div class="warn"><strong>提案エントリは、実装済みになったことを知らない</strong>
-エクスポートされる設定には「提案かどうか」を示すマーカーが一切なく、しかも設定は最優先レイヤーとして
-マージされます。そのため、実際にそのカラムをデータベースに追加したあとも、この設定エントリは
-データベースが今報告している内容を上書きし続けます — <strong>反映されたら提案エントリを自分で
-設定から削除してください</strong>。さもないと、古い ToBe カラムが実物を静かにマスクし続けます。
-Config JSON のエクスポートはこれをさらに悪化させます: 提案カラムを1つでも含むテーブルは、その
-テーブルの<em>全カラム一覧</em>を書き出します（新しいカラムだけではありません）。型が不明なカラムには
-<code>varchar(255)</code> が補われます — そのため、実データベース側でそれらのカラムを後から変更しても、
-設定を刈り込むまで同じように隠され続けます。詳細は下記の<a href="#viewer-save-changes">Config JSON
-と Updated HTML</a>を参照してください。</div>
 
 <h3 id="viewer-shortcuts">キーボードショートカット <a class="anchor-link" href="#viewer-shortcuts">#</a></h3>
 <p>これが全リストです — ズーム、保存、エクスポートにショートカットはありません。ツールバーの
@@ -1085,7 +1052,7 @@ OS/ブラウザのカラースキームに従います。押した後は、そ�
 <section id="exports" class="prose">
 <h2>エクスポート <a class="anchor-link" href="#exports">#</a></h2>
 <p class="section-lead">上部バーの <span class="btn-example">⬇ Export</span> ボタンを押すと、上部に画像オプション、その下に
-<strong>Diagram</strong>・<strong>Schema markup</strong>・<strong>Save proposed changes</strong> の3グループが
+<strong>Diagram</strong>・<strong>Schema markup</strong>・<strong>Save your changes</strong> の3グループが
 フォーマットごとの行として並んだパネルが開きます。各行には <strong>Copy</strong> と
 <strong>Download</strong> の別々のボタンがあります — 画像をクリップボードに書き込めるブラウザであっても、
 ファイル保存という選択肢を奪わないよう、コピーとダウンロードは意図的に別のアクションとして分離されています。</p>
@@ -1101,8 +1068,8 @@ OS/ブラウザのカラースキームに従います。押した後は、そ�
 <a href="#emit-plantuml">PlantUML 図エクスポート</a>
 </div>
 
-<img class="shot" loading="lazy" src="img/export.png" alt="エクスポートパネルが開いた状態。Join-table labels がチェック済み、root badges が未チェック、Names: Both の画像オプションの下に、Diagram（PNG・SVG）、Schema markup（Mermaid・PlantUML・DBML）、Save proposed changes（Config JSON・Updated HTML）の3グループが並び、各行に Copy と Download ボタンが付いている">
-<p class="cap">エクスポートパネル: 上部に画像オプション、その下に Diagram・Schema markup・Save proposed changes の各グループと、
+<img class="shot" loading="lazy" src="img/export.png" alt="エクスポートパネルが開いた状態。Join-table labels がチェック済み、root badges が未チェック、Names: Both の画像オプションの下に、Diagram（PNG・SVG）、Schema markup（Mermaid・PlantUML・DBML）、Save your changes（Config JSON・Updated HTML）の3グループが並び、各行に Copy と Download ボタンが付いている">
+<p class="cap">エクスポートパネル: 上部に画像オプション、その下に Diagram・Schema markup・Save your changes の各グループと、
 フォーマットごとの Copy/Download 行。</p>
 
 <h3>画像オプション <span class="chip">PNG / SVG のみ</span></h3>
@@ -1258,13 +1225,12 @@ association は常に <code>manual</code> として表示されます。複合�
 区別できないため、どちらも往復で残りません — <code>--diff</code> が検出できないのと同じ限界です。</p>
 
 <h3 id="viewer-save-changes">ビューアからの変更保存：Config JSON と Updated HTML</h3>
-<p><a href="#viewer-notes-live">ブラウザでのメモ編集</a>と<a href="#viewer-tobe">提案スキーマ
-（ToBe）</a>で行った変更はすべて、作業しているそばからブラウザの LocalStorage に自動保存され、
+<p><a href="#viewer-notes-live">ブラウザでのメモ編集</a>で行った変更はすべて、作業しているそばからブラウザの LocalStorage に自動保存され、
 同じ図を次に開いたときに復元されます（下の<a href="#viewer-drafts">LocalStorage の下書き</a>を参照） — ただし LocalStorage はブラウザの外に出ることはありません。コミットしたり、添付したり、CLI に戻したりできるファイルにするには、
-上部バーの <span class="btn-example">⬇ Export</span> メニューの<strong>Save proposed
+上部バーの <span class="btn-example">⬇ Export</span> メニューの<strong>Save your
 changes</strong>セクションを使うか、Export ボタンの隣に常時表示されているステータス表示を
 クリックしてください — 保留中の変更がなければ緑の <code>✓ Changes exported</code>、メモを
-編集するか提案テーブル/カラムを追加した直後は琥珀色の <code>⚠️ Unexported changes</code>に
+編集した直後は琥珀色の <code>⚠️ Unexported changes</code>に
 なります。</p>
 <p>どちらの状態でもこの表示をクリックすると、4つのアクションを持つ小さなモーダルが開きます: <span
 class="btn-example">⬇ Download Config JSON</span>、<span class="btn-example">📄 Download
@@ -1273,11 +1239,11 @@ class="btn-example">Discard &amp; Reset Changes</span>（この図の下書き�
 Export メニューの Copy/Download ペアからも直接利用できます。エクスポートすると、表示は
 <code>✓ Changes exported</code> に戻ります。</p>
 <p><strong>2つの形式がある理由:</strong> Config JSON は通常の<a href="#config-file">設定
-ファイル</a>です — メモ、グループ、ブラウザで追加した提案テーブル/カラムを含みます — CLI に
+ファイル</a>です — メモとグループを含みます — CLI に
 <code>--config</code>（次回実行時に変更を再適用するため）または <code>--diff</code>（CI で
 差分をゲートするため）で戻すことを想定しています。これは<a
-href="#emit-config"><code>--emit-config</code></a> が生成するのと同じ形ですが、スキーマ全体
-ではなくブラウザで触れたテーブルだけに絞られています。Updated HTML はその逆です — 変更がすべて
+href="#emit-config"><code>--emit-config</code></a> が生成するのと同じ形ですが、テーブルは
+含みません。Updated HTML はその逆です — 変更がすべて
 埋め込み済みの、この同じビューアの新しい自己完結コピーで、CLI も設定ファイルも再実行も不要で、
 ファイルを開いて見るだけでよい相手に渡すためのものです。読み込み時点のページに現在のデータを埋め込んで作るので、開いていたメニューや描画済みの図などの画面上の状態はファイルに入りません。</p>
 <h4 id="viewer-drafts">LocalStorage の下書き</h4>
@@ -1285,17 +1251,10 @@ href="#emit-config"><code>--emit-config</code></a> が生成するのと同じ�
 <ul>
 <li><strong>同じ図を開き直したとき:</strong> 下書きは自動で復元されます。まだエクスポートしていなければ、表示は <code>⚠️ Unexported changes</code> になり、ページを離れる前にブラウザが警告します。</li>
 <li><strong>保存するものがないとき:</strong> 図を開いただけ、または何も編集せずにエクスポートしただけでは、下書きは作られません。エクスポートすると、既存の下書きはエクスポート済みとして記録されます。下書きはタイトルごとに最大5件まで保持し、古いものから削除します。</li>
-<li><strong>図を再生成したとき（または旧版のビューアの下書きがあるとき）:</strong> 以前の下書きは<em>自動では適用されません</em>。保存日時と、含まれるメモ・提案項目の数を示すダイアログが開き、<span class="btn-example">Merge additions only</span>（まだ存在しないメモ・グループ・提案項目だけを追加し、何も上書きしない）、<span class="btn-example">Save as Config JSON</span>、<span class="btn-example">Discard</span>（その下書きを削除）、<span class="btn-example">Ignore</span>（下書きを残す。Escape と ✕ も同じ）を選べます。この版より前のビューアが保存した下書きには
+<li><strong>図を再生成したとき（または旧版のビューアの下書きがあるとき）:</strong> 以前の下書きは<em>自動では適用されません</em>。保存日時と、含まれるメモの数を示すダイアログが開き、<span class="btn-example">Merge additions only</span>（まだ存在しないメモ・グループだけを追加し、何も上書きしない）、<span class="btn-example">Save as Config JSON</span>、<span class="btn-example">Discard</span>（その下書きを削除）、<span class="btn-example">Ignore</span>（下書きを残す。Escape と ✕ も同じ）を選べます。この版より前のビューアが保存した下書きには
 Merge がなく、Discard を選ばない限り削除されません。取り込んでも何も増えない下書きではダイアログは出ません。</li>
+<li><strong>テーブルやカラムの案が入った下書き:</strong> 0.16 までのビューアでは案を追加できましたが、今のビューアでは表示しません。ダイアログに件数が出るので、残したい場合は <span class="btn-example">Save as Config JSON</span> でファイルに保存してください。<span class="btn-example">Discard</span> で削除できます。</li>
 </ul>
-<div class="warn"><strong>提案エントリは実装後も消えず、エクスポートも自分自身だけに絞られない</strong>
-設定には「これは提案だった」というマーカーがなく、設定は最優先レイヤーとしてマージされるため、
-実際にそのカラムをデータベースに追加したあとも、このファイルはデータベースが今報告している内容を
-手動で削除するまで上書きし続けます。さらに、提案カラムを1つでも含むテーブルの Config JSON
-エクスポートは、そのテーブルの<em>全カラム一覧</em>を書き出します（新しいカラムだけではありません）
-— 型が不明なカラムには <code>varchar(255)</code> が補われます。そのため、実データベース側の
-後からの変更も、設定を刈り込むまで同じようにマスクされます。上記の<a
-href="#viewer-tobe">提案スキーマ（ToBe）</a>を参照してください。</div>
 
 <h3 id="diff">スキーマ diff / drift ゲート</h3>
 <p><code>--diff SNAPSHOT.json</code> は、このrunを以前保存した <code>--emit-json</code>

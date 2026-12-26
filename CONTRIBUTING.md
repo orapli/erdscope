@@ -52,5 +52,3 @@ Translate the values, keep `{0}`, `{1}` in place, then rebuild as above. The lan
 the menus by itself. If a text needs plural forms, use an object instead of a string, for example
 `{"one": "{0} table", "other": "{0} tables"}`; the keys are the CLDR plural categories. When you
 add or change an English text, add its translation to every file; the tests fail until you do.
-
-The [engineering quickstart](openwiki/quickstart.md) explains how the parts fit together.

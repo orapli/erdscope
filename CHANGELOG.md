@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Viewer: `+ Proposed Table` and `+ Proposed Column`.** Their export kept overriding
+  the real database after the change was made, until the entry was deleted by hand. To
+  draw a planned table, write it under `tables:` in a config file. HTML files made
+  earlier keep working. If your browser still holds a draft with proposed items, the
+  new viewer says so and saves them as Config JSON.
+- **Viewer: the Data Dictionary has two export buttons instead of four**, `Copy TSV` and
+  `Download CSV`, and no separate read-only page any more.
+
 ### Changed
 
 - **One look for the website.** The front page, the page to try it, the recipes and the
