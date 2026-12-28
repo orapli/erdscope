@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>erdscope plugins — read any library or database</title>
+<meta name="description" content="Teach erdscope to read an ORM, a language or a database it does not know, with one Python file. Working examples for SQLModel, GORM and DuckDB to copy from.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="erdscope plugins — read any library or database">
+<meta property="og:description" content="Teach erdscope to read an ORM, a language or a database it does not know, with one Python file. Working examples for SQLModel, GORM and DuckDB to copy from.">
+<meta property="og:url" content="https://orapli.github.io/erdscope/plugins.html">
+<meta property="og:image" content="https://orapli.github.io/erdscope/screenshot.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="guide.css">
+<script src="site.js"></script>
+</head>
+<body>
+
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+<div class="field">
+<header class="site wrap">
+  <a class="brand" href="index.html"><img src="img/icon.svg" width="30" height="30" alt="">erdscope</a>
+  <nav class="links">
+    <a href="try.html">Try it</a>
+    <a href="demo.html">Demo</a>
+    <a href="recipes.html">Recipes</a>
+    <a href="manual.html">Manual</a>
+    <a href="https://github.com/orapli/erdscope">GitHub</a>
+  </nav>
+  <a href="plugins.ja.html" hreflang="ja" lang="ja">日本語</a>
+  <button id="theme" type="button"></button>
+</header>
+<div class="hero wrap">
+  <h1>Write a plugin</h1>
+  <p class="lead">erdscope reads the common libraries and databases itself. For anything else, one Python file is enough: you find the tables, erdscope does the drawing, the exports and the comparisons.</p>
+  <div class="actions">
+    <a class="button" href="#examples">Copy an example</a>
+    <div class="command"><code>erdscope --adapter my_plugin.py --models ./my-app</code></div>
+  </div>
+</div>
+</div>
+
+<nav id="topnav" aria-label="On this page"><div class="wrap">
+  <a href="#need">Do you need one?</a>
+  <a href="#examples">1. Examples</a>
+  <a href="#start">2. Smallest plugin</a>
+  <a href="#read">3. Read your code</a>
+  <a href="#return">4. What to return</a>
+  <a href="#database">Databases</a>
+  <a href="#check">Check it</a>
+  <a href="#use">Use it every day</a>
+  <a href="#ai">Ask an AI</a>
+  <a href="#stuck">If stuck</a>
+</div></nav>
+
+<main class="wrap" id="main-content" tabindex="-1">
+
+<section id="need" class="prose">
+<h2>Do you need a plugin? <a class="anchor-link" href="#need">#</a></h2>
+<p>Often there is a shorter way. If your library can print its tables as SQL, or you can dump the database,
+give erdscope that file:</p>
+<pre><code>erdscope schema.sql</code></pre>
+<p>Write a plugin when you want the diagram straight from the source, every time, without that step.
+There are two kinds:</p>
+<table>
+<thead><tr><th>You want to read</th><th>Write a</th><th>You run</th></tr></thead>
+<tbody>
+<tr><td>Application code (an ORM, a schema file of your own)</td><td>Code plugin, <code>FrameworkOverlay</code></td><td><code>erdscope --adapter my_plugin.py --models ./my-app</code></td></tr>
+<tr><td>A running database or a database file</td><td><a href="#database">Database plugin</a>, <code>DBAdapter</code></td><td><code>erdscope mydb://… --adapter my_plugin.py</code></td></tr>
+</tbody></table>
+<p>Nothing has to be rebuilt or installed; the file works with <code>pip install erdscope</code>, with the single
+<code>erd.py</code>, and with the downloads that need no Python.</p>
+</section>
+
+<section id="examples" class="prose">
+<h2>1. Start from an example <a class="anchor-link" href="#examples">#</a></h2>
+<p>These three are complete and tested with every erdscope change. Copy the closest one and change it. Each names
+at its top what it does not cover.</p>
+<table>
+<thead><tr><th>Example</th><th>Reads</th><th>Copy it when</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/sqlmodel_plugin.py">sqlmodel_plugin.py</a></td><td>SQLModel (Python)</td><td>your models are Python classes</td></tr>
+<tr><td><a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/gorm_plugin.py">gorm_plugin.py</a></td><td>GORM (Go)</td><td>your models are in another language: Java, C#, Kotlin, PHP, …</td></tr>
+<tr><td><a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/duckdb_plugin.py">duckdb_plugin.py</a></td><td>DuckDB</td><td>you want to read a database</td></tr>
+</tbody></table>
+<p>Using SQLModel, GORM or DuckDB? Then you may be done already:</p>
+<pre><code>curl -O https://raw.githubusercontent.com/orapli/erdscope/main/examples/plugins/sqlmodel_plugin.py
+erdscope --adapter sqlmodel_plugin.py --models ./my-app</code></pre>
+</section>
+
+<section id="start" class="prose">
+<h2>2. The smallest plugin <a class="anchor-link" href="#start">#</a></h2>
+<p>To see how it works, save this as <code>my_plugin.py</code>. It ignores your code and always returns the same two tables.</p>
+<pre id="smallest"><code># my_plugin.py
+from erd import FrameworkOverlay, make_provider_result, register_overlay
+
+@register_overlay
+class MyPlugin(FrameworkOverlay):
+    name = 'mylib'            # a short name of your own, in lower case
+    expects = '*.model files' # shown when nothing was found
+
+    def detect(self, root):   # is this folder for me?
+        return True
+
+    def build(self, root, table_map):
+        tables = {
+            'users': {
+                'primary_key': 'id',
+                'columns': [{'name': 'id', 'type': 'integer', 'primary': True},
+                            {'name': 'email', 'type': 'string', 'nullable': False}],
+            },
+            'orders': {
+                'primary_key': 'id',
+                'columns': [{'name': 'id', 'type': 'integer', 'primary': True},
+                            {'name': 'user_id', 'type': 'integer'}],
+                'associations': [{'type': 'belongs_to', 'name': 'user',
+                                  'target': 'users', 'foreign_key': 'user_id'}],
+            },
+        }
+        return make_provider_result('framework', self.name, tables, location=str(root))</code></pre>
+<pre><code>erdscope --adapter my_plugin.py --models .</code></pre>
+<p>The browser opens with <code>users</code> and <code>orders</code>, joined by a line. Everything else, such as search, Excel,
+Mermaid and <code>--diff</code>, works already. What is left is filling <code>tables</code> from your files.</p>
+</section>
+
+<section id="read" class="prose">
+<h2>3. Read your code <a class="anchor-link" href="#read">#</a></h2>
+<p>Say your models are in files such as <code>shop.model</code>, and look like this:</p>
+<pre id="model"><code>model users {
+  id: integer
+  email: string
+}
+
+model orders {
+  id: integer
+  user_id: integer -&gt; users
+}</code></pre>
+<p>This plugin reads them. Two patterns do the work; the rest passes on what they find:</p>
+<pre id="reading"><code># my_plugin.py
+import re
+
+from erd import FrameworkOverlay, make_provider_result, register_overlay
+
+MODEL = re.compile(r'^model (\w+) \{(.*?)^\}', re.M | re.S)   # model users { ... }
+FIELD = re.compile(r'^\s*(\w+): *(\w+)( *-&gt; *(\w+))?', re.M)  # name: type -&gt; table
+
+@register_overlay
+class MyPlugin(FrameworkOverlay):
+    name = 'mylib'
+    expects = '*.model files'
+
+    def files(self, root):
+        return [root] if root.is_file() else sorted(root.rglob('*.model'))
+
+    def detect(self, root):
+        return any(MODEL.search(f.read_text(encoding='utf-8')) for f in self.files(root))
+
+    def build(self, root, table_map):
+        tables = {}
+        for file in self.files(root):
+            for model, body in MODEL.findall(file.read_text(encoding='utf-8')):
+                columns, associations = [], []
+                for name, kind, _, target in FIELD.findall(body):
+                    columns.append({'name': name, 'type': kind, 'primary': name == 'id'})
+                    if target:
+                        associations.append({'type': 'belongs_to', 'name': name.replace('_id', ''),
+                                             'target': target, 'foreign_key': name})
+                tables[model] = {'primary_key': 'id', 'columns': columns,
+                                 'associations': associations}
+        return make_provider_result('framework', self.name, tables, location=str(root))</code></pre>
+<p>Get one table right first, then add the rest: relations, table name rules, inherited fields.</p>
+<ul>
+  <li><b><code>root</code></b> is the path after <code>--models</code>, a folder or a single file (a <code>pathlib.Path</code>).</li>
+  <li><b>Read the code, don't run it.</b> For Python use the <code>ast</code> module as in the SQLModel example; importing
+  someone's models needs their dependencies and runs their code. For other languages, regular expressions go a long way.</li>
+  <li><b><code>detect</code></b> says whether the plugin should handle this path. Return <code>True</code> only for something
+  distinctive, so that other projects still reach the built-in readers.</li>
+  <li><b>Is a built-in reader taking your project?</b> Set <code>priority = -1</code>. The lowest number is asked first; the built-in
+  ones are 0 to 7, and yours is 100 unless you set it.</li>
+  <li><b>Something you can't read?</b> Pass <code>warnings=['models.go:12: …']</code> to <code>make_provider_result</code>. erdscope
+  prints them, and a gap in the diagram has an explanation.</li>
+  <li><b>Name helpers:</b> <code>from erd import to_snake, pluralize</code> turns <code>OrderItem</code> into
+  <code>order_item</code> and <code>order_items</code>.</li>
+</ul>
+</section>
+
+<section id="return" class="prose">
+<h2>4. What to return <a class="anchor-link" href="#return">#</a></h2>
+<p><code>tables</code> is a dict from table name to table. Leave out what you don't know.</p>
+<table>
+<thead><tr><th>In a table</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td><code>columns</code></td><td>List of columns. Each needs <code>name</code>. Optional: <code>type</code> (short, such as <code>string</code>),
+<code>sql_type</code> (<code>varchar(255)</code>), <code>nullable</code>, <code>primary</code>, <code>default</code>,
+<code>values</code> (allowed values, as strings), <code>comment</code></td></tr>
+<tr><td><code>primary_key</code></td><td>Column name, a list of names for a composite key, or <code>None</code>. Also set <code>primary</code> on those columns</td></tr>
+<tr><td><code>associations</code></td><td>List of relations. Each needs <code>type</code>, <code>name</code> and <code>target</code> (a table name).
+Optional: <code>foreign_key</code> (the column in this table), <code>through</code> (the join table)</td></tr>
+<tr><td><code>indexes</code></td><td>List of <code>{'name': …, 'columns': […], 'unique': True}</code></td></tr>
+<tr><td><code>comment</code></td><td>Description of the table</td></tr>
+</tbody></table>
+<p>The relation types, seen from the table that holds them:</p>
+<table>
+<thead><tr><th><code>type</code></th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>belongs_to</code></td><td>This table has the foreign key. An order belongs to a user</td></tr>
+<tr><td><code>has_many</code></td><td>The other table has the foreign key, many rows</td></tr>
+<tr><td><code>has_one</code></td><td>One to one, from either side. With the foreign key in this table, add <code>foreign_key</code></td></tr>
+<tr><td><code>has_and_belongs_to_many</code></td><td>Many to many. Add <code>through</code> if there is a join table</td></tr>
+</tbody></table>
+<p>One side is enough to draw the line. The full list of fields is in the <a href="manual.html#extending">manual</a>.</p>
+</section>
+
+<section id="database" class="prose">
+<h2>A plugin for a database <a class="anchor-link" href="#database">#</a></h2>
+<p>A database plugin answers to a URL scheme. <code>fetch</code> connects, asks the database for its tables and passes the
+rows to <code>mysql_ir</code>, which works out primary keys, one-to-one relations and indexes. This one runs as it is, with fixed rows:</p>
+<pre id="database-plugin"><code>from erd import DBAdapter, mysql_ir, register_adapter
+
+@register_adapter
+class MyDatabase(DBAdapter):
+    schemes = ('mydb',)       # erdscope mydb://...
+    name = 'mydb'
+    label = 'My DB'           # shown while running
+
+    def fetch(self, url):
+        # connect to `url` here and query the catalog
+        tables = [('users', ''), ('orders', '')]
+        # table, column, short type, full type, nullable, key, default, extra, comment
+        columns = [
+            ('users', 'id', 'integer', 'integer', 'NO', 'PRI', '', '', ''),
+            ('orders', 'id', 'integer', 'integer', 'NO', 'PRI', '', '', ''),
+            ('orders', 'user_id', 'integer', 'integer', 'YES', '', '', '', ''),
+        ]
+        # table, column, referenced table
+        foreign_keys = [('orders', 'user_id', 'users')]
+        # table, index, 0 if unique else 1, position, column
+        indexes = [('orders', 'orders_user', 1, 1, 'user_id')]
+        return mysql_ir(tables, columns, foreign_keys, indexes)</code></pre>
+<pre><code>erdscope mydb://localhost/shop --adapter my_plugin.py</code></pre>
+<p>Many databases have an <code>information_schema</code> that gives these rows almost directly. The
+<a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/duckdb_plugin.py">DuckDB example</a> shows the queries, a missing driver and closing the connection.</p>
+<ul>
+  <li>Connect read-only where the database allows it.</li>
+  <li>Never print the URL in an error: it may hold a password.</li>
+  <li>For <code>--views</code>, add <code>fetch_views(url)</code> and build its result with <code>views_ir</code>.</li>
+</ul>
+</section>
+
+<section id="check" class="prose">
+<h2>Check the result <a class="anchor-link" href="#check">#</a></h2>
+<p>Text is quicker to check than a diagram:</p>
+<pre><code>erdscope --adapter my_plugin.py --models ./my-app --no-html --emit-digest -</code></pre>
+<p>If you also have the database, let erdscope find what the plugin missed:</p>
+<pre><code>erdscope postgres://localhost/myapp --no-html --emit-json real.json
+erdscope --adapter my_plugin.py --models ./my-app --diff real.json</code></pre>
+<p>Look at the tables and columns marked <code>-</code> (missed) and <code>+</code> (not in the database). Differences in
+<code>sql_type</code> are normal, since code rarely states it.</p>
+</section>
+
+<section id="use" class="prose">
+<h2>Use it every day <a class="anchor-link" href="#use">#</a></h2>
+<p>Keep the plugin in your repository and name it in the config. Then <code>erdscope</code> alone is enough, for everyone:</p>
+<pre id="config"><code># .erdscope.yml
+adapters: tools/my_plugin.py
+sources:
+  - id: app
+    type: mylib.models
+    path: ./src</code></pre>
+<p><code>mylib.models</code> is the plugin's <code>name</code> plus <code>.models</code>. With a type, <code>detect</code> is
+not asked. To combine code with a database, add the URL: <code>erdscope postgres://localhost/myapp</code>.</p>
+<p>The <a href="recipes.html#pr-diagram">diagram in pull requests</a> uses the same config, or takes the plugin as an argument:</p>
+<pre><code>      - uses: orapli/erdscope@v0.17.0
+        with:
+          args: --adapter tools/my_plugin.py --models ./src</code></pre>
+<div class="warn"><strong>A plugin is a program</strong>
+It runs with your permissions. Read a plugin from someone else before you use it.</div>
+</section>
+
+<section id="ai" class="prose">
+<h2>Ask an AI to write it <a class="anchor-link" href="#ai">#</a></h2>
+<p>This is a small job with clear examples, so coding assistants do it well. Give yours a few of your model files and this:</p>
+<pre><code>Write an erdscope plugin, one Python file using only the standard library, that reads
+the models in ./my-app and returns their tables, columns and relations.
+
+Guide: https://orapli.github.io/erdscope/plugins.html
+Example to follow: https://raw.githubusercontent.com/orapli/erdscope/main/examples/plugins/gorm_plugin.py
+
+Parse the files as text; do not run or import them. Then run
+  erdscope --adapter my_plugin.py --models ./my-app --no-html --emit-digest -
+and compare the output with the model files until every table and relation is there.</code></pre>
+<p>For Python models, name <code>sqlmodel_plugin.py</code> as the example instead.</p>
+</section>
+
+<section id="stuck" class="prose">
+<h2>If you get stuck <a class="anchor-link" href="#stuck">#</a></h2>
+<table>
+<thead><tr><th>What you see</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td><code>could not detect the code kind</code></td><td><code>detect</code> returned <code>False</code>. Check the path, or print what it finds</td></tr>
+<tr><td><code>matched multiple frameworks</code>, or another reader's name after <code>Merged</code></td><td>Set <code>priority = -1</code>, or name the type <a href="#use">in the config</a></td></tr>
+<tr><td><code>invalid output from framework overlay</code></td><td>The message names the table and field that is wrong</td></tr>
+<tr><td>A relation is missing</td><td>Its <code>target</code> must be the exact name of a table in the result. Relations to unknown tables are left out without a message</td></tr>
+<tr><td>A column appears but no line</td><td>A column alone draws nothing. Return an association, or try <code>--infer-fk</code> for <code>*_id</code> columns</td></tr>
+<tr><td><code>No module named …</code> in a download without Python</td><td>Those can only import what they contain. Use <code>pip install erdscope</code> for a plugin that needs a package</td></tr>
+</tbody></table>
+<p>Still stuck, or made something others could use? Tell us on
+<a href="https://github.com/orapli/erdscope/issues">GitHub Issues</a>.</p>
+</section>
+
+</main>
+
+<footer class="site-foot"><div class="wrap">
+  <p>Open source under the MIT license. No tracking, no external services.</p>
+  <a href="https://github.com/orapli/erdscope">GitHub</a>
+  <a href="https://pypi.org/project/erdscope/">PyPI</a>
+  <a href="https://github.com/orapli/erdscope/blob/main/CHANGELOG.md">Changelog</a>
+</div></footer>
+
+</body>
+</html>

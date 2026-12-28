@@ -1551,32 +1551,11 @@ unique-index 1:1 promotion, and index assembly are shared rather than duplicated
 </p>
 <h3>A custom adapter or overlay <a class="anchor-link" href="#extending">#</a></h3>
 <p>
-Write a plain Python file that subclasses the base and registers itself, then load it at run time
-with <code>--adapter path/to/plugin.py</code> (or config <code>adapters: [...]</code>). There's
-nothing to rebuild — the plugin registers into the running process, and it works the same against
-the single-file <code>erd.py</code> or a <code>pip install erdscope</code>:
-</p>
-<pre><code># my_duckdb.py — a custom database adapter. (MySQL, PostgreSQL and SQLite are
-# already built in; this shows how you'd add a *new* engine, e.g. DuckDB.)
-from erd import DBAdapter, register_adapter, mysql_ir
-
-@register_adapter
-class DuckDBAdapter(DBAdapter):
-    schemes = ('duckdb',)     # the URL scheme(s) it answers to
-    name = 'duckdb'           # provider id recorded in the output
-    label = 'DuckDB'          # pretty name for the progress line
-
-    def fetch(self, url):
-        # ...read the schema for `url` and return the IR (the `tables` dict).
-        # mysql_ir() builds it from information_schema-shaped rows for you.
-        return mysql_ir(table_rows, col_rows, fk_rows, index_rows)</code></pre>
-<p>An adapter can also support <code>--views</code> with a <code>fetch_views(url)</code> method; <code>views_ir()</code> builds its result.</p>
-<pre><code>python3 erd.py duckdb:///app.duckdb --adapter my_duckdb.py -o erd.html</code></pre>
-<p>
-A framework overlay is the same idea against a <code>--models</code> path — implement
-<code>detect(root)</code> and <code>build(root, table_map)</code>, and register with
-<code>@register_overlay</code> (a lower <code>priority</code> is detected first; the first match
-wins). Both live in a normal Python file, so a plugin can register an adapter, an overlay, or both.
+Write a plain Python file that subclasses <code>DBAdapter</code> or <code>FrameworkOverlay</code> and registers itself, then
+load it at run time with <code>--adapter path/to/plugin.py</code> (or config <code>adapters: [...]</code>). There's
+nothing to rebuild, and one file can register several.
+<strong><a href="plugins.html">Write a plugin</a></strong> takes you through it, from a plugin of a few lines to
+complete examples for SQLModel, GORM and DuckDB.
 </p>
 <h3>Building <code>erd.py</code> <a class="anchor-link" href="#extending">#</a></h3>
 <p>

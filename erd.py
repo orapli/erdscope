@@ -315,6 +315,8 @@ import sys
 from pathlib import Path
 
 
+PLUGIN_GUIDE = 'https://orapli.github.io/erdscope/plugins.html'
+
 DB_ADAPTERS = {}   # url scheme (lower-case) -> DBAdapter subclass
 
 
@@ -8463,7 +8465,8 @@ def _run_untyped_spec(spec, table_map):
         model_types = ', '.join(n for n in known_source_type_names() if n.endswith('.models'))
         sys.exit(f'Error: could not detect the code kind at {given} '
                  f'(registered model types: {model_types or "none"}; db/schema.rb and .sql '
-                 'files are also auto-detected — declare `sources[].type` in the config to be explicit)')
+                 'files are also auto-detected — declare `sources[].type` in the config to be explicit). '
+                 f'Another library needs a plugin: {PLUGIN_GUIDE}')
     winner = matches[0]
     if len(matches) > 1:
         names = ', '.join(c.name for c in matches)
@@ -22482,7 +22485,8 @@ The result is erd.html: open it in any browser, or send the file to someone.''',
                         'adapter (subclass DBAdapter + @register_adapter) and/or a '
                         'framework overlay (subclass FrameworkOverlay + @register_overlay). '
                         'The new URL scheme / --models project kind then works like the '
-                        'built-ins. Repeatable; also settable as config `adapters`')
+                        'built-ins. Repeatable; also settable as config `adapters`. '
+                        f'Guide with examples: {PLUGIN_GUIDE}')
 
     g = p.add_argument_group('Diagram', 'what the HTML page shows')
     g.add_argument('-o', '--output', default=argparse.SUPPRESS,
@@ -22703,7 +22707,7 @@ def _run_pipeline(args):
                      'Pass it as the CLI argument, or set `database` (and optionally engine/'
                      'host/user/port) in the config file, e.g. mysql://readonly@127.0.0.1:3306/'
                      'myapp, postgres://readonly@127.0.0.1:5432/myapp, or sqlite:///./app.db. '
-                     'A custom scheme needs its --adapter plugin. Or run with no database at '
+                     f'Another database needs a plugin ({PLUGIN_GUIDE}). Or run with no database at '
                      'all by supplying --models and/or a config file with a `tables:` section')
         engine_name = adapter_cls.label or adapter_cls.name or scheme
 

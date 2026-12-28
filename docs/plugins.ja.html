@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>erdscope プラグインの書き方 — どんなライブラリやデータベースも図にする</title>
+<meta name="description" content="erdscopeが対応していないORM、言語、データベースも、Pythonファイル1つで読めるようになります。SQLModel、GORM、DuckDBの動く見本付きです。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="erdscope プラグインの書き方 — どんなライブラリやデータベースも図にする">
+<meta property="og:description" content="erdscopeが対応していないORM、言語、データベースも、Pythonファイル1つで読めるようになります。SQLModel、GORM、DuckDBの動く見本付きです。">
+<meta property="og:url" content="https://orapli.github.io/erdscope/plugins.ja.html">
+<meta property="og:image" content="https://orapli.github.io/erdscope/screenshot.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="guide.css">
+<script src="site.js"></script>
+</head>
+<body>
+
+<a class="skip-link" href="#main-content">本文へ移動</a>
+
+<div class="field">
+<header class="site wrap">
+  <a class="brand" href="index.ja.html"><img src="img/icon.svg" width="30" height="30" alt="">erdscope</a>
+  <nav class="links">
+    <a href="try.html?lang=ja">試す</a>
+    <a href="demo.html">デモ</a>
+    <a href="recipes.ja.html">レシピ</a>
+    <a href="manual.ja.html">マニュアル</a>
+    <a href="https://github.com/orapli/erdscope">GitHub</a>
+  </nav>
+  <a href="plugins.html" hreflang="en" lang="en">English</a>
+  <button id="theme" type="button"></button>
+</header>
+<div class="hero wrap">
+  <h1>プラグインの書き方</h1>
+  <p class="lead">よく使われるライブラリやデータベースは、erdscopeがそのまま読み取ります。それ以外も、Pythonファイルを1つ書けば図にできます。書くのはテーブルを見つける部分だけです。作図、書き出し、比較はerdscopeが引き受けます。</p>
+  <div class="actions">
+    <a class="button" href="#examples">見本をコピーする</a>
+    <div class="command"><code>erdscope --adapter my_plugin.py --models ./my-app</code></div>
+  </div>
+</div>
+</div>
+
+<nav id="topnav" aria-label="ページ内目次"><div class="wrap">
+  <a href="#need">必要かどうか</a>
+  <a href="#examples">1. 見本</a>
+  <a href="#start">2. 最小のプラグイン</a>
+  <a href="#read">3. コードを読む</a>
+  <a href="#return">4. 返すもの</a>
+  <a href="#database">データベース</a>
+  <a href="#check">確かめる</a>
+  <a href="#use">ふだん使う</a>
+  <a href="#ai">AIに頼む</a>
+  <a href="#stuck">困ったとき</a>
+</div></nav>
+
+<main class="wrap" id="main-content" tabindex="-1">
+
+<section id="need" class="prose">
+<h2>プラグインが必要かどうか <a class="anchor-link" href="#need">#</a></h2>
+<p>もっと手軽な方法で足りることもあります。ライブラリがテーブルをSQLで書き出せる場合や、データベースのダンプを取れる場合は、そのファイルを渡すだけです。</p>
+<pre><code>erdscope schema.sql</code></pre>
+<p>書き出す手間をかけずに、いつでも元のコードやデータベースから図にしたいときは、プラグインを書きます。種類は2つです。</p>
+<table>
+<thead><tr><th>読みたいもの</th><th>書くもの</th><th>実行のしかた</th></tr></thead>
+<tbody>
+<tr><td>アプリのコード（ORM、独自のスキーマファイルなど）</td><td>コード用プラグイン <code>FrameworkOverlay</code></td><td><code>erdscope --adapter my_plugin.py --models ./my-app</code></td></tr>
+<tr><td>動いているデータベース、データベースのファイル</td><td><a href="#database">データベース用プラグイン</a> <code>DBAdapter</code></td><td><code>erdscope mydb://… --adapter my_plugin.py</code></td></tr>
+</tbody></table>
+<p>ビルドやインストールは要りません。<code>pip install erdscope</code> でも、単体の <code>erd.py</code> でも、Python不要のダウンロード版でも、同じファイルが使えます。</p>
+</section>
+
+<section id="examples" class="prose">
+<h2>1. 見本から始める <a class="anchor-link" href="#examples">#</a></h2>
+<p>次の3つは、そのまま動く完成品です。erdscopeを変更するたびにテストしています。いちばん近いものをコピーして、書き換えてください。対応していない書き方は、各ファイルの先頭に書いてあります。</p>
+<table>
+<thead><tr><th>見本</th><th>読むもの</th><th>向いている場合</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/sqlmodel_plugin.py">sqlmodel_plugin.py</a></td><td>SQLModel（Python）</td><td>モデルがPythonのクラス</td></tr>
+<tr><td><a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/gorm_plugin.py">gorm_plugin.py</a></td><td>GORM（Go）</td><td>モデルがほかの言語（Java、C#、Kotlin、PHPなど）</td></tr>
+<tr><td><a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/duckdb_plugin.py">duckdb_plugin.py</a></td><td>DuckDB</td><td>データベースを読みたい</td></tr>
+</tbody></table>
+<p>SQLModel、GORM、DuckDBを使っているなら、書き換えずに済むかもしれません。</p>
+<pre><code>curl -O https://raw.githubusercontent.com/orapli/erdscope/main/examples/plugins/sqlmodel_plugin.py
+erdscope --adapter sqlmodel_plugin.py --models ./my-app</code></pre>
+</section>
+
+<section id="start" class="prose">
+<h2>2. 最小のプラグイン <a class="anchor-link" href="#start">#</a></h2>
+<p>仕組みを知るために、次の内容を <code>my_plugin.py</code> として保存してください。コードは読まず、いつも同じ2つのテーブルを返します。</p>
+<pre id="smallest"><code># my_plugin.py
+from erd import FrameworkOverlay, make_provider_result, register_overlay
+
+@register_overlay
+class MyPlugin(FrameworkOverlay):
+    name = 'mylib'            # 自分で決める短い名前（小文字）
+    expects = '*.model files' # 何も見つからないときに表示される
+
+    def detect(self, root):   # このフォルダーは自分の担当か
+        return True
+
+    def build(self, root, table_map):
+        tables = {
+            'users': {
+                'primary_key': 'id',
+                'columns': [{'name': 'id', 'type': 'integer', 'primary': True},
+                            {'name': 'email', 'type': 'string', 'nullable': False}],
+            },
+            'orders': {
+                'primary_key': 'id',
+                'columns': [{'name': 'id', 'type': 'integer', 'primary': True},
+                            {'name': 'user_id', 'type': 'integer'}],
+                'associations': [{'type': 'belongs_to', 'name': 'user',
+                                  'target': 'users', 'foreign_key': 'user_id'}],
+            },
+        }
+        return make_provider_result('framework', self.name, tables, location=str(root))</code></pre>
+<pre><code>erdscope --adapter my_plugin.py --models .</code></pre>
+<p>ブラウザが開き、線で結ばれた <code>users</code> と <code>orders</code> が表示されます。検索、Excel、Mermaid、<code>--diff</code>
+など、ほかの機能もこの時点で使えます。残るのは、<code>tables</code> の中身を自分のファイルから作ることだけです。</p>
+</section>
+
+<section id="read" class="prose">
+<h2>3. 自分のコードを読む <a class="anchor-link" href="#read">#</a></h2>
+<p>たとえば、モデルが <code>shop.model</code> のようなファイルに、こう書かれているとします。</p>
+<pre id="model"><code>model users {
+  id: integer
+  email: string
+}
+
+model orders {
+  id: integer
+  user_id: integer -&gt; users
+}</code></pre>
+<p>これを読むプラグインです。読み取るのは2つの正規表現で、残りは見つけたものを渡しているだけです。</p>
+<pre id="reading"><code># my_plugin.py
+import re
+
+from erd import FrameworkOverlay, make_provider_result, register_overlay
+
+MODEL = re.compile(r'^model (\w+) \{(.*?)^\}', re.M | re.S)   # model users { ... }
+FIELD = re.compile(r'^\s*(\w+): *(\w+)( *-&gt; *(\w+))?', re.M)  # name: type -&gt; table
+
+@register_overlay
+class MyPlugin(FrameworkOverlay):
+    name = 'mylib'
+    expects = '*.model files'
+
+    def files(self, root):
+        return [root] if root.is_file() else sorted(root.rglob('*.model'))
+
+    def detect(self, root):
+        return any(MODEL.search(f.read_text(encoding='utf-8')) for f in self.files(root))
+
+    def build(self, root, table_map):
+        tables = {}
+        for file in self.files(root):
+            for model, body in MODEL.findall(file.read_text(encoding='utf-8')):
+                columns, associations = [], []
+                for name, kind, _, target in FIELD.findall(body):
+                    columns.append({'name': name, 'type': kind, 'primary': name == 'id'})
+                    if target:
+                        associations.append({'type': 'belongs_to', 'name': name.replace('_id', ''),
+                                             'target': target, 'foreign_key': name})
+                tables[model] = {'primary_key': 'id', 'columns': columns,
+                                 'associations': associations}
+        return make_provider_result('framework', self.name, tables, location=str(root))</code></pre>
+<p>まずテーブルを1つ正しく読めるようにし、それから関連、テーブル名の規則、継承したフィールドへと広げるのが近道です。</p>
+<ul>
+  <li><b><code>root</code></b> は <code>--models</code> に渡したパスです。フォルダーのことも、ファイル1つのこともあります（<code>pathlib.Path</code>）。</li>
+  <li><b>コードは実行せず、読むだけにします。</b>Pythonなら、SQLModelの見本のように <code>ast</code> モジュールを使います。モデルをimportすると、依存ライブラリが必要になり、相手のコードも動いてしまいます。ほかの言語は、正規表現でかなり読めます。</li>
+  <li><b><code>detect</code></b> は、そのパスを担当するかどうかを答えます。はっきりした特徴があるときだけ <code>True</code> を返してください。そうすれば、ほかのプロジェクトは今までどおり組み込みの読み取りに渡ります。</li>
+  <li><b>組み込みの読み取りが先に反応する場合</b>は、<code>priority = -1</code> を書きます。小さい数から順に確認されます。組み込みは0から7、書かなければ100です。</li>
+  <li><b>読めない箇所があったら</b>、<code>make_provider_result</code> に <code>warnings=['models.go:12: …']</code> を渡します。実行時に表示されるので、図に足りないものがある理由がわかります。</li>
+  <li><b>名前の変換</b>には <code>from erd import to_snake, pluralize</code> が使えます。<code>OrderItem</code> を
+  <code>order_item</code> や <code>order_items</code> にできます。</li>
+</ul>
+</section>
+
+<section id="return" class="prose">
+<h2>4. 返すもの <a class="anchor-link" href="#return">#</a></h2>
+<p><code>tables</code> は、テーブル名をキーにしたdictです。わからない項目は省略できます。</p>
+<table>
+<thead><tr><th>テーブルの項目</th><th>値</th></tr></thead>
+<tbody>
+<tr><td><code>columns</code></td><td>カラムのリスト。<code>name</code> は必須。任意: <code>type</code>（<code>string</code> などの短い型）、
+<code>sql_type</code>（<code>varchar(255)</code>）、<code>nullable</code>、<code>primary</code>、<code>default</code>、
+<code>values</code>（取りうる値。文字列のリスト）、<code>comment</code></td></tr>
+<tr><td><code>primary_key</code></td><td>カラム名。複合主キーは名前のリスト、なければ <code>None</code>。該当するカラムの <code>primary</code> も <code>True</code> にします</td></tr>
+<tr><td><code>associations</code></td><td>関連のリスト。<code>type</code>、<code>name</code>、<code>target</code>（相手のテーブル名）は必須。任意: <code>foreign_key</code>（このテーブルにある外部キーのカラム）、<code>through</code>（中間テーブル）</td></tr>
+<tr><td><code>indexes</code></td><td><code>{'name': …, 'columns': […], 'unique': True}</code> のリスト</td></tr>
+<tr><td><code>comment</code></td><td>テーブルの説明</td></tr>
+</tbody></table>
+<p>関連の種類は、それを書くテーブルから見て選びます。</p>
+<table>
+<thead><tr><th><code>type</code></th><th>意味</th></tr></thead>
+<tbody>
+<tr><td><code>belongs_to</code></td><td>このテーブルに外部キーがある。注文はユーザーに属する</td></tr>
+<tr><td><code>has_many</code></td><td>相手のテーブルに外部キーがあり、複数の行が対応する</td></tr>
+<tr><td><code>has_one</code></td><td>1対1。どちら側からでも書ける。外部キーがこのテーブルにあれば <code>foreign_key</code> も書く</td></tr>
+<tr><td><code>has_and_belongs_to_many</code></td><td>多対多。中間テーブルがあれば <code>through</code> も書く</td></tr>
+</tbody></table>
+<p>片側だけ書けば線は引かれます。すべての項目は<a href="manual.ja.html#extending">マニュアル</a>にあります。</p>
+</section>
+
+<section id="database" class="prose">
+<h2>データベース用のプラグイン <a class="anchor-link" href="#database">#</a></h2>
+<p>データベース用のプラグインは、URLの先頭（スキーム）で呼び出されます。<code>fetch</code> で接続してテーブルの一覧などを取得し、その行を <code>mysql_ir</code> に渡します。主キー、1対1の関連、インデックスは <code>mysql_ir</code> が組み立てます。次の例は固定の行を返すので、そのまま動きます。</p>
+<pre id="database-plugin"><code>from erd import DBAdapter, mysql_ir, register_adapter
+
+@register_adapter
+class MyDatabase(DBAdapter):
+    schemes = ('mydb',)       # erdscope mydb://...
+    name = 'mydb'
+    label = 'My DB'           # 実行中に表示される名前
+
+    def fetch(self, url):
+        # ここで `url` に接続し、カタログを問い合わせる
+        tables = [('users', ''), ('orders', '')]
+        # テーブル、カラム、短い型、完全な型、NULL可、キー、デフォルト、その他、コメント
+        columns = [
+            ('users', 'id', 'integer', 'integer', 'NO', 'PRI', '', '', ''),
+            ('orders', 'id', 'integer', 'integer', 'NO', 'PRI', '', '', ''),
+            ('orders', 'user_id', 'integer', 'integer', 'YES', '', '', '', ''),
+        ]
+        # テーブル、カラム、参照先のテーブル
+        foreign_keys = [('orders', 'user_id', 'users')]
+        # テーブル、インデックス、一意なら0・それ以外は1、順番、カラム
+        indexes = [('orders', 'orders_user', 1, 1, 'user_id')]
+        return mysql_ir(tables, columns, foreign_keys, indexes)</code></pre>
+<pre><code>erdscope mydb://localhost/shop --adapter my_plugin.py</code></pre>
+<p>多くのデータベースには <code>information_schema</code> があり、ほぼこの形の行を取得できます。問い合わせの書き方、ドライバーがない場合の案内、接続の閉じ方は、<a href="https://github.com/orapli/erdscope/blob/main/examples/plugins/duckdb_plugin.py">DuckDBの見本</a>を見てください。</p>
+<ul>
+  <li>可能なら読み取り専用で接続します。</li>
+  <li>エラーにURLを表示しないでください。パスワードが含まれていることがあります。</li>
+  <li><code>--views</code> に対応するには、<code>fetch_views(url)</code> を加え、結果を <code>views_ir</code> で組み立てます。</li>
+</ul>
+</section>
+
+<section id="check" class="prose">
+<h2>結果を確かめる <a class="anchor-link" href="#check">#</a></h2>
+<p>図よりも、文字で出すほうが早く確かめられます。</p>
+<pre><code>erdscope --adapter my_plugin.py --models ./my-app --no-html --emit-digest -</code></pre>
+<p>データベースもあるなら、読み落としをerdscopeに探させることができます。</p>
+<pre><code>erdscope postgres://localhost/myapp --no-html --emit-json real.json
+erdscope --adapter my_plugin.py --models ./my-app --diff real.json</code></pre>
+<p><code>-</code>（読み落とし）と <code>+</code>（データベースにないもの）が付いたテーブルとカラムを見てください。
+<code>sql_type</code> の違いは、コードに書かれていないことが多いため、気にしなくてかまいません。</p>
+</section>
+
+<section id="use" class="prose">
+<h2>ふだん使えるようにする <a class="anchor-link" href="#use">#</a></h2>
+<p>プラグインをリポジトリに置き、設定ファイルに書いておくと、だれでも <code>erdscope</code> だけで図を作れます。</p>
+<pre id="config"><code># .erdscope.yml
+adapters: tools/my_plugin.py
+sources:
+  - id: app
+    type: mylib.models
+    path: ./src</code></pre>
+<p><code>mylib.models</code> は、プラグインの <code>name</code> に <code>.models</code> を付けたものです。種類を指定すると、
+<code>detect</code> は呼ばれません。データベースと組み合わせるには、<code>erdscope postgres://localhost/myapp</code> のようにURLを足します。</p>
+<p><a href="recipes.ja.html#pr-diagram">プルリクエストに図を付けるAction</a>も、同じ設定ファイルを使います。引数で渡すこともできます。</p>
+<pre><code>      - uses: orapli/erdscope@v0.17.0
+        with:
+          args: --adapter tools/my_plugin.py --models ./src</code></pre>
+<div class="warn"><strong>プラグインはプログラムです</strong>実行した人の権限で動きます。ほかの人が書いたものは、中身を読んでから使ってください。</div>
+</section>
+
+<section id="ai" class="prose">
+<h2>AIに書いてもらう <a class="anchor-link" href="#ai">#</a></h2>
+<p>小さな作業で見本もあるため、AIのコーディングツールに向いています。モデルのファイルをいくつか見せて、次のように頼んでください。</p>
+<pre><code>erdscopeのプラグインを書いてください。標準ライブラリだけを使うPythonファイル1つで、
+./my-app にあるモデルを読み、テーブル、カラム、関連を返すものです。
+
+書き方: https://orapli.github.io/erdscope/plugins.ja.html
+見本: https://raw.githubusercontent.com/orapli/erdscope/main/examples/plugins/gorm_plugin.py
+
+ファイルは文字として読み、実行もimportもしないでください。書いたら
+  erdscope --adapter my_plugin.py --models ./my-app --no-html --emit-digest -
+を実行し、すべてのテーブルと関連がそろうまで、モデルのファイルと見比べて直してください。</code></pre>
+<p>モデルがPythonなら、見本を <code>sqlmodel_plugin.py</code> に替えてください。</p>
+</section>
+
+<section id="stuck" class="prose">
+<h2>困ったとき <a class="anchor-link" href="#stuck">#</a></h2>
+<table>
+<thead><tr><th>表示や症状</th><th>対処</th></tr></thead>
+<tbody>
+<tr><td><code>could not detect the code kind</code></td><td><code>detect</code> が <code>False</code> を返しています。パスを確かめるか、見つかったものをprintしてみてください</td></tr>
+<tr><td><code>matched multiple frameworks</code> と出る、または <code>Merged</code> の後に別の名前が出る</td><td><code>priority = -1</code> を書くか、<a href="#use">設定ファイル</a>で種類を指定します</td></tr>
+<tr><td><code>invalid output from framework overlay</code></td><td>どのテーブルのどの項目が誤っているかが、続けて表示されます</td></tr>
+<tr><td>関連が出ない</td><td><code>target</code> は、返したテーブル名と完全に一致させます。存在しないテーブルへの関連は、何も表示されずに省かれます</td></tr>
+<tr><td>カラムはあるのに線がない</td><td>カラムだけでは線は引かれません。関連を返すか、<code>*_id</code> のカラムなら <code>--infer-fk</code> を試してください</td></tr>
+<tr><td>Python不要のダウンロード版で <code>No module named …</code></td><td>同梱のモジュールしか使えません。追加のパッケージが必要なプラグインには <code>pip install erdscope</code> を使ってください</td></tr>
+</tbody></table>
+<p>解決しないとき、またはほかの人にも役立つものができたときは、<a href="https://github.com/orapli/erdscope/issues">GitHub Issues</a>でお知らせください。</p>
+</section>
+
+</main>
+
+<footer class="site-foot"><div class="wrap">
+  <p>MITライセンスのオープンソースです。計測も外部サービスもありません。</p>
+  <a href="https://github.com/orapli/erdscope">GitHub</a>
+  <a href="https://pypi.org/project/erdscope/">PyPI</a>
+  <a href="https://github.com/orapli/erdscope/blob/main/CHANGELOG.md">変更履歴</a>
+</div></footer>
+
+</body>
+</html>
