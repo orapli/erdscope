@@ -26,6 +26,7 @@ Commit the regenerated files with your change; CI fails if they are out of date.
 Playwright, the browser tests are skipped.
 
 The demo script also takes the screenshots, and `docs/gen_video.py` the README animation.
+After changing the front page of the site, `docs/gen_readme.py` takes the pictures in the READMEs from it again.
 On Linux, take them with a Japanese font (`fonts-noto-cjk`, preferred as `Noto Sans CJK JP`):
 with only a Chinese font, the kanji in the Japanese pictures get Chinese shapes.
 

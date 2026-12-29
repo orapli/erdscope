@@ -1,19 +1,24 @@
+<p><a href="https://orapli.github.io/erdscope/try.html"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-hero-dark.png">
+  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-hero.png" alt="erdscope: your SQL, database, or code as one interactive ER diagram file. Paste your SQL to try it" width="100%">
+</picture></a></p>
+
 <div align="center">
-  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/erdscope-banner.svg" alt="erdscope — explore the schema you have" width="100%">
 
-  ### Your SQL, database, or code as one interactive ER diagram file.
+[Website](https://orapli.github.io/erdscope/) · [Live demo](https://orapli.github.io/erdscope/demo.html) · [Recipes](https://orapli.github.io/erdscope/recipes.html) · [User manual](https://orapli.github.io/erdscope/manual.html) · [日本語 README](https://github.com/orapli/erdscope/blob/main/README.ja.md)
 
-  **[▶ Try it with your SQL](https://orapli.github.io/erdscope/try.html)** — nothing to install, and nothing leaves your browser
+[![CI](https://github.com/orapli/erdscope/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/erdscope/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/erdscope?color=1d4ed8)](https://pypi.org/project/erdscope/)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-1d4ed8)](https://pypi.org/project/erdscope/)
+[![License](https://img.shields.io/badge/license-MIT-1d4ed8)](https://github.com/orapli/erdscope/blob/main/LICENSE)
 
-  [![Paste CREATE TABLE statements, get a diagram, focus on related tables, save it as one HTML file](https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/tour.gif)](https://orapli.github.io/erdscope/try.html)
-
-  [![CI](https://github.com/orapli/erdscope/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/erdscope/actions/workflows/ci.yml)
-  [![PyPI](https://img.shields.io/pypi/v/erdscope)](https://pypi.org/project/erdscope/)
-  [![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB)](https://pypi.org/project/erdscope/)
-  [![License](https://img.shields.io/badge/license-MIT-14B8A6)](https://github.com/orapli/erdscope/blob/main/LICENSE)
-
-  [Website](https://orapli.github.io/erdscope/) · [Live demo](https://orapli.github.io/erdscope/demo.html) · [Recipes](https://orapli.github.io/erdscope/recipes.html) · [User manual](https://orapli.github.io/erdscope/manual.html) · [日本語 README](https://github.com/orapli/erdscope/blob/main/README.ja.md)
 </div>
+
+The diagram is a single HTML file. Send it to someone and they only have to open it. Your schema is not uploaded anywhere.
+
+[**Try it with your SQL**](https://orapli.github.io/erdscope/try.html) in the browser, with nothing to install:
+
+[![Paste CREATE TABLE statements, get a diagram, focus on related tables, save it as one HTML file](https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/tour.gif)](https://orapli.github.io/erdscope/try.html)
 
 ## Quick start
 
@@ -40,7 +45,10 @@ Each writes one HTML file. Send it to anyone: they open it in a browser, with no
 When a pull request changes the schema, a comment shows what changed as a diagram, with a link to the
 interactive version:
 
-![Schema changes drawn in a pull request comment](https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/pr-diagram.png)
+<p><a href="https://orapli.github.io/erdscope/recipes.html#pr-diagram"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-pr-dark.png">
+  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-pr.png" alt="A pull request comment listing the added, removed and changed tables and columns, with a diagram of them" width="100%">
+</picture></a></p>
 
 ```yaml
 # .github/workflows/schema-diff.yml
@@ -104,5 +112,10 @@ writes. There is no telemetry, and the generated HTML loads nothing from the net
 - [User manual](https://orapli.github.io/erdscope/manual.html): every option, the viewer, config, and troubleshooting
 - [Examples](https://github.com/orapli/erdscope/tree/main/examples): ready-to-run inputs with their outputs
 - [Changelog](https://github.com/orapli/erdscope/blob/main/CHANGELOG.md) · [Issues](https://github.com/orapli/erdscope/issues) · [Contributing](https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md)
+
+<p><a href="https://orapli.github.io/erdscope/try.html"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-end-dark.png">
+  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-end.png" alt="See your own schema: paste your SQL" width="100%">
+</picture></a></p>
 
 [MIT](https://github.com/orapli/erdscope/blob/main/LICENSE) licensed.
