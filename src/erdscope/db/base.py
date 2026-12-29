@@ -21,6 +21,8 @@ import sys
 from pathlib import Path
 
 
+PLUGIN_GUIDE = 'https://orapli.github.io/erdscope/plugins.html'
+
 DB_ADAPTERS = {}   # url scheme (lower-case) -> DBAdapter subclass
 
 

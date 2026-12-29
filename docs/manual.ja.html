@@ -1547,33 +1547,11 @@ association の出所フラグ（<code>db_fk</code> / <code>schema_fk</code> / <
 </p>
 <h3>独自のアダプタ／オーバーレイ <a class="anchor-link" href="#extending">#</a></h3>
 <p>
-基底クラスを継承して自分自身を登録する Python ファイルを書き、実行時に
-<code>--adapter path/to/plugin.py</code>（または config の <code>adapters: [...]</code>）で読み込むだけです。
-ビルドし直す必要はありません — プラグインは実行中のプロセスに登録され、単一ファイルの
-<code>erd.py</code> でも <code>pip install erdscope</code> でも同じように動きます:
-</p>
-<pre><code># my_duckdb.py — 独自のデータベースアダプタ。（MySQL・PostgreSQL・SQLite は
-# すでに組み込みなので、これは新しいエンジン（例: DuckDB）の追加例です。）
-from erd import DBAdapter, register_adapter, mysql_ir
-
-@register_adapter
-class DuckDBAdapter(DBAdapter):
-    schemes = ('duckdb',)     # 対応する URL スキーム
-    name = 'duckdb'           # 出力に記録される provider ID
-    label = 'DuckDB'          # 進捗表示用の表示名
-
-    def fetch(self, url):
-        # ...`url` のスキーマを読み取り、IR（`tables` dict）を返す。
-        # mysql_ir() が information_schema 形式の行から IR を組み立ててくれます。
-        return mysql_ir(table_rows, col_rows, fk_rows, index_rows)</code></pre>
-<p><code>fetch_views(url)</code> メソッドを書けば <code>--views</code> にも対応できます。結果は <code>views_ir()</code> で組み立てられます。</p>
-<pre><code>python3 erd.py duckdb:///app.duckdb --adapter my_duckdb.py -o erd.html</code></pre>
-<p>
-フレームワークオーバーレイも <code>--models</code> のパスに対する同じ仕組みです —
-<code>detect(root)</code> と <code>build(root, table_map)</code> を実装し、
-<code>@register_overlay</code> で登録します（<code>priority</code> が小さいものから判定され、最初に一致した
-ものが採用されます）。どちらも通常の Python ファイルなので、1つのプラグインでアダプタとオーバーレイの
-両方を登録することもできます。
+<code>DBAdapter</code> または <code>FrameworkOverlay</code> を継承して自分自身を登録する Python ファイルを書き、実行時に
+<code>--adapter path/to/plugin.py</code>（または config の <code>adapters: [...]</code>）で読み込みます。
+ビルドし直す必要はなく、1つのファイルで複数を登録することもできます。
+<strong><a href="plugins.ja.html">プラグインの書き方</a></strong>で、数行の最小のプラグインから、SQLModel・GORM・DuckDB の
+完成した見本まで、順を追って説明しています。
 </p>
 <h3><code>erd.py</code> のビルド <a class="anchor-link" href="#extending">#</a></h3>
 <p>

@@ -13,6 +13,18 @@ is the fastest path — it builds this same sample database in a temp directory 
 opens the diagram for you, no files to fetch. Everything below is for working with
 the committed copy directly (e.g. after cloning the repo).
 
+## `plugins/` — read a library or database erdscope does not know
+
+Three complete plugins, for [SQLModel](plugins/sqlmodel_plugin.py), [GORM](plugins/gorm_plugin.py) and
+[DuckDB](plugins/duckdb_plugin.py), to use or to copy from. The first two come with models to try:
+
+```bash
+python3 erd.py --adapter examples/plugins/sqlmodel_plugin.py --models examples/plugins/sqlmodel_app
+python3 erd.py --adapter examples/plugins/gorm_plugin.py --models examples/plugins/gorm_app
+```
+
+[Write a plugin](https://orapli.github.io/erdscope/plugins.html) explains how they work.
+
 ## `demo_shop.db` — a sample SQLite database
 
 `demo_shop.db` is a small e-commerce schema (the same one as the [hosted

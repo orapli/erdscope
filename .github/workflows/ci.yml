@@ -22,7 +22,7 @@ jobs:
 
       - name: Install optional dependencies + browser
         run: |
-          pip install playwright openpyxl pyyaml
+          pip install playwright openpyxl pyyaml duckdb
           playwright install --with-deps chromium
 
       - name: Full test suite (browser E2E + optional-dep tests)

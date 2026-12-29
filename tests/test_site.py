@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent.parent / 'docs'
-PAGES = [DOCS / f'{name}{lang}.html' for name in ('index', 'recipes', 'manual') for lang in ('', '.ja')]
+PAGES = [DOCS / f'{name}{lang}.html' for name in ('index', 'recipes', 'manual', 'plugins') for lang in ('', '.ja')]
 SITE = 'https://orapli.github.io/erdscope/'
 
 try:

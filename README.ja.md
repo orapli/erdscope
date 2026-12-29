@@ -75,6 +75,7 @@ Rails、Prisma、Django、SQLAlchemy、Laravel、SQLite、erdscopeの設定フ�
 | **データベース** | MySQL、PostgreSQL、SQLite。読み取り専用のアカウントで足ります |
 | **アプリのコード** | Rails、Prisma、Drizzle、TypeORM、Django、SQLAlchemy、Laravel。読むだけで、実行しません |
 | **設定ファイル** | テーブル、関連、ノート、グループを書いたJSONまたはYAML |
+| **それ以外** | [プラグインを書く](https://orapli.github.io/erdscope/plugins.ja.html)と読めます。Pythonファイル1つです。SQLModel、GORM、DuckDBの見本があります |
 
 1つでも、組み合わせても使えます。カラムと外部キーはデータベースから、関連はコードから、ノートとグループは
 設定ファイルから取り込めます。[確認済みのバージョンと制限](https://orapli.github.io/erdscope/manual.ja.html#verified-versions) ·
@@ -85,7 +86,6 @@ Rails、Prisma、Django、SQLAlchemy、Laravel、SQLite、erdscopeの設定フ�
 - **探す:** 検索し、テーブルに関連するものだけに絞り、その表示をリンクで共有できます。
 - **設計を見直す:** `--lint`が、主キーのないテーブルやインデックスのない外部キーなどに印を付けます。
 - **説明を添える:** テーブルや関連にノートを付け、業務のまとまりをグループで囲めます。
-- **変更を考える:** 追加したいテーブルやカラムをブラウザで描き、書き出せます。
 - **渡す:** PNG、SVG、[Excelのテーブル定義書](https://orapli.github.io/erdscope/manual.ja.html#exports)、Mermaid、DBML、PlantUML、
   [AIに渡す短い要約](https://orapli.github.io/erdscope/recipes.ja.html#r3)で出力できます。
 
@@ -110,6 +110,7 @@ erdscopeは手元のマシンで動き、指定したデータベース以外に
 
 - [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html): やりたいことから引ける、コピーして使えるコマンド
 - [マニュアル](https://orapli.github.io/erdscope/manual.ja.html): 全オプション、図の操作、設定、困ったとき
+- [プラグインの書き方](https://orapli.github.io/erdscope/plugins.ja.html): 対応していないライブラリやデータベースを読む
 - [サンプル](https://github.com/orapli/erdscope/tree/main/examples): すぐに動かせる入力と、その出力
 - [変更履歴](https://github.com/orapli/erdscope/blob/main/CHANGELOG.md) · [Issue](https://github.com/orapli/erdscope/issues) · [開発に参加する](https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md)
 

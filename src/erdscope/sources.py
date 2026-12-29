@@ -297,7 +297,8 @@ def _run_untyped_spec(spec, table_map):
         model_types = ', '.join(n for n in known_source_type_names() if n.endswith('.models'))
         sys.exit(f'Error: could not detect the code kind at {given} '
                  f'(registered model types: {model_types or "none"}; db/schema.rb and .sql '
-                 'files are also auto-detected — declare `sources[].type` in the config to be explicit)')
+                 'files are also auto-detected — declare `sources[].type` in the config to be explicit). '
+                 f'Another library needs a plugin: {PLUGIN_GUIDE}')
     winner = matches[0]
     if len(matches) > 1:
         names = ', '.join(c.name for c in matches)

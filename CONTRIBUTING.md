@@ -39,6 +39,13 @@ with only a Chinese font, the kanji in the Japanese pictures get Chinese shapes.
   so that it can be translated. See below.
 - Add a test for the behavior you change, and a line under `[Unreleased]` in `CHANGELOG.md`.
 
+## Supporting another library or database
+
+Start with a [plugin](https://orapli.github.io/erdscope/plugins.html). It works at once, without a change to erdscope, and you can keep it in
+your own repository. If you think it belongs in erdscope, open an issue first: the built-in readers stay few, so
+that each keeps working. The plugins in `examples/plugins/` are examples for the guide; the tests run them, and
+the code blocks of the guide too.
+
 ## Translations
 
 The English text in `src/erdscope/viewer.html` is the source. Each other language is one file,

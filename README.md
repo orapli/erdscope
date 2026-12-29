@@ -76,6 +76,7 @@ and no baseline file. For MySQL/PostgreSQL and other options, see the [recipe](h
 | **A database** | MySQL, PostgreSQL, SQLite. A read-only account is enough |
 | **Application code** | Rails, Prisma, Drizzle, TypeORM, Django, SQLAlchemy, Laravel. Read, never run |
 | **Config** | JSON or YAML with tables, relations, notes, and groups |
+| **Anything else** | [Write a plugin](https://orapli.github.io/erdscope/plugins.html): one Python file. Examples to copy: SQLModel, GORM, DuckDB |
 
 Use one, or combine them: columns and foreign keys from the database, associations from the code, notes and
 groups from the config. [Tested versions and limits](https://orapli.github.io/erdscope/manual.html#verified-versions) ·
@@ -110,6 +111,7 @@ writes. There is no telemetry, and the generated HTML loads nothing from the net
 
 - [Recipes](https://orapli.github.io/erdscope/recipes.html): copy-paste commands by goal
 - [User manual](https://orapli.github.io/erdscope/manual.html): every option, the viewer, config, and troubleshooting
+- [Plugins](https://orapli.github.io/erdscope/plugins.html): read a library or database that is not built in
 - [Examples](https://github.com/orapli/erdscope/tree/main/examples): ready-to-run inputs with their outputs
 - [Changelog](https://github.com/orapli/erdscope/blob/main/CHANGELOG.md) · [Issues](https://github.com/orapli/erdscope/issues) · [Contributing](https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md)
 

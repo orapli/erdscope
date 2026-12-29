@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A guide to writing plugins**, for a library or database erdscope does not read itself:
+  https://orapli.github.io/erdscope/plugins.html . `examples/plugins/` has three complete ones to
+  use or copy, for SQLModel, GORM and DuckDB. `--help` and the messages about code or a URL that
+  erdscope does not recognize point to the guide.
+
 ## [0.17.0] - 2026-12-27
 
 ### Removed
