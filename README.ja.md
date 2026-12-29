@@ -1,19 +1,24 @@
+<p><a href="https://orapli.github.io/erdscope/try.html?lang=ja"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-hero-dark.ja.png">
+  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-hero.ja.png" alt="erdscope: SQLもデータベースもコードも、触れるER図1ファイルに。SQLを貼って試す" width="100%">
+</picture></a></p>
+
 <div align="center">
-  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/erdscope-banner.svg" alt="erdscope — 手元にあるスキーマを探索" width="100%">
 
-  ### SQLもデータベースもコードも、触れるER図1ファイルに。
+[サイト](https://orapli.github.io/erdscope/index.ja.html) · [ライブデモ](https://orapli.github.io/erdscope/demo.html) · [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html) · [マニュアル](https://orapli.github.io/erdscope/manual.ja.html) · [English README](https://github.com/orapli/erdscope/blob/main/README.md)
 
-  **[▶ SQLを貼って試す](https://orapli.github.io/erdscope/try.html?lang=ja)** インストール不要。SQLはブラウザの外に出ません
+[![CI](https://github.com/orapli/erdscope/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/erdscope/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/erdscope?color=1d4ed8)](https://pypi.org/project/erdscope/)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-1d4ed8)](https://pypi.org/project/erdscope/)
+[![License](https://img.shields.io/badge/license-MIT-1d4ed8)](https://github.com/orapli/erdscope/blob/main/LICENSE)
 
-  [![CREATE TABLE文を貼ると図になり、関連するテーブルに絞り込み、HTMLファイル1つで保存できる](https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/tour.ja.gif)](https://orapli.github.io/erdscope/try.html?lang=ja)
-
-  [![CI](https://github.com/orapli/erdscope/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/erdscope/actions/workflows/ci.yml)
-  [![PyPI](https://img.shields.io/pypi/v/erdscope)](https://pypi.org/project/erdscope/)
-  [![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB)](https://pypi.org/project/erdscope/)
-  [![License](https://img.shields.io/badge/license-MIT-14B8A6)](https://github.com/orapli/erdscope/blob/main/LICENSE)
-
-  [サイト](https://orapli.github.io/erdscope/index.ja.html) · [ライブデモ](https://orapli.github.io/erdscope/demo.html) · [レシピ集](https://orapli.github.io/erdscope/recipes.ja.html) · [マニュアル](https://orapli.github.io/erdscope/manual.ja.html) · [English README](https://github.com/orapli/erdscope/blob/main/README.md)
 </div>
+
+図はHTMLファイル1つです。送れば、相手は開くだけで見られます。スキーマはどこにも送信されません。
+
+インストールせずに、ブラウザで[**SQLを貼って試せます**](https://orapli.github.io/erdscope/try.html?lang=ja)。
+
+[![CREATE TABLE文を貼ると図になり、関連するテーブルに絞り込み、HTMLファイル1つで保存できる](https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/tour.ja.gif)](https://orapli.github.io/erdscope/try.html?lang=ja)
 
 ## 始め方
 
@@ -39,7 +44,10 @@ erdscope --models ./my-app                                  # アプリのコー
 
 プルリクエストがスキーマを変えると、変更点の図と、操作できる図へのリンクがコメントに出ます。
 
-![プルリクエストのコメントに描かれたスキーマの変更](https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/pr-diagram.png)
+<p><a href="https://orapli.github.io/erdscope/recipes.ja.html#pr-diagram"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-pr-dark.ja.png">
+  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-pr.ja.png" alt="追加、削除、変更されたテーブルとカラムの一覧と、その図が載ったプルリクエストのコメント" width="100%">
+</picture></a></p>
 
 ```yaml
 # .github/workflows/schema-diff.yml
@@ -104,5 +112,10 @@ erdscopeは手元のマシンで動き、指定したデータベース以外に
 - [マニュアル](https://orapli.github.io/erdscope/manual.ja.html): 全オプション、図の操作、設定、困ったとき
 - [サンプル](https://github.com/orapli/erdscope/tree/main/examples): すぐに動かせる入力と、その出力
 - [変更履歴](https://github.com/orapli/erdscope/blob/main/CHANGELOG.md) · [Issue](https://github.com/orapli/erdscope/issues) · [開発に参加する](https://github.com/orapli/erdscope/blob/main/CONTRIBUTING.md)
+
+<p><a href="https://orapli.github.io/erdscope/try.html?lang=ja"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-end-dark.ja.png">
+  <img src="https://raw.githubusercontent.com/orapli/erdscope/main/docs/img/readme-end.ja.png" alt="自分のスキーマで見てみる: SQLを貼って試す" width="100%">
+</picture></a></p>
 
 [MITライセンス](https://github.com/orapli/erdscope/blob/main/LICENSE)です。
